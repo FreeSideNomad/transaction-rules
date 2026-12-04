@@ -1,0 +1,23 @@
+[package]
+name = "transaction-rules"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "Configurable transaction accounts (savings, loans, mortgages): daily forecasts, rule-driven postings and payment solving, with product formulas in safe-expr"
+license = "MIT"
+repository = "https://github.com/FreeSideNomad/transaction-rules"
+readme = "README.md"
+keywords = ["banking", "loans", "mortgage", "interest", "accounts"]
+categories = ["finance", "simulation"]
+exclude = [".github/"]
+
+[dependencies]
+# git source until safe-expr 0.1.0 is on crates.io; `cargo publish` uploads only the version
+safe-expr = { version = "0.1", git = "https://github.com/FreeSideNomad/safe-expr" }
+rust_decimal = { version = "1.43", default-features = false, features = ["std", "maths", "serde-with-str"] }
+chrono = { version = "0.4", default-features = false, features = ["std", "serde"] }
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+rust_decimal_macros = "1.36"
+serde_json = "1"

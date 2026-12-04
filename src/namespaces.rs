@@ -1,0 +1,158 @@
+//! The built-in names product expressions can use, registered through safe-expr's public API
+//! exactly like an application's own namespaces:
+//!
+//! | root          | provides                                                         |
+//! |---------------|------------------------------------------------------------------|
+//! | `value_date`  | the date being processed                                          |
+//! | `transaction` | `transaction.amount` in triggered transactions                    |
+//! | `account`     | positions, properties (`[date]` for value-dated), dates, `start_date` |
+//! | `accountType` | rate tables, with methods from a [`RateMethods`] registry         |
+use crate::engine::{err, Account, AccountType, RateType};
+use safe_expr::{Arity, Environment, IndexReader, MethodCall, MethodRegistry, Namespace, ObjectNamespace, Reader, Value};
+use rust_decimal::Decimal;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+/// Methods callable on rate tables: `accountType.<rate>.<method>(..)`.
+pub type RateMethods = MethodRegistry<RateType>;
+
+/// The methods Python's `RateType` exposes: `get_rate`, `get_fee`, `get_daily_fee`.
+pub fn standard_rate_methods() -> RateMethods {
+    let mut m = RateMethods::new();
+    m.register("get_rate", Arity::Exact(2), |r, a| Ok(Value::Num(r.get_rate(a[0].as_date()?, a[1].as_num()?)?)));
+    m.register("get_fee", Arity::Exact(3), |r, a| Ok(Value::Num(r.get_fee(a[0].as_date()?, a[1].as_num()?, a[2].as_num()?)?)));
+    m.register("get_daily_fee", Arity::Exact(2), |r, a| Ok(Value::Num(r.get_daily_fee(a[0].as_num()?, a[1].as_date()?)?)));
+    m
+}
+
+/// Standard functions plus the built-in namespaces for `product`.
+pub fn standard_environment(product: &AccountType, rate_methods: RateMethods) -> Environment<Account> {
+    let mut env = Environment::new();
+    env.variable("value_date", |a: &Account| Ok(Value::Date(a.value_date())));
+    env.namespace(TransactionNamespace);
+    env.namespace(AccountNamespace::new(product));
+    env.namespace(AccountTypeNamespace::new(product, rate_methods));
+    env
+}
+
+/// Expose a per-account application object `T` (attached with [`Account::insert_extension`]).
+pub fn per_account<T: Send + Sync + 'static>(root: &str) -> ObjectNamespace<Account, T> {
+    ObjectNamespace::from_context(root, |a: &Account| a.extension::<T>())
+}
+
+// ---- transaction ---------------------------------------------------------------------
+
+struct TransactionNamespace;
+
+impl Namespace<Account> for TransactionNamespace {
+    fn root(&self) -> &str {
+        "transaction"
+    }
+    fn field(&self, rest: &[&str]) -> Option<Reader<Account>> {
+        match rest {
+            ["amount"] => Some(Arc::new(|a: &Account| match a.transaction_amount() {
+                Some(x) => Ok(Value::Num(x)),
+                None => err("transaction.amount is only available in triggered transactions"),
+            })),
+            _ => None,
+        }
+    }
+}
+
+// ---- account ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy)]
+enum Field {
+    Position(usize),
+    Property(usize),
+    Date(usize),
+    StartDate,
+}
+
+struct AccountNamespace {
+    fields: HashMap<String, Field>,
+    properties: Vec<String>,
+}
+
+impl AccountNamespace {
+    fn new(p: &AccountType) -> Self {
+        // precedence when names clash: positions, then properties, then dates
+        let mut fields = HashMap::new();
+        fields.insert("start_date".to_string(), Field::StartDate);
+        for (i, n) in p.dates.iter().enumerate() {
+            fields.insert(n.clone(), Field::Date(i));
+        }
+        for (i, n) in p.properties.iter().enumerate() {
+            fields.insert(n.clone(), Field::Property(i));
+        }
+        for (i, n) in p.positions.iter().enumerate() {
+            fields.insert(n.clone(), Field::Position(i));
+        }
+        AccountNamespace { fields, properties: p.properties.clone() }
+    }
+}
+
+impl Namespace<Account> for AccountNamespace {
+    fn root(&self) -> &str {
+        "account"
+    }
+
+    fn field(&self, rest: &[&str]) -> Option<Reader<Account>> {
+        let [name] = rest else { return None };
+        Some(match *self.fields.get(*name)? {
+            Field::Position(i) => Arc::new(move |a: &Account| Ok(Value::Num(a.positions[i]))),
+            Field::Date(i) => Arc::new(move |a: &Account| Ok(Value::Date(a.dates[i]))),
+            Field::StartDate => Arc::new(|a: &Account| Ok(Value::Date(a.start_date))),
+            Field::Property(i) => {
+                let name = self.properties[i].clone();
+                Arc::new(move |a: &Account| {
+                    if a.dated_properties[i].is_some() {
+                        return err(format!("account.{name} is value-dated; use account.{name}[value_date]"));
+                    }
+                    Ok(Value::Num(a.properties[i]))
+                })
+            }
+        })
+    }
+
+    fn indexed(&self, rest: &[&str]) -> Option<IndexReader<Account>> {
+        let [name] = rest else { return None };
+        match *self.fields.get(*name)? {
+            Field::Property(i) => Some(Arc::new(move |a: &Account, key: &Value| Ok(Value::Num(a.property_at(i, key.as_date()?)?)))),
+            _ => None,
+        }
+    }
+}
+
+// ---- accountType -----------------------------------------------------------------------
+
+struct AccountTypeNamespace {
+    rates: HashMap<String, Arc<RateType>>,
+    methods: RateMethods,
+}
+
+impl AccountTypeNamespace {
+    fn new(p: &AccountType, methods: RateMethods) -> Self {
+        AccountTypeNamespace { rates: p.rates.iter().map(|r| (r.name.clone(), Arc::new(r.clone()))).collect(), methods }
+    }
+}
+
+impl Namespace<Account> for AccountTypeNamespace {
+    fn root(&self) -> &str {
+        "accountType"
+    }
+
+    fn method(&self, rest: &[&str], name: &str) -> Option<(Arity, MethodCall<Account>)> {
+        let [rate] = rest else { return None };
+        let rate = self.rates.get(*rate)?.clone();
+        let (arity, f) = self.methods.get(name)?;
+        Some((arity, Arc::new(move |_: &Account, args: &[Value]| f(&rate, args))))
+    }
+}
+
+#[allow(dead_code)]
+fn _assert_send_sync() {
+    fn is<T: Send + Sync>() {}
+    is::<RateMethods>();
+    let _ = Decimal::ZERO;
+}

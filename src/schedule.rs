@@ -1,0 +1,130 @@
+//! Port of Python runtime `Schedule`.
+use super::{BusinessDayAdjustment, EndType, Frequency};
+use chrono::{Duration, Months, NaiveDate};
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+
+/// How far ahead Python materialises schedules (`start_date + 50 years`).
+pub const HORIZON_YEARS: u32 = 50;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Schedule {
+    pub start_date: NaiveDate,
+    pub end_type: EndType,
+    pub frequency: Frequency,
+    pub interval: i64,
+    #[serde(default)]
+    pub adjustment: BusinessDayAdjustment,
+    pub end_date: Option<NaiveDate>,
+    #[serde(default)]
+    pub number_of_repeats: i64,
+    #[serde(default)]
+    pub include_dates: Vec<NaiveDate>,
+    #[serde(default)]
+    pub exclude_dates: Vec<NaiveDate>,
+    #[serde(skip)]
+    cached: Option<HashSet<NaiveDate>>,
+}
+
+impl Schedule {
+    pub fn new(start_date: NaiveDate, end_type: EndType, frequency: Frequency, interval: i64) -> Self {
+        Schedule {
+            start_date,
+            end_type,
+            frequency,
+            interval,
+            adjustment: BusinessDayAdjustment::NoAdjustment,
+            end_date: None,
+            number_of_repeats: 0,
+            include_dates: Vec::new(),
+            exclude_dates: Vec::new(),
+            cached: None,
+        }
+    }
+
+    fn is_simple_daily(&self) -> bool {
+        self.frequency == Frequency::Daily && self.interval == 1 && self.adjustment == BusinessDayAdjustment::NoAdjustment
+    }
+
+    fn last_date(&self) -> NaiveDate {
+        self.start_date + Months::new(12 * HORIZON_YEARS)
+    }
+
+    pub fn is_due(&mut self, d: NaiveDate) -> bool {
+        if self.is_simple_daily() {
+            match self.end_type {
+                EndType::NoEnd => return d >= self.start_date,
+                EndType::EndDate => return self.start_date <= d && self.end_date.is_some_and(|e| d <= e),
+                EndType::EndRepeats => {}
+            }
+        }
+        if self.cached.is_none() {
+            let last = self.last_date();
+            self.get_all_dates(last);
+        }
+        self.cached.as_ref().unwrap().contains(&d)
+    }
+
+    fn next(&self, repeats: i64) -> NaiveDate {
+        match self.frequency {
+            Frequency::Daily => self.start_date + Duration::days(self.interval * repeats),
+            // from the anchor each time, so month-end clamping does not drift
+            Frequency::Monthly => self.start_date + Months::new((self.interval * repeats) as u32),
+        }
+    }
+
+    fn is_completed(&self, repeats: i64, d: NaiveDate, last: NaiveDate) -> bool {
+        d > last
+            || (self.end_type == EndType::EndDate && self.end_date.is_some_and(|e| d > e))
+            || (self.end_type == EndType::EndRepeats && repeats > self.number_of_repeats)
+    }
+
+    /// All due dates up to `to` (plus include dates, minus exclude dates), in Python's order.
+    pub fn get_all_dates(&mut self, to: NaiveDate) -> Vec<NaiveDate> {
+        let mut dates = Vec::new();
+        let mut repeats = 1;
+        let mut d = self.start_date; // business-day adjustment is a TODO in Python 0.2.1 as well
+        while !self.is_completed(repeats, d, to) {
+            dates.push(d);
+            d = self.next(repeats);
+            repeats += 1;
+        }
+        for inc in &self.include_dates {
+            if !dates.contains(inc) {
+                dates.push(*inc);
+            }
+        }
+        dates.retain(|d| !self.exclude_dates.contains(d));
+        self.cached = Some(dates.iter().copied().collect());
+        dates
+    }
+
+    /// Due flags by day offset from `origin`, for `days` days (fast path for the engine).
+    pub(crate) fn due_flags(&mut self, origin: NaiveDate, days: usize) -> Vec<bool> {
+        let mut flags = vec![false; days];
+        let mut set = |d: NaiveDate| {
+            if d >= origin {
+                if let Some(f) = flags.get_mut((d - origin).num_days() as usize) {
+                    *f = true;
+                }
+            }
+        };
+        if self.is_simple_daily() && self.end_type != EndType::EndRepeats {
+            let end = match self.end_type {
+                EndType::EndDate => self.end_date.unwrap_or(self.start_date),
+                _ => origin + Duration::days(days as i64),
+            };
+            let mut d = self.start_date.max(origin);
+            while d <= end && ((d - origin).num_days() as usize) < days {
+                set(d);
+                d += Duration::days(1);
+            }
+        } else {
+            let last = self.last_date();
+            for d in self.get_all_dates(last) {
+                set(d);
+            }
+        }
+        flags
+    }
+}

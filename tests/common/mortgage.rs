@@ -1,0 +1,90 @@
+//! Client fixture: the 30-year mortgage product used by the golden tests and the benchmark.
+//! It matches the product the Python baseline was measured with (see spikes/FINDINGS.md).
+#![allow(dead_code)]
+use transaction_rules::*;
+use chrono::NaiveDate;
+use rust_decimal_macros::dec;
+
+pub const START: NaiveDate = ymd(2025, 1, 15);
+pub const END: NaiveDate = ymd(2055, 1, 15);
+
+const fn ymd(y: i32, m: u32, d: u32) -> NaiveDate {
+    match NaiveDate::from_ymd_opt(y, m, d) {
+        Some(d) => d,
+        None => panic!("invalid date"),
+    }
+}
+
+fn schedule(name: &str, frequency: Frequency, end_type: EndType, start: &str, end: Option<&str>) -> ScheduleType {
+    let s = ScheduleType::new(name, frequency, end_type, "1", start);
+    match end {
+        Some(e) => s.with_end_date(e),
+        None => s,
+    }
+}
+
+fn tx(name: &str, rules: &[(Op, &str)], maximum_precision: bool) -> TransactionType {
+    TransactionType {
+        name: name.into(),
+        rules: rules.iter().map(|(o, p)| (*o, p.to_string())).collect(),
+        maximum_precision,
+    }
+}
+
+fn scheduled(schedule: &str, timing: Timing, transaction_type: &str, amount: &str) -> ScheduledTransaction {
+    ScheduledTransaction {
+        schedule: schedule.into(),
+        timing,
+        transaction_type: transaction_type.into(),
+        amount_expression: amount.into(),
+    }
+}
+
+pub fn product() -> AccountType {
+    let mut interest = RateType::new("interest");
+    interest
+        .add_tier(ymd(2000, 1, 1), dec!(1000000), dec!(0.0525))
+        .add_tier(ymd(2000, 1, 1), dec!(1000000000000), dec!(0.05));
+    AccountType {
+        name: "mortgage".into(),
+        positions: vec!["principal".into(), "accrued".into(), "interest_capitalized".into()],
+        properties: vec!["advance".into(), "payment".into()],
+        dates: vec!["end_date".into()],
+        rates: vec![interest],
+        transaction_types: vec![
+            tx("interestAccrued", &[(Op::Credit, "accrued")], true),
+            tx("interestCapitalized", &[(Op::Credit, "interest_capitalized"), (Op::Debit, "accrued"), (Op::Credit, "principal")], false),
+            tx("redemption", &[(Op::Debit, "principal")], false),
+            tx("advance", &[(Op::Credit, "principal")], false),
+        ],
+        schedule_types: vec![
+            schedule("accrual", Frequency::Daily, EndType::NoEnd, "account.start_date", None),
+            schedule("interest", Frequency::Monthly, EndType::EndDate, "account.start_date + months(1)", Some("account.end_date")),
+            schedule("redemption", Frequency::Monthly, EndType::EndDate, "account.start_date + months(1)", Some("account.end_date")),
+            schedule("advance", Frequency::Daily, EndType::EndDate, "account.start_date", Some("account.start_date")),
+        ],
+        scheduled_transactions: vec![
+            scheduled("accrual", Timing::EndOfDay, "interestAccrued",
+                "account.principal * accountType.interest.get_rate(value_date, account.principal) / 365"),
+            scheduled("interest", Timing::EndOfDay, "interestCapitalized", "account.accrued"),
+            scheduled("advance", Timing::StartOfDay, "advance", "account.advance"),
+        ],
+        triggered_transactions: vec![],
+        instalment: Some(InstalmentType {
+            timing: Timing::StartOfDay,
+            schedule: "redemption".into(),
+            transaction_type: "redemption".into(),
+            solve_for_zero_position: "principal".into(),
+            solve_for_date: "end_date".into(),
+        }),
+    }
+}
+
+pub fn params() -> OpenParams {
+    OpenParams {
+        start_date: Some(START),
+        properties: vec![("advance".into(), dec!(500000).into()), ("payment".into(), dec!(0).into())],
+        dates: vec![("end_date".into(), END)],
+        schedules: vec![],
+    }
+}
