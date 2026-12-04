@@ -368,3 +368,209 @@ pub(crate) fn post(
         }
     }
 }
+
+impl History {
+    /// Index `history` for a re-run from `v` to `open` (E10.2).
+    fn new(
+        p: &AccountType,
+        history: &[Transaction],
+        v: Date,
+        open: Date,
+    ) -> Result<History, Error> {
+        let mut h = History {
+            external: BTreeMap::new(),
+            frozen: HashMap::new(),
+            children: HashMap::new(),
+        };
+        let mut sorted: Vec<&Transaction> = history.iter().collect();
+        sorted.sort_by_key(|t| t.sequence);
+        for t in sorted {
+            if t.value_date < v || t.value_date > open {
+                return err(format!(
+                    "history posting {} has value date {}, outside {v}..={open}",
+                    t.sequence, t.value_date
+                ));
+            }
+            let ty = p
+                .transaction_types
+                .get(usize::from(t.transaction_type))
+                .ok_or_else(|| {
+                    Error::new(format!(
+                        "history posting {} has unknown transaction type {}",
+                        t.sequence, t.transaction_type
+                    ))
+                })?;
+            if t.adjustment {
+                continue; // adjustments count in the totals only
+            }
+            if let Some(parent) = t.parent {
+                h.children.entry(parent).or_default().push(t.clone());
+            }
+            if !t.system_generated {
+                h.external.entry(t.value_date).or_default().push(t.clone());
+            } else if ty.frozen && t.parent.is_none() {
+                h.frozen
+                    .entry((t.value_date, t.transaction_type))
+                    .or_default()
+                    .push(t.clone());
+            }
+        }
+        Ok(h)
+    }
+}
+
+pub(crate) fn post_back_valued(
+    c: &Ctx,
+    acc: &mut Account,
+    tx: &ExternalTransaction,
+    history: &[Transaction],
+) -> Result<PostOutcome, Error> {
+    let open = open_day(acc)?;
+    let v = tx.value_date;
+    if !acc.transactions.is_empty() {
+        return err("take the postings of earlier calls before post_back_valued");
+    }
+    if v >= open {
+        return err(format!(
+            "value date {v} is not before the open day {open}: use post"
+        ));
+    }
+    if v < acc.start_date {
+        return err(format!(
+            "value date {v} is before the account's start date {}",
+            acc.start_date
+        ));
+    }
+    let n = c.p.max_back_value_days;
+    if days_from(v, open) > i64::from(n) {
+        return err(format!(
+            "value date {v} is more than {n} days before the open day {open}"
+        ));
+    }
+    let tt = c.p.transaction_type(&tx.transaction_type)?;
+    let snapshot = acc
+        .snapshots
+        .iter()
+        .find(|(d, _)| *d == v)
+        .map(|(_, s)| s.clone())
+        .ok_or_else(|| Error::new(format!("no snapshot for {v}")))?;
+    let index = History::new(c.p, history, v, open)?;
+    if let Some(r) = validate(c, acc, tt, tx)? {
+        return Ok(r);
+    }
+    let undo = Undo::take(acc, true);
+    match rerun(c, acc, tx, tt, history, index, snapshot, open) {
+        Ok(None) => {
+            trim_snapshots(acc, open, n);
+            Ok(PostOutcome::Posted)
+        }
+        Ok(Some(rejected)) => {
+            undo.restore(acc);
+            Ok(rejected)
+        }
+        Err(e) => {
+            undo.restore(acc);
+            Err(e)
+        }
+    }
+}
+
+/// E10.3–E10.8: re-run the days from `tx.value_date` with `tx` included; on success the untaken
+/// postings are `tx`, what it triggered, and the adjustments.
+#[allow(clippy::too_many_arguments)]
+fn rerun(
+    c: &Ctx,
+    acc: &mut Account,
+    tx: &ExternalTransaction,
+    tt: usize,
+    history: &[Transaction],
+    index: History,
+    snapshot: Vec<Decimal>,
+    open: Date,
+) -> Result<Option<PostOutcome>, Error> {
+    let v = tx.value_date;
+    acc.positions = snapshot;
+    acc.snapshots.retain(|(d, _)| *d < v);
+    let mut mode = Mode {
+        history: Some(index),
+        log: Vec::new(),
+        in_tx: false,
+    };
+    let mut d = v;
+    loop {
+        start_day(c, acc, &mut mode, d)?;
+        let externals = mode
+            .history
+            .as_ref()
+            .and_then(|h| h.external.get(&d))
+            .cloned()
+            .unwrap_or_default();
+        for t in &externals {
+            post_one(
+                c,
+                acc,
+                &mut mode,
+                usize::from(t.transaction_type),
+                d,
+                t.amount,
+                false,
+                None,
+            )?;
+        }
+        if d == v {
+            mode.in_tx = true;
+            post_one(c, acc, &mut mode, tt, d, tx.amount, false, None)?;
+            mode.in_tx = false;
+        }
+        if d == open {
+            break;
+        }
+        run_scheduled(c, acc, &mut mode, d, Timing::EndOfDay)?;
+        d = next_day(d)?;
+    }
+    if let Some(rejected) = check_constraints(c, acc, open)? {
+        return Ok(Some(rejected));
+    }
+    let kind = |ty: u16| &c.p.transaction_types[usize::from(ty)];
+    let mut totals: BTreeMap<(Date, u16), Decimal> = BTreeMap::new();
+    let mut add = |key: (Date, u16), amount: Decimal| -> Result<(), Error> {
+        let e = totals.entry(key).or_default();
+        *e = e
+            .checked_add(amount)
+            .ok_or_else(|| Error::new("overflow summing adjustments"))?;
+        Ok(())
+    };
+    let mut returned: Vec<Transaction> = Vec::new();
+    for (t, from_tx) in mode.log {
+        if from_tx {
+            returned.push(t);
+        } else if !kind(t.transaction_type).frozen {
+            add((t.value_date, t.transaction_type), t.amount)?;
+        }
+    }
+    for h in history {
+        let ty = kind(h.transaction_type);
+        if !ty.frozen && !ty.internal {
+            add((h.value_date, h.transaction_type), -h.amount)?;
+        }
+    }
+    let parent = returned.first().map(|t| t.sequence);
+    for ((date, ty), amount) in totals {
+        if amount.is_zero() {
+            continue;
+        }
+        let sequence = next_sequence(acc)?;
+        returned.push(Transaction {
+            value_date: date,
+            transaction_type: ty,
+            amount,
+            system_generated: true,
+            sequence,
+            parent,
+            adjustment: true,
+            positions_after: positions_after(acc, usize::from(ty)),
+        });
+    }
+    acc.transactions = returned;
+    Ok(None)
+}

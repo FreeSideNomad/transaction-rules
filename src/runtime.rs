@@ -212,6 +212,28 @@ impl AccountTypeRuntime {
         state::load(&self.product, self.plan()?, state)
     }
 
+    /// Post one external transaction with a value date before the open day (at most
+    /// `max_back_value_days` back): re-run the days from its value date with it included.
+    /// `history` is every stored posting with a value date on or after `tx.value_date`
+    /// (adjustments included), as returned earlier by `take_postings`. Returns `tx`, its
+    /// triggered postings and an adjustment per (value date, recomputed type) that changed. A
+    /// rejection or an error leaves the account unchanged.
+    ///
+    /// # Errors
+    ///
+    /// Not a live account of this product; postings of an earlier call not taken yet; the value
+    /// date is not before the open day, is before the start date or is too far back; a `history`
+    /// posting is outside the re-run or of an unknown type; a formula fails.
+    pub fn post_back_valued(
+        &self,
+        acc: &mut Account,
+        tx: &ExternalTransaction,
+        history: &[Transaction],
+    ) -> Result<PostOutcome, Error> {
+        acc.check_product(&self.product)?;
+        live::post_back_valued(&self.ctx(), acc, tx, history)
+    }
+
     /// Remove and return the postings produced since the last call (internal types excluded).
     pub fn take_postings(&self, acc: &mut Account) -> Vec<Transaction> {
         std::mem::take(&mut acc.transactions)

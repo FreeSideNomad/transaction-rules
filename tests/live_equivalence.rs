@@ -78,7 +78,10 @@ fn run(seed: u64) {
         .map(key)
         .collect();
     let live_keys: Vec<Key> = live.iter().map(key).collect();
-    assert!(live_keys.len() > 2 * days, "seed {seed}: too few postings to compare");
+    assert!(
+        live_keys.len() > 2 * days,
+        "seed {seed}: too few postings to compare"
+    );
     assert_eq!(live_keys, forecast, "seed {seed}");
     assert_eq!(acc.positions, f.positions, "seed {seed}");
 }
