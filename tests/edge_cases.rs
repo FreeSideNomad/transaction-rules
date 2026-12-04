@@ -256,3 +256,92 @@ fn a_schedule_stepping_past_the_last_date_stops() {
     let mut s = Schedule::new(d(2025, 1, 1), EndType::NoEnd, Frequency::Monthly, 1_000_000);
     assert_eq!(s.get_all_dates(d(9999, 12, 31)), vec![d(2025, 1, 1)]);
 }
+
+#[test]
+fn schedules_run_to_the_last_day_of_the_horizon() {
+    let mut p = product();
+    p.add_schedule_type(ScheduleType::new(
+        "daily",
+        Frequency::Daily,
+        EndType::NoEnd,
+        "1",
+        "account.start_date",
+    ));
+    let rt = AccountTypeRuntime::new(p).unwrap();
+    let acc = rt.open(params()).unwrap();
+    let dates = rt.schedule_dates(&acc, "daily").unwrap();
+    assert_eq!(dates.first(), Some(&d(2025, 1, 1)));
+    assert_eq!(
+        dates.last(),
+        Some(&d(2075, 1, 1)),
+        "{HORIZON_YEARS} years, inclusive"
+    );
+}
+
+#[test]
+fn a_daily_schedule_can_be_limited_to_a_number_of_repeats() {
+    let mut p = product();
+    p.add_schedule_type(
+        ScheduleType::new(
+            "three",
+            Frequency::Daily,
+            EndType::EndRepeats,
+            "1",
+            "account.start_date",
+        )
+        .with_repeats("3"),
+    );
+    let rt = AccountTypeRuntime::new(p).unwrap();
+    let acc = rt.open(params()).unwrap();
+    assert_eq!(
+        rt.schedule_dates(&acc, "three").unwrap(),
+        vec![d(2025, 1, 1), d(2025, 1, 2), d(2025, 1, 3)]
+    );
+}
+
+#[test]
+fn an_amount_below_the_first_tier_has_no_rate_unless_negative() {
+    let mut r = RateType::new("bands");
+    r.tiers.insert(
+        d(2025, 1, 1),
+        vec![RateTier {
+            from: dec!(100),
+            to: dec!(200),
+            rate: dec!(0.01),
+        }],
+    );
+    assert_eq!(
+        r.get_rate(d(2025, 1, 1), dec!(0)).unwrap_err().message(),
+        "no rate tier for amount 0 on 2025-01-01 in bands"
+    );
+    assert_eq!(r.get_rate(d(2025, 1, 1), dec!(-1)).unwrap(), dec!(0));
+}
+
+#[test]
+fn the_solve_date_must_lie_within_the_account_horizon() {
+    let rt = AccountTypeRuntime::new(mortgage::product()).unwrap();
+    for (end, msg) in [
+        (
+            d(2080, 1, 15),
+            "end_date 2080-01-15 must be between the start date 2025-01-15 and the account horizon 2075-01-15",
+        ),
+        (
+            d(2020, 1, 15),
+            "end_date 2020-01-15 must be between the start date 2025-01-15 and the account horizon 2075-01-15",
+        ),
+    ] {
+        let mut p = mortgage::params();
+        p.dates = vec![("end_date".into(), end)];
+        assert_eq!(rt.open(p).unwrap_err().message(), msg);
+    }
+}
+
+#[test]
+fn the_solve_date_may_be_the_start_date_or_the_last_day_of_the_horizon() {
+    let rt = AccountTypeRuntime::new(mortgage::product()).unwrap();
+    for end in [mortgage::START, d(2075, 1, 15)] {
+        let mut p = mortgage::params();
+        p.dates = vec![("end_date".into(), end)];
+        assert!(rt.open(p).is_ok(), "{end}");
+    }
+}

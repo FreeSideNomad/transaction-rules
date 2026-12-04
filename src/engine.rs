@@ -906,6 +906,16 @@ impl Account {
         {
             self.adjusted_last = None;
         }
+        if let (Some((_, _, _, date)), Some(i)) = (self.plan.instalment, &p.instalment) {
+            let solve = self.dates[date];
+            let last = add_days(self.start_date, days as i64 - 1).unwrap_or(Date::MAX);
+            if solve < self.start_date || solve > last {
+                return err(format!(
+                    "{} {solve} must be between the start date {} and the account horizon {last}",
+                    i.solve_for_date, self.start_date
+                ));
+            }
+        }
         self.opened = true;
         Ok(())
     }
@@ -1203,37 +1213,18 @@ pub(crate) fn calculate_payment(
     }
     let root = root?;
 
-    // Smallest cent with a balance <= 0. Rounding Brent's root lands on it or next to it; a larger
-    // payment always leaves a smaller balance.
-    let cent = Decimal::new(1, 2);
     let rounded =
         Decimal::from_str(&format!("{root:.2}")).map_err(|e| Error::new(e.to_string()))?;
-    let mut payment = rounded;
-    acc.apply_calculated_instalment(payment);
-    let mut balance = run(acc)?;
-    if balance > Decimal::ZERO {
-        while balance > Decimal::ZERO {
-            payment += cent;
-            acc.apply_calculated_instalment(payment);
-            balance = run(acc)?;
-        }
-    } else {
-        loop {
-            acc.apply_calculated_instalment(payment - cent);
-            let less = run(acc)?;
-            if less > Decimal::ZERO {
-                break;
-            }
-            payment -= cent;
-            balance = less;
-        }
-    }
+    let (payment, mut balance) = smallest_repaying_cent(rounded, &mut |payment| {
+        acc.apply_calculated_instalment(payment);
+        run(acc)
+    })?;
     acc.apply_calculated_instalment(payment);
 
     let mut last_payment = payment;
     if adjust_last_payment && !balance.is_zero() {
         let to_off = acc.offset(to);
-        let off = (0..=to_off.min(acc.instalments.len() - 1))
+        let off = (0..=to_off)
             .rev()
             .find(|&o| matches!(acc.instalments[o], Some(i) if !i.is_fixed))
             .ok_or_else(|| Error::new("no instalment on or before the solve date to adjust"))?;
@@ -1260,6 +1251,44 @@ pub(crate) fn calculate_payment(
         rounded,
         forecasts,
     })
+}
+
+/// The smallest whole-cent payment, searching from `start`, for which `balance(payment) <= 0`,
+/// and that balance. `balance` must not increase as the payment grows.
+///
+/// Brent's root rounded to the cent lands on the answer or next to it: usually one cent below,
+/// rarely one above (its tolerance is a cent). The search steps up or down from there.
+fn smallest_repaying_cent(
+    start: Decimal,
+    balance: &mut dyn FnMut(Decimal) -> Result<Decimal, Error>,
+) -> Result<(Decimal, Decimal), Error> {
+    const MAX_STEPS: usize = 10_000;
+    let cent = Decimal::new(1, 2);
+    let mut payment = start;
+    let mut at = balance(payment)?;
+    if at > Decimal::ZERO {
+        // does not repay: step up to the first payment that does
+        for _ in 0..MAX_STEPS {
+            payment += cent;
+            at = balance(payment)?;
+            if at <= Decimal::ZERO {
+                return Ok((payment, at));
+            }
+        }
+    } else {
+        // repays: step down while a cent less still repays
+        for _ in 0..MAX_STEPS {
+            let less = balance(payment - cent)?;
+            if less > Decimal::ZERO {
+                return Ok((payment, at));
+            }
+            payment -= cent;
+            at = less;
+        }
+    }
+    err(format!(
+        "the cent search found no answer within {MAX_STEPS} cents of {start}"
+    ))
 }
 
 /// Port of scipy's `brentq` (scipy/optimize/Zeros/brentq.c), rtol = 4*eps, maxiter = 100.
@@ -1405,4 +1434,187 @@ pub fn valuation_difference(
         }
     }
     out
+}
+
+#[cfg(test)]
+mod solver_tests {
+    use super::*;
+    use rust_decimal_macros::dec;
+
+    /// Root and number of evaluations. The port follows scipy's algorithm step for step (on the
+    /// mortgage it takes scipy's 13 steps); these pin its results on standard functions.
+    fn solve(f: impl Fn(f64) -> f64, a: f64, b: f64, xtol: f64) -> (Result<f64, Error>, usize) {
+        let mut n = 0;
+        let r = brentq(
+            &mut |x| {
+                n += 1;
+                f(x)
+            },
+            a,
+            b,
+            xtol,
+        );
+        (r, n)
+    }
+
+    fn root(f: impl Fn(f64) -> f64, a: f64, b: f64, xtol: f64) -> (f64, usize) {
+        let (r, n) = solve(f, a, b, xtol);
+        (r.unwrap(), n)
+    }
+
+    #[test]
+    fn brent_finds_roots_in_few_steps() {
+        assert_eq!(
+            root(|x| x * x * x - 2.0 * x - 5.0, 2.0, 3.0, 1e-12),
+            (2.094551481542327, 8)
+        );
+        assert_eq!(
+            root(|x| x.cos() - x, 0.0, 1.0, 1e-12),
+            (0.7390851332151559, 8)
+        );
+        assert_eq!(
+            root(|x| x.exp() - 10.0, 0.0, 5.0, 0.01),
+            (2.301215091833089, 8)
+        );
+        assert_eq!(root(|x| 1000.0 - 2.0 * x, -1e8, 1e8, 0.01), (500.0, 3));
+    }
+
+    #[test]
+    fn brent_takes_scipys_path_on_harder_functions() {
+        assert_eq!(root(|x| (x - 0.3).atan(), -1e3, 1e3, 1e-10), (0.3, 11));
+        assert_eq!(
+            root(|x| x.powi(9) - 0.5, 0.0, 2.0, 1e-12),
+            (0.9258747122872903, 14)
+        );
+        assert_eq!(
+            root(|x| x.ln() - 1.0, 0.1, 100.0, 1e-12),
+            (std::f64::consts::E, 13)
+        );
+        assert_eq!(
+            root(|x| x + (10.0 * x).sin(), -1.0, 2.0, 1e-12),
+            (0.5679207796313859, 14)
+        );
+        let g = 1.003f64.powi(300);
+        assert_eq!(
+            root(|x| 624000.0 * g - x * (g - 1.0) / 0.003, -1e8, 1e8, 0.01),
+            (3157.4569256305695, 4)
+        );
+        // a triple root at 1/3 is too flat to resolve to 1e-12 in 100 iterations
+        let third = 1.0 / 3.0;
+        let (r, n) = solve(|x| (x - third).powi(3), 0.0, 1.0, 1e-12);
+        assert_eq!(
+            (r.unwrap_err().message(), n),
+            ("brentq did not converge", 102)
+        );
+    }
+
+    #[test]
+    fn brent_handles_step_functions_like_rounded_payments() {
+        let steps = |x: f64| 500.0 - (x * 100.0).round() / 100.0 * 3.0;
+        assert_eq!(root(steps, -1e8, 1e8, 0.01), (166.66666667163372, 4));
+        let jump = |x: f64| if x < 0.3 { -1.0 } else { 1.0 };
+        assert_eq!(root(jump, 0.0, 1.0, 1e-9), (0.2999999998137355, 32));
+    }
+
+    #[test]
+    fn brent_returns_an_endpoint_that_is_a_root() {
+        assert_eq!(root(|x| x - 1.0, 1.0, 5.0, 0.01), (1.0, 2));
+        assert_eq!(root(|x| x - 5.0, 1.0, 5.0, 0.01), (5.0, 2));
+    }
+
+    #[test]
+    fn brent_reports_bad_objectives() {
+        let msg = |r: (Result<f64, Error>, usize)| r.0.unwrap_err().message().to_string();
+        assert_eq!(
+            msg(solve(
+                |x| if x < 0.0 { f64::NAN } else { x },
+                -1.0,
+                1.0,
+                0.01
+            )),
+            "objective returned NaN"
+        );
+        assert_eq!(
+            msg(solve(
+                |x| if x > 0.0 { f64::NAN } else { x },
+                -1.0,
+                1.0,
+                0.01
+            )),
+            "objective returned NaN"
+        );
+        assert_eq!(
+            msg(solve(
+                |x| if x.abs() < 0.9 { f64::NAN } else { x },
+                -1.0,
+                1.0,
+                0.01
+            )),
+            "objective returned NaN"
+        );
+        assert_eq!(
+            msg(solve(|x| x * x + 1.0, -1.0, 1.0, 0.01)),
+            "the position has the same sign at both ends of the search range"
+        );
+        let jump = |x: f64| if x < 0.3 { -1.0 } else { 1.0 };
+        assert_eq!(
+            msg(solve(jump, -1e300, 1e300, 0.0)),
+            "brentq did not converge"
+        );
+    }
+
+    /// Balance after paying `p`: `owed - p`, counting evaluations.
+    fn cents(owed: Decimal, start: Decimal) -> (Decimal, Decimal, usize) {
+        let mut n = 0;
+        let (p, b) = smallest_repaying_cent(start, &mut |p| {
+            n += 1;
+            Ok(owed - p)
+        })
+        .unwrap();
+        (p, b, n)
+    }
+
+    #[test]
+    fn the_cent_search_steps_up_from_a_payment_that_does_not_repay() {
+        assert_eq!(
+            cents(dec!(100.005), dec!(99.98)),
+            (dec!(100.01), dec!(-0.005), 4)
+        );
+        assert_eq!(
+            cents(dec!(100.005), dec!(100.00)),
+            (dec!(100.01), dec!(-0.005), 2)
+        );
+    }
+
+    #[test]
+    fn the_cent_search_steps_down_while_a_cent_less_still_repays() {
+        assert_eq!(
+            cents(dec!(100.005), dec!(100.03)),
+            (dec!(100.01), dec!(-0.005), 4)
+        );
+        assert_eq!(
+            cents(dec!(100.005), dec!(100.01)),
+            (dec!(100.01), dec!(-0.005), 2)
+        );
+        // a balance of exactly zero repays
+        assert_eq!(cents(dec!(100), dec!(100.02)), (dec!(100.00), dec!(0), 4));
+        assert_eq!(cents(dec!(100), dec!(99.99)), (dec!(100.00), dec!(0), 2));
+        assert_eq!(cents(dec!(100), dec!(100.00)), (dec!(100.00), dec!(0), 2));
+    }
+
+    #[test]
+    fn the_cent_search_gives_up_and_passes_errors_on() {
+        let never = smallest_repaying_cent(dec!(5), &mut |_| Ok(dec!(1)));
+        assert_eq!(
+            never.unwrap_err().message(),
+            "the cent search found no answer within 10000 cents of 5"
+        );
+        let always = smallest_repaying_cent(dec!(5), &mut |_| Ok(dec!(-1)));
+        assert_eq!(
+            always.unwrap_err().message(),
+            "the cent search found no answer within 10000 cents of 5"
+        );
+        let failing = smallest_repaying_cent(dec!(5), &mut |_| Err(Error::new("forecast failed")));
+        assert_eq!(failing.unwrap_err().message(), "forecast failed");
+    }
 }

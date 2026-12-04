@@ -1,0 +1,22 @@
+# cargo-mutants configuration (see https://mutants.rs).
+# Optimised test builds and short timeouts: a hung mutant is caught after seconds, not a minute.
+profile = "mutants"
+timeout_multiplier = 3.0
+minimum_test_timeout = 10
+
+# Mutants that cannot change behaviour. Line-anchored ones reappear (as missed) if the code moves.
+exclude_re = [
+    # get_fee: at a tier boundary the part charged is zero either way, so `<` and `<=` agree.
+    'replace < with <= in RateType::get_fee',
+    # due_flags fast path: one extra loop step writes nothing (the flag lookup is bounds-checked).
+    'replace < with <= in Schedule::due_flags',
+    # brentq (a port of scipy's algorithm, pinned on 11 functions in solver_tests):
+    # exact float ties in the convergence and step-size tests...
+    'engine\.rs:1335:.*replace < with <= in brentq',
+    'engine\.rs:1338:.*replace (&& with \|\||> with >=|< with <=) in brentq',
+    'engine\.rs:1359:.*replace > with >= in brentq',
+    # ...the interpolation safeguard: a rejected step falls back to bisection, same root...
+    'engine\.rs:1346:.*replace (< with <=|- with \+|- with /) in brentq',
+    # ...and `sbis > 0` is never reached with sbis == 0 (that returns at the convergence test).
+    'engine\.rs:1361:.*replace > with >= in brentq',
+]
