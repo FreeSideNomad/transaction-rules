@@ -1,0 +1,63 @@
+# transaction-rules
+
+[![crates.io](https://img.shields.io/crates/v/transaction-rules.svg)](https://crates.io/crates/transaction-rules)
+[![docs.rs](https://docs.rs/transaction-rules/badge.svg)](https://docs.rs/transaction-rules)
+[![CI](https://github.com/FreeSideNomad/transaction-rules/actions/workflows/ci.yml/badge.svg)](https://github.com/FreeSideNomad/transaction-rules/actions/workflows/ci.yml)
+
+Configurable transaction accounts — savings, loans, mortgages — driven by product configuration.
+
+A product (`AccountType`) is plain, serialisable data: positions, properties, rate tables,
+transaction types, schedules and formulas. The engine opens accounts, forecasts them day by day
+(scheduled, triggered, external and instalment transactions) and solves instalments such as a
+mortgage payment. Formulas are [safe-expr](https://github.com/FreeSideNomad/safe-expr) expressions,
+compiled once when the product is loaded:
+
+```text
+account.principal * accountType.interest.get_rate(value_date, account.principal) / 365
+transaction.amount * account.withholdingTax[value_date]
+account.start_date + months(1) - days(1)
+```
+
+```rust
+let runtime = AccountTypeRuntime::new(product)?;          // every formula compiled here
+let mut account = runtime.open(params)?;
+let solved = runtime.calculate_payment(&mut account, true)?;  // adjust_last_payment
+runtime.forecast(&mut account, end_date)?;
+assert_eq!(runtime.position(&account, "principal")?, Decimal::ZERO);
+```
+
+See the [documentation](https://docs.rs/transaction-rules) for a complete, runnable mortgage example.
+
+## Features
+
+- **Daily forecast engine:** start-of-day and end-of-day scheduled transactions, triggered
+  transactions (e.g. withholding tax on interest), external transactions, instalments.
+- **Payment solving:** Brent's method finds the instalment that brings a position to zero on a
+  date; the result is the smallest whole-cent payment that repays in full, optionally with the final
+  instalment adjusted so the balance ends at exactly zero.
+- **Exact arithmetic:** decimal throughout, banker's rounding to the cent unless a transaction type
+  keeps maximum precision.
+- **Tiered, value-dated rates and properties;** holiday calendars and business-day calculations.
+- **Extensible without forking:** register functions, variables, shared objects, per-account
+  objects and rate-table methods on `AccountTypeRuntime::builder`.
+- **Checked up front:** unknown names and wrong argument counts in product formulas fail when the
+  runtime is built, not in the middle of a forecast.
+
+## Performance
+
+Solving the payment of a 30-year mortgage (500,000 at 5.25 %, daily accrual, monthly
+capitalisation; 15 full daily forecasts): **13 ms** on Apple Silicon
+(`cargo run --release --example bench_mortgage`). The Python original takes about 1.4 s for the
+same job.
+
+## Origin
+
+A Rust port of the Python library
+[transaction-accounts](https://pypi.org/project/transaction-accounts/) (MIT), with the same
+results to the cent on its test suite, which is ported in `tests/python_port.rs`. Product formulas
+use a small, safe expression language instead of Python's `eval()`, so `Decimal(365)` becomes
+`365` and `relativedelta(months=+1)` becomes `months(1)`.
+
+## License
+
+MIT

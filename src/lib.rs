@@ -1,9 +1,81 @@
-//! `accounts`: configurable transaction accounts (savings, loans, mortgages), a Rust port of the
-//! Python `transaction-accounts` library. Product expressions are compiled with `safe-expr`.
+//! Configurable transaction accounts — savings, loans, mortgages — driven by product configuration.
 //!
-//! * [`AccountType`] — product configuration; pure data, serialisable.
-//! * [`AccountTypeRuntime`] — an account type plus application registrations (functions,
-//!   variables, namespaces, rate methods), with every expression compiled up front.
+//! A product ([`AccountType`]) is plain data: positions, properties, rate tables, transaction
+//! types, schedules and formulas. The engine opens accounts, forecasts them day by day (scheduled,
+//! triggered, external and instalment transactions) and solves instalments such as a mortgage
+//! payment. Formulas are [`safe_expr`] expressions, compiled once when the product is loaded.
+//!
+//! A Rust port of the Python library
+//! [transaction-accounts](https://pypi.org/project/transaction-accounts/), with matching results.
+//!
+//! ```
+//! use transaction_rules::*;
+//! use chrono::NaiveDate;
+//! use rust_decimal::Decimal;
+//!
+//! let date = |y, m, d| NaiveDate::from_ymd_opt(y, m, d).unwrap();
+//!
+//! // a 30-year mortgage: daily accrual, monthly capitalisation, monthly payment
+//! let mut product = AccountType::new("mortgage");
+//! for p in ["principal", "accrued", "interest_capitalized"] {
+//!     product.add_position_type(p);
+//! }
+//! product.add_property_type("advance");
+//! product.add_date_type("end_date");
+//! product.add_rate_type("interest").add_tier(date(2000, 1, 1), Decimal::MAX, Decimal::new(525, 4));
+//! product.add_transaction_type("advance", false).credit("principal");
+//! product.add_transaction_type("interestAccrued", true).credit("accrued");
+//! product.add_transaction_type("interestCapitalized", false)
+//!     .credit("interest_capitalized").debit("accrued").credit("principal");
+//! product.add_transaction_type("redemption", false).debit("principal");
+//! product.add_schedule_type(ScheduleType::new("advance", Frequency::Daily, EndType::EndDate, "1", "account.start_date")
+//!     .with_end_date("account.start_date"));
+//! product.add_schedule_type(ScheduleType::new("accrual", Frequency::Daily, EndType::NoEnd, "1", "account.start_date"));
+//! for name in ["interest", "redemption"] {
+//!     product.add_schedule_type(ScheduleType::new(name, Frequency::Monthly, EndType::EndDate, "1",
+//!         "account.start_date + months(1)").with_end_date("account.end_date"));
+//! }
+//! product.add_scheduled_transaction("advance", Timing::StartOfDay, "advance", "account.advance");
+//! product.add_scheduled_transaction("accrual", Timing::EndOfDay, "interestAccrued",
+//!     "account.principal * accountType.interest.get_rate(value_date, account.principal) / 365");
+//! product.add_scheduled_transaction("interest", Timing::EndOfDay, "interestCapitalized", "account.accrued");
+//! product.add_instalment_type(InstalmentType {
+//!     timing: Timing::StartOfDay,
+//!     schedule: "redemption".into(),
+//!     transaction_type: "redemption".into(),
+//!     solve_for_zero_position: "principal".into(),
+//!     solve_for_date: "end_date".into(),
+//! });
+//!
+//! let runtime = AccountTypeRuntime::new(product)?; // every formula is compiled here
+//! let mut account = runtime.open(OpenParams {
+//!     start_date: Some(date(2025, 1, 15)),
+//!     properties: vec![("advance".into(), Decimal::from(500_000).into())],
+//!     dates: vec![("end_date".into(), date(2055, 1, 15))],
+//!     ..Default::default()
+//! })?;
+//!
+//! let solved = runtime.calculate_payment(&mut account, true)?;
+//! assert_eq!(solved.payment, Decimal::new(276169, 2)); // 2761.69 a month
+//! assert_eq!(solved.last_payment, Decimal::new(276029, 2)); // final instalment absorbs the overpayment
+//!
+//! runtime.forecast(&mut account, date(2055, 1, 15))?;
+//! assert_eq!(runtime.position(&account, "principal")?, Decimal::ZERO);
+//! # Ok::<(), transaction_rules::Error>(())
+//! ```
+//!
+//! # Expressions
+//!
+//! Product formulas can use `value_date`, `transaction.amount` (in triggered transactions),
+//! `account.<position | property | date>`, `account.<property>[date]` for value-dated properties,
+//! `account.start_date`, and rate-table methods `accountType.<rate>.get_rate(date, amount)`,
+//! `get_fee(date, from, to)` and `get_daily_fee(users, date)`, plus the [`safe_expr`] built-ins.
+//!
+//! Applications add their own names with [`AccountTypeRuntime::builder`]: functions, variables,
+//! shared objects (e.g. a holiday [`Calendar`]), per-account objects ([`per_account`]) and extra
+//! rate-table methods. `AccountType` itself stays serialisable data.
+#![warn(missing_docs)]
+
 mod calendar;
 mod engine;
 mod expressions;
@@ -12,9 +84,14 @@ mod runtime;
 mod schedule;
 
 pub use calendar::{BusinessDayCalculation, Calendar, HolidayDate};
-pub use engine::*;
+pub use engine::{
+    group_by_date, valuation_difference, Account, AccountType, BusinessDayAdjustment, EndType,
+    ExternalTransaction, Frequency, InstalmentType, Op, OpenParams, PropertyValue, RateTier,
+    RateType, ScheduleType, ScheduledTransaction, Solved, Timing, Transaction,
+    TransactionDifference, TransactionType, TriggeredTransaction,
+};
 pub use expressions::Expressions;
-pub use namespaces::{per_account, standard_environment, standard_rate_methods, RateMethods};
+pub use namespaces::per_account;
 pub use runtime::{AccountTypeRuntime, RuntimeBuilder};
 pub use schedule::{Schedule, HORIZON_YEARS};
 

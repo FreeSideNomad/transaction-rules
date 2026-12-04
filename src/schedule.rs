@@ -1,25 +1,36 @@
-//! Port of Python runtime `Schedule`.
+//! Materialised schedules.
 use super::{BusinessDayAdjustment, EndType, Frequency};
 use chrono::{Duration, Months, NaiveDate};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
-/// How far ahead Python materialises schedules (`start_date + 50 years`).
+/// How far ahead schedules without an end are materialised (`start_date + 50 years`).
 pub const HORIZON_YEARS: u32 = 50;
 
+/// A schedule with concrete dates, built from a [`ScheduleType`](crate::ScheduleType) when an
+/// account opens, or supplied in [`OpenParams::schedules`](crate::OpenParams::schedules).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Schedule {
+    /// First date.
     pub start_date: NaiveDate,
+    /// How it ends.
     pub end_type: EndType,
+    /// Unit of the interval.
     pub frequency: Frequency,
+    /// Interval in days or months.
     pub interval: i64,
+    /// Business-day adjustment (not applied yet).
     #[serde(default)]
     pub adjustment: BusinessDayAdjustment,
+    /// Last date (inclusive), for [`EndType::EndDate`].
     pub end_date: Option<NaiveDate>,
+    /// Number of dates, for [`EndType::EndRepeats`].
     #[serde(default)]
     pub number_of_repeats: i64,
+    /// Extra dates that are always due.
     #[serde(default)]
     pub include_dates: Vec<NaiveDate>,
+    /// Dates that are never due.
     #[serde(default)]
     pub exclude_dates: Vec<NaiveDate>,
     #[serde(skip)]
@@ -27,7 +38,13 @@ pub struct Schedule {
 }
 
 impl Schedule {
-    pub fn new(start_date: NaiveDate, end_type: EndType, frequency: Frequency, interval: i64) -> Self {
+    /// A schedule with no end date, repeats, include or exclude dates yet.
+    pub fn new(
+        start_date: NaiveDate,
+        end_type: EndType,
+        frequency: Frequency,
+        interval: i64,
+    ) -> Self {
         Schedule {
             start_date,
             end_type,
@@ -43,18 +60,23 @@ impl Schedule {
     }
 
     fn is_simple_daily(&self) -> bool {
-        self.frequency == Frequency::Daily && self.interval == 1 && self.adjustment == BusinessDayAdjustment::NoAdjustment
+        self.frequency == Frequency::Daily
+            && self.interval == 1
+            && self.adjustment == BusinessDayAdjustment::NoAdjustment
     }
 
     fn last_date(&self) -> NaiveDate {
         self.start_date + Months::new(12 * HORIZON_YEARS)
     }
 
+    /// Whether `d` is a due date.
     pub fn is_due(&mut self, d: NaiveDate) -> bool {
         if self.is_simple_daily() {
             match self.end_type {
                 EndType::NoEnd => return d >= self.start_date,
-                EndType::EndDate => return self.start_date <= d && self.end_date.is_some_and(|e| d <= e),
+                EndType::EndDate => {
+                    return self.start_date <= d && self.end_date.is_some_and(|e| d <= e)
+                }
                 EndType::EndRepeats => {}
             }
         }
@@ -62,7 +84,7 @@ impl Schedule {
             let last = self.last_date();
             self.get_all_dates(last);
         }
-        self.cached.as_ref().unwrap().contains(&d)
+        self.cached.as_ref().is_some_and(|c| c.contains(&d))
     }
 
     fn next(&self, repeats: i64) -> NaiveDate {

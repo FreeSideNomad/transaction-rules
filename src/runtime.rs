@@ -1,7 +1,7 @@
 //! `AccountTypeRuntime`: an [`AccountType`] (pure, serialisable data) plus the code it needs,
 //! compiled and ready to open and value accounts.
 //!
-//! ```ignore
+//! ```text
 //! let product = AccountTypeRuntime::builder(account_type)          // e.g. loaded from JSON
 //!     .function("pmt", Arity::Exact(3), pmt)
 //!     .namespace(per_account::<Customer>("customer").field("discount", |c| Ok(Value::Num(c.discount))))
@@ -9,9 +9,12 @@
 //! let mut acc = product.open(params)?;
 //! let solved = product.calculate_payment(&mut acc, true)?;
 //! ```
-use crate::engine::{self, Account, AccountType, ExternalTransaction, OpenParams, RateType, Solved};
+use crate::engine::{
+    self, Account, AccountType, ExternalTransaction, OpenParams, RateType, Solved,
+};
 use crate::expressions::Expressions;
 use crate::namespaces::{standard_environment, standard_rate_methods, RateMethods};
+use crate::schedule::Schedule;
 use chrono::NaiveDate;
 use rust_decimal::Decimal;
 use safe_expr::{Arity, Environment, Error, Namespace, Value};
@@ -19,6 +22,10 @@ use std::collections::BTreeMap;
 
 type Registration = Box<dyn FnOnce(&mut Environment<Account>)>;
 
+/// An [`AccountType`] with every expression compiled, ready to open, forecast and solve accounts.
+///
+/// Build one with [`AccountTypeRuntime::new`] (built-in names only) or
+/// [`AccountTypeRuntime::builder`] to register application functions, variables and objects.
 pub struct AccountTypeRuntime {
     product: AccountType,
     expressions: Expressions,
@@ -26,7 +33,11 @@ pub struct AccountTypeRuntime {
 
 impl std::fmt::Debug for AccountTypeRuntime {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "AccountTypeRuntime({}, {:?})", self.product.name, self.expressions)
+        write!(
+            f,
+            "AccountTypeRuntime({}, {:?})",
+            self.product.name, self.expressions
+        )
     }
 }
 
@@ -86,42 +97,58 @@ impl RuntimeBuilder {
         self
     }
 
+    /// Compile every product expression; unknown names and wrong arity are reported here.
     pub fn build(self) -> Result<AccountTypeRuntime, Error> {
         let mut env = standard_environment(&self.product, self.rate_methods);
         for r in self.registrations {
             r(&mut env);
         }
         let expressions = Expressions::prepare_with(&self.product, env)?;
-        Ok(AccountTypeRuntime { product: self.product, expressions })
+        Ok(AccountTypeRuntime {
+            product: self.product,
+            expressions,
+        })
     }
 }
 
 impl AccountTypeRuntime {
+    /// Start registering application names for `product`.
     pub fn builder(product: AccountType) -> RuntimeBuilder {
-        RuntimeBuilder { product, rate_methods: standard_rate_methods(), registrations: Vec::new() }
+        RuntimeBuilder {
+            product,
+            rate_methods: standard_rate_methods(),
+            registrations: Vec::new(),
+        }
     }
 
-    /// Built-ins only.
+    /// A runtime with the built-in names only.
     pub fn new(product: AccountType) -> Result<Self, Error> {
         Self::builder(product).build()
     }
 
+    /// The account type.
     pub fn product(&self) -> &AccountType {
         &self.product
     }
 
+    /// The compiled product expressions.
     pub fn expressions(&self) -> &Expressions {
         &self.expressions
     }
 
+    /// Open an account: check parameters, materialise schedules and instalments.
     pub fn open(&self, params: OpenParams) -> Result<Account, Error> {
         Account::open(&self.product, &self.expressions, params)
     }
 
+    /// Run the account forward day by day up to `to`, posting scheduled, triggered and
+    /// instalment transactions.
     pub fn forecast(&self, acc: &mut Account, to: NaiveDate) -> Result<(), Error> {
         engine::forecast(&self.product, &self.expressions, acc, to)
     }
 
+    /// Like [`forecast`](Self::forecast), also posting external transactions grouped by date
+    /// ([`group_by_date`](crate::group_by_date)).
     pub fn forecast_with_external(
         &self,
         acc: &mut Account,
@@ -131,22 +158,43 @@ impl AccountTypeRuntime {
         engine::forecast_with_external(&self.product, &self.expressions, acc, to, external)
     }
 
-    /// Solve the regular payment; see [`engine::calculate_payment`].
-    pub fn calculate_payment(&self, acc: &mut Account, adjust_last_payment: bool) -> Result<Solved, Error> {
+    /// Solve the regular instalment so the instalment's position reaches zero on its date.
+    ///
+    /// Brent's method (scipy's algorithm) finds the payment; a whole-cent search then picks the
+    /// smallest payment that repays in full (position `<= 0`). With `adjust_last_payment` the
+    /// final instalment is reduced by the overpayment so the position ends at exactly zero.
+    /// The account is left with the solved instalments applied and its positions reset.
+    pub fn calculate_payment(
+        &self,
+        acc: &mut Account,
+        adjust_last_payment: bool,
+    ) -> Result<Solved, Error> {
         engine::calculate_payment(&self.product, &self.expressions, acc, adjust_last_payment)
     }
 
     /// Evaluate an ad-hoc expression for `acc` on `value_date`.
-    pub fn evaluate(&self, acc: &Account, src: &str, value_date: NaiveDate) -> Result<Value, Error> {
+    pub fn evaluate(
+        &self,
+        acc: &Account,
+        src: &str,
+        value_date: NaiveDate,
+    ) -> Result<Value, Error> {
         acc.set_frame(value_date, None);
         self.expressions.evaluate(src, acc)
     }
 
-    pub fn position(&self, acc: &Account, name: &str) -> Decimal {
+    /// The balance of a position by name.
+    pub fn position(&self, acc: &Account, name: &str) -> Result<Decimal, Error> {
         acc.position(&self.product, name)
     }
 
-    pub fn schedule_dates(&self, acc: &Account, name: &str) -> Vec<NaiveDate> {
+    /// A schedule of the account by name.
+    pub fn schedule<'a>(&self, acc: &'a Account, name: &str) -> Result<&'a Schedule, Error> {
+        acc.schedule(&self.product, name)
+    }
+
+    /// The due dates of a schedule by name.
+    pub fn schedule_dates(&self, acc: &Account, name: &str) -> Result<Vec<NaiveDate>, Error> {
         acc.schedule_dates(&self.product, name)
     }
 }

@@ -8,25 +8,43 @@
 //! | `account`     | positions, properties (`[date]` for value-dated), dates, `start_date` |
 //! | `accountType` | rate tables, with methods from a [`RateMethods`] registry         |
 use crate::engine::{err, Account, AccountType, RateType};
-use safe_expr::{Arity, Environment, IndexReader, MethodCall, MethodRegistry, Namespace, ObjectNamespace, Reader, Value};
 use rust_decimal::Decimal;
+use safe_expr::{
+    Arity, Environment, IndexReader, MethodCall, MethodRegistry, Namespace, ObjectNamespace,
+    Reader, Value,
+};
 use std::collections::HashMap;
 use std::sync::Arc;
 
 /// Methods callable on rate tables: `accountType.<rate>.<method>(..)`.
-pub type RateMethods = MethodRegistry<RateType>;
+pub(crate) type RateMethods = MethodRegistry<RateType>;
 
 /// The methods Python's `RateType` exposes: `get_rate`, `get_fee`, `get_daily_fee`.
-pub fn standard_rate_methods() -> RateMethods {
+pub(crate) fn standard_rate_methods() -> RateMethods {
     let mut m = RateMethods::new();
-    m.register("get_rate", Arity::Exact(2), |r, a| Ok(Value::Num(r.get_rate(a[0].as_date()?, a[1].as_num()?)?)));
-    m.register("get_fee", Arity::Exact(3), |r, a| Ok(Value::Num(r.get_fee(a[0].as_date()?, a[1].as_num()?, a[2].as_num()?)?)));
-    m.register("get_daily_fee", Arity::Exact(2), |r, a| Ok(Value::Num(r.get_daily_fee(a[0].as_num()?, a[1].as_date()?)?)));
+    m.register("get_rate", Arity::Exact(2), |r, a| {
+        Ok(Value::Num(r.get_rate(a[0].as_date()?, a[1].as_num()?)?))
+    });
+    m.register("get_fee", Arity::Exact(3), |r, a| {
+        Ok(Value::Num(r.get_fee(
+            a[0].as_date()?,
+            a[1].as_num()?,
+            a[2].as_num()?,
+        )?))
+    });
+    m.register("get_daily_fee", Arity::Exact(2), |r, a| {
+        Ok(Value::Num(
+            r.get_daily_fee(a[0].as_num()?, a[1].as_date()?)?,
+        ))
+    });
     m
 }
 
 /// Standard functions plus the built-in namespaces for `product`.
-pub fn standard_environment(product: &AccountType, rate_methods: RateMethods) -> Environment<Account> {
+pub(crate) fn standard_environment(
+    product: &AccountType,
+    rate_methods: RateMethods,
+) -> Environment<Account> {
     let mut env = Environment::new();
     env.variable("value_date", |a: &Account| Ok(Value::Date(a.value_date())));
     env.namespace(TransactionNamespace);
@@ -35,7 +53,9 @@ pub fn standard_environment(product: &AccountType, rate_methods: RateMethods) ->
     env
 }
 
-/// Expose a per-account application object `T` (attached with [`Account::insert_extension`]).
+/// Expose a per-account application object `T`, attached with [`Account::insert_extension`],
+/// under `root`. Add fields and methods with [`ObjectNamespace::field`] and
+/// [`ObjectNamespace::method`]; evaluating against an account without a `T` is an error.
 pub fn per_account<T: Send + Sync + 'static>(root: &str) -> ObjectNamespace<Account, T> {
     ObjectNamespace::from_context(root, |a: &Account| a.extension::<T>())
 }
@@ -88,7 +108,10 @@ impl AccountNamespace {
         for (i, n) in p.positions.iter().enumerate() {
             fields.insert(n.clone(), Field::Position(i));
         }
-        AccountNamespace { fields, properties: p.properties.clone() }
+        AccountNamespace {
+            fields,
+            properties: p.properties.clone(),
+        }
     }
 }
 
@@ -107,7 +130,9 @@ impl Namespace<Account> for AccountNamespace {
                 let name = self.properties[i].clone();
                 Arc::new(move |a: &Account| {
                     if a.dated_properties[i].is_some() {
-                        return err(format!("account.{name} is value-dated; use account.{name}[value_date]"));
+                        return err(format!(
+                            "account.{name} is value-dated; use account.{name}[value_date]"
+                        ));
                     }
                     Ok(Value::Num(a.properties[i]))
                 })
@@ -118,7 +143,9 @@ impl Namespace<Account> for AccountNamespace {
     fn indexed(&self, rest: &[&str]) -> Option<IndexReader<Account>> {
         let [name] = rest else { return None };
         match *self.fields.get(*name)? {
-            Field::Property(i) => Some(Arc::new(move |a: &Account, key: &Value| Ok(Value::Num(a.property_at(i, key.as_date()?)?)))),
+            Field::Property(i) => Some(Arc::new(move |a: &Account, key: &Value| {
+                Ok(Value::Num(a.property_at(i, key.as_date()?)?))
+            })),
             _ => None,
         }
     }
@@ -133,7 +160,14 @@ struct AccountTypeNamespace {
 
 impl AccountTypeNamespace {
     fn new(p: &AccountType, methods: RateMethods) -> Self {
-        AccountTypeNamespace { rates: p.rates.iter().map(|r| (r.name.clone(), Arc::new(r.clone()))).collect(), methods }
+        AccountTypeNamespace {
+            rates: p
+                .rates
+                .iter()
+                .map(|r| (r.name.clone(), Arc::new(r.clone())))
+                .collect(),
+            methods,
+        }
     }
 }
 
@@ -146,7 +180,10 @@ impl Namespace<Account> for AccountTypeNamespace {
         let [rate] = rest else { return None };
         let rate = self.rates.get(*rate)?.clone();
         let (arity, f) = self.methods.get(name)?;
-        Some((arity, Arc::new(move |_: &Account, args: &[Value]| f(&rate, args))))
+        Some((
+            arity,
+            Arc::new(move |_: &Account, args: &[Value]| f(&rate, args)),
+        ))
     }
 }
 

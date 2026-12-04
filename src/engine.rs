@@ -1,17 +1,17 @@
 //! Configuration, accounts and the forecast engine.
-//! Semantics deliberately mirror Python 0.2.1 so results can be compared exactly.
+//! Semantics deliberately mirror Python transaction-accounts 0.2.1 so results compare exactly.
 use crate::expressions::Expressions;
 use crate::schedule::{Schedule, HORIZON_YEARS};
-use safe_expr::Error;
-use std::any::{Any, TypeId};
-use std::cell::Cell;
-use std::sync::Arc;
 use chrono::{Months, NaiveDate};
 use rust_decimal::prelude::*;
 use rust_decimal::RoundingStrategy;
+use safe_expr::Error;
 use serde::{Deserialize, Serialize};
+use std::any::{Any, TypeId};
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::str::FromStr;
+use std::sync::Arc;
 
 pub(crate) fn err<T>(msg: impl Into<String>) -> Result<T, Error> {
     Err(Error::new(msg.into()))
@@ -19,42 +19,102 @@ pub(crate) fn err<T>(msg: impl Into<String>) -> Result<T, Error> {
 
 // ---- configuration (mirrors accounts.metadata) ----------------------------------
 
+/// What a transaction type does to a position.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Op { Credit, Debit, Set }
+#[non_exhaustive]
+pub enum Op {
+    /// Add the amount to the position.
+    Credit,
+    /// Subtract the amount from the position.
+    Debit,
+    /// Replace the position with the amount.
+    Set,
+}
 
+/// When in the day a scheduled transaction or instalment is posted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Timing { StartOfDay, EndOfDay }
+#[non_exhaustive]
+pub enum Timing {
+    /// Before external transactions of the day.
+    StartOfDay,
+    /// After everything else that day (accruals, capitalisation).
+    EndOfDay,
+}
 
+/// The unit of a schedule's interval.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Frequency { Daily, Monthly }
+#[non_exhaustive]
+pub enum Frequency {
+    /// Every `interval` days.
+    Daily,
+    /// Every `interval` months, clamped to the month end.
+    Monthly,
+}
 
+/// How a schedule ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum EndType { NoEnd, EndDate, EndRepeats }
+#[non_exhaustive]
+pub enum EndType {
+    /// Runs to the forecast horizon ([`HORIZON_YEARS`]).
+    NoEnd,
+    /// Runs to an end date (inclusive).
+    EndDate,
+    /// Runs for a number of repeats.
+    EndRepeats,
+}
 
+/// How schedule dates falling on non-business days move. Not applied yet (as in the Python
+/// original); kept so configurations round-trip.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum BusinessDayAdjustment {
+    /// Keep the date.
     #[default]
     NoAdjustment,
+    /// Move to the next business day.
     NextWorkingDay,
+    /// Move to the previous business day.
     PreviousWorkingDay,
+    /// Move to the closest business day.
     ClosestWorkingDay,
 }
 
+/// One band of a tiered rate table: `rate` applies to amounts in `from..=to`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct RateTier { pub from: Decimal, pub to: Decimal, pub rate: Decimal }
+pub struct RateTier {
+    /// Lower bound of the band.
+    pub from: Decimal,
+    /// Upper bound of the band.
+    pub to: Decimal,
+    /// The rate (e.g. `0.0525` for 5.25 %).
+    pub rate: Decimal,
+}
 
+/// A value-dated, tiered rate table, available to expressions as `accountType.<name>`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct RateType { pub name: String, pub tiers: BTreeMap<NaiveDate, Vec<RateTier>> }
+pub struct RateType {
+    /// Name used in expressions.
+    pub name: String,
+    /// Tiers by the date they take effect; the latest set on or before a date applies.
+    pub tiers: BTreeMap<NaiveDate, Vec<RateTier>>,
+}
 
 impl RateType {
+    /// An empty rate table.
     pub fn new(name: &str) -> Self {
-        RateType { name: name.into(), tiers: BTreeMap::new() }
+        RateType {
+            name: name.into(),
+            tiers: BTreeMap::new(),
+        }
     }
 
     /// Same as Python `add_tier`: the new tier starts where the previous highest one ended.
     pub fn add_tier(&mut self, value_date: NaiveDate, to: Decimal, rate: Decimal) -> &mut Self {
         let from = self.get_max_to_amount(value_date);
-        self.tiers.entry(value_date).or_default().push(RateTier { from, to, rate });
+        self.tiers
+            .entry(value_date)
+            .or_default()
+            .push(RateTier { from, to, rate });
         self
     }
 
@@ -71,24 +131,46 @@ impl RateType {
             .range(..=value_date)
             .next_back()
             .map(|(_, t)| t.as_slice())
-            .ok_or_else(|| Error::new(format!("no rate tiers for {value_date} in rate table {}", self.name)))
+            .ok_or_else(|| {
+                Error::new(format!(
+                    "no rate tiers for {value_date} in rate table {}",
+                    self.name
+                ))
+            })
     }
 
+    /// The rate for `amount` on `value_date`; zero for negative amounts below every tier.
     pub fn get_rate(&self, value_date: NaiveDate, amount: Decimal) -> Result<Decimal, Error> {
-        match self.tiers_at(value_date)?.iter().find(|t| t.from <= amount && amount <= t.to) {
+        match self
+            .tiers_at(value_date)?
+            .iter()
+            .find(|t| t.from <= amount && amount <= t.to)
+        {
             Some(t) => Ok(t.rate),
             None if amount < Decimal::ZERO => Ok(Decimal::ZERO),
-            None => err(format!("no rate tier for amount {amount} on {value_date} in {}", self.name)),
+            None => err(format!(
+                "no rate tier for amount {amount} on {value_date} in {}",
+                self.name
+            )),
         }
     }
 
     /// Tiered fee for the band [from, to) (Python `get_fee`).
-    pub fn get_fee(&self, value_date: NaiveDate, from: Decimal, to: Decimal) -> Result<Decimal, Error> {
+    pub fn get_fee(
+        &self,
+        value_date: NaiveDate,
+        from: Decimal,
+        to: Decimal,
+    ) -> Result<Decimal, Error> {
         let mut processed = from;
         let mut fee = Decimal::ZERO;
         for t in self.tiers_at(value_date)? {
             if t.from <= processed && processed < t.to {
-                let (part, last) = if to < t.to { (to - processed, true) } else { (t.to - processed, false) };
+                let (part, last) = if to < t.to {
+                    (to - processed, true)
+                } else {
+                    (t.to - processed, false)
+                };
                 fee += part * t.rate;
                 processed += part;
                 if last {
@@ -106,39 +188,66 @@ impl RateType {
     }
 }
 
+/// A kind of transaction and the positions it moves.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct TransactionType { pub name: String, pub rules: Vec<(Op, String)>, pub maximum_precision: bool }
+pub struct TransactionType {
+    /// Name used by schedules, triggers and external transactions.
+    pub name: String,
+    /// Position updates applied in order.
+    pub rules: Vec<(Op, String)>,
+    /// Keep full precision; otherwise amounts are rounded to 2 decimal places (banker's rounding).
+    pub maximum_precision: bool,
+}
 
 impl TransactionType {
+    /// Credit `position` with the amount.
     pub fn credit(&mut self, position: &str) -> &mut Self {
         self.rules.push((Op::Credit, position.into()));
         self
     }
+    /// Debit `position` with the amount.
     pub fn debit(&mut self, position: &str) -> &mut Self {
         self.rules.push((Op::Debit, position.into()));
         self
     }
+    /// Set `position` to the amount.
     pub fn set(&mut self, position: &str) -> &mut Self {
         self.rules.push((Op::Set, position.into()));
         self
     }
 }
 
+/// A recurring schedule; its dates are computed from expressions when an account opens.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ScheduleType {
+    /// Name used by scheduled transactions and the instalment.
     pub name: String,
+    /// Unit of the interval.
     pub frequency: Frequency,
+    /// How the schedule ends.
     pub end_type: EndType,
+    /// Business-day adjustment (not applied yet).
     #[serde(default)]
     pub business_day_adjustment: BusinessDayAdjustment,
+    /// Interval, e.g. `"1"`.
     pub interval_expression: String,
+    /// First date, e.g. `"account.start_date + months(1)"`.
     pub start_date_expression: String,
+    /// Last date, for [`EndType::EndDate`].
     pub end_date_expression: Option<String>,
+    /// Number of repeats, for [`EndType::EndRepeats`].
     pub number_of_repeats_expression: Option<String>,
 }
 
 impl ScheduleType {
-    pub fn new(name: &str, frequency: Frequency, end_type: EndType, interval: &str, start: &str) -> Self {
+    /// A schedule with interval and start-date expressions.
+    pub fn new(
+        name: &str,
+        frequency: Frequency,
+        end_type: EndType,
+        interval: &str,
+        start: &str,
+    ) -> Self {
         ScheduleType {
             name: name.into(),
             frequency,
@@ -150,76 +259,139 @@ impl ScheduleType {
             number_of_repeats_expression: None,
         }
     }
+    /// Set the end-date expression.
     pub fn with_end_date(mut self, expression: &str) -> Self {
         self.end_date_expression = Some(expression.into());
         self
     }
+    /// Set the number-of-repeats expression.
     pub fn with_repeats(mut self, expression: &str) -> Self {
         self.number_of_repeats_expression = Some(expression.into());
         self
     }
 }
 
+/// A transaction posted on every date of a schedule, with an amount from an expression.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ScheduledTransaction {
+    /// The schedule that triggers it.
     pub schedule: String,
+    /// When in the day it is posted.
     pub timing: Timing,
+    /// The transaction type posted.
     pub transaction_type: String,
+    /// The amount, e.g. `"account.accrued"`; zero amounts are not posted.
     pub amount_expression: String,
 }
 
+/// A transaction generated whenever another one is posted (e.g. withholding tax on interest).
+/// `transaction.amount` is the triggering amount.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct TriggeredTransaction { pub trigger: String, pub generated: String, pub amount_expression: String }
+pub struct TriggeredTransaction {
+    /// The transaction type that triggers it.
+    pub trigger: String,
+    /// The transaction type generated.
+    pub generated: String,
+    /// The amount, e.g. `"transaction.amount * account.withholdingTax[value_date]"`.
+    pub amount_expression: String,
+}
 
+/// A calculated instalment (loan or mortgage payment), solved by
+/// [`AccountTypeRuntime::calculate_payment`](crate::AccountTypeRuntime::calculate_payment).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InstalmentType {
+    /// When in the day it is posted.
     pub timing: Timing,
+    /// The schedule of payment dates.
     pub schedule: String,
+    /// The transaction type posted.
     pub transaction_type: String,
+    /// The position that must reach zero (e.g. `principal`).
     pub solve_for_zero_position: String,
+    /// The account date by which it must reach zero (e.g. `end_date`).
     pub solve_for_date: String,
 }
 
+/// A product configuration: pure data, serialisable with serde (e.g. JSON).
+///
+/// Turn it into an [`AccountTypeRuntime`](crate::AccountTypeRuntime) to open and forecast accounts.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct AccountType {
+    /// Product name.
     pub name: String,
+    /// Position names (balances), e.g. `principal`, `accrued`.
     pub positions: Vec<String>,
+    /// Numeric property names, supplied per account (scalar or value-dated).
     pub properties: Vec<String>,
+    /// Date names, supplied per account (e.g. `end_date`).
     pub dates: Vec<String>,
+    /// Rate tables.
     pub rates: Vec<RateType>,
+    /// Transaction types.
     pub transaction_types: Vec<TransactionType>,
+    /// Schedules.
     pub schedule_types: Vec<ScheduleType>,
+    /// Transactions posted on schedule dates.
     pub scheduled_transactions: Vec<ScheduledTransaction>,
+    /// Transactions generated by other transactions.
     pub triggered_transactions: Vec<TriggeredTransaction>,
+    /// The calculated instalment, if any.
     pub instalment: Option<InstalmentType>,
 }
 
 fn index_of(names: &[String], name: &str, what: &str) -> Result<usize, Error> {
-    names.iter().position(|n| n == name).ok_or_else(|| Error::new(format!("unknown {what} '{name}'")))
+    names
+        .iter()
+        .position(|n| n == name)
+        .ok_or_else(|| Error::new(format!("unknown {what} '{name}'")))
 }
 
 /// Builder API mirroring the Python `AccountType.add_*` methods.
 impl AccountType {
+    /// An empty product.
     pub fn new(name: &str) -> Self {
-        AccountType { name: name.into(), ..Default::default() }
+        AccountType {
+            name: name.into(),
+            ..Default::default()
+        }
     }
+    /// Add a position.
     pub fn add_position_type(&mut self, name: &str) {
         self.positions.push(name.into());
     }
+    /// Add a property.
     pub fn add_property_type(&mut self, name: &str) {
         self.properties.push(name.into());
     }
+    /// Add a date.
     pub fn add_date_type(&mut self, name: &str) {
         self.dates.push(name.into());
     }
-    pub fn add_transaction_type(&mut self, name: &str, maximum_precision: bool) -> &mut TransactionType {
-        self.transaction_types.push(TransactionType { name: name.into(), rules: Vec::new(), maximum_precision });
+    /// Add a transaction type and return it for `credit`/`debit`/`set` rules.
+    pub fn add_transaction_type(
+        &mut self,
+        name: &str,
+        maximum_precision: bool,
+    ) -> &mut TransactionType {
+        self.transaction_types.push(TransactionType {
+            name: name.into(),
+            rules: Vec::new(),
+            maximum_precision,
+        });
         self.transaction_types.last_mut().unwrap()
     }
+    /// Add a schedule.
     pub fn add_schedule_type(&mut self, s: ScheduleType) {
         self.schedule_types.push(s);
     }
-    pub fn add_scheduled_transaction(&mut self, schedule: &str, timing: Timing, transaction_type: &str, amount_expression: &str) {
+    /// Add a scheduled transaction.
+    pub fn add_scheduled_transaction(
+        &mut self,
+        schedule: &str,
+        timing: Timing,
+        transaction_type: &str,
+        amount_expression: &str,
+    ) {
         self.scheduled_transactions.push(ScheduledTransaction {
             schedule: schedule.into(),
             timing,
@@ -227,17 +399,25 @@ impl AccountType {
             amount_expression: amount_expression.into(),
         });
     }
+    /// Add a rate table and return it for `add_tier`.
     pub fn add_rate_type(&mut self, name: &str) -> &mut RateType {
         self.rates.push(RateType::new(name));
         self.rates.last_mut().unwrap()
     }
-    pub fn add_trigger_transaction(&mut self, trigger: &str, generated: &str, amount_expression: &str) {
+    /// Add a triggered transaction.
+    pub fn add_trigger_transaction(
+        &mut self,
+        trigger: &str,
+        generated: &str,
+        amount_expression: &str,
+    ) {
         self.triggered_transactions.push(TriggeredTransaction {
             trigger: trigger.into(),
             generated: generated.into(),
             amount_expression: amount_expression.into(),
         });
     }
+    /// Set the calculated instalment.
     pub fn add_instalment_type(&mut self, i: InstalmentType) {
         self.instalment = Some(i);
     }
@@ -251,8 +431,16 @@ impl AccountType {
             v.extend(s.end_date_expression.as_deref());
             v.extend(s.number_of_repeats_expression.as_deref());
         }
-        v.extend(self.scheduled_transactions.iter().map(|s| s.amount_expression.as_str()));
-        v.extend(self.triggered_transactions.iter().map(|s| s.amount_expression.as_str()));
+        v.extend(
+            self.scheduled_transactions
+                .iter()
+                .map(|s| s.amount_expression.as_str()),
+        );
+        v.extend(
+            self.triggered_transactions
+                .iter()
+                .map(|s| s.amount_expression.as_str()),
+        );
         v
     }
     fn transaction_type(&self, name: &str) -> Result<usize, Error> {
@@ -262,26 +450,46 @@ impl AccountType {
             .ok_or_else(|| Error::new(format!("unknown transaction type '{name}'")))
     }
     fn schedule_type(&self, name: &str) -> Result<usize, Error> {
-        self.schedule_types.iter().position(|t| t.name == name).ok_or_else(|| Error::new(format!("unknown schedule '{name}'")))
+        self.schedule_types
+            .iter()
+            .position(|t| t.name == name)
+            .ok_or_else(|| Error::new(format!("unknown schedule '{name}'")))
     }
 }
 
 // ---- runtime --------------------------------------------------------------------
 
+/// A posted transaction.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub struct Transaction { pub value_date: NaiveDate, pub transaction_type: u16, pub amount: Decimal, pub system_generated: bool }
+pub struct Transaction {
+    /// Value date.
+    pub value_date: NaiveDate,
+    /// Index into [`AccountType::transaction_types`].
+    pub transaction_type: u16,
+    /// Amount (rounded to 2 dp unless the type keeps maximum precision).
+    pub amount: Decimal,
+    /// Posted by the engine (schedule, trigger, instalment) rather than supplied externally.
+    pub system_generated: bool,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub struct Instalment { pub amount: Decimal, pub is_fixed: bool }
+pub(crate) struct Instalment {
+    pub(crate) amount: Decimal,
+    pub(crate) is_fixed: bool,
+}
 
 /// A property value: a plain value, or value-dated (latest value on or before a date).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum PropertyValue {
+    /// One value for the life of the account.
     Scalar(Decimal),
+    /// Values by effective date; read in expressions as `account.<name>[value_date]`.
     Dated(BTreeMap<NaiveDate, Decimal>),
 }
 
 impl PropertyValue {
+    /// A value-dated property from `(effective date, value)` pairs.
     pub fn dated<I: IntoIterator<Item = (NaiveDate, Decimal)>>(values: I) -> Self {
         PropertyValue::Dated(values.into_iter().collect())
     }
@@ -293,18 +501,31 @@ impl From<Decimal> for PropertyValue {
     }
 }
 
+/// Parameters for opening an account.
 #[derive(Debug, Clone, Default)]
 pub struct OpenParams {
+    /// Start date (required).
     pub start_date: Option<NaiveDate>,
+    /// A value for every property of the account type.
     pub properties: Vec<(String, PropertyValue)>,
+    /// A value for every date of the account type.
     pub dates: Vec<(String, NaiveDate)>,
     /// Pre-built schedules that replace the ones computed from the schedule types.
     pub schedules: Vec<(String, Schedule)>,
 }
 
+/// A transaction supplied from outside the product rules (deposit, withdrawal, ...).
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ExternalTransaction { pub transaction_type: String, pub amount: Decimal, pub value_date: NaiveDate }
+pub struct ExternalTransaction {
+    /// Transaction type name.
+    pub transaction_type: String,
+    /// Amount.
+    pub amount: Decimal,
+    /// Value date.
+    pub value_date: NaiveDate,
+}
 
+/// Group external transactions by value date, as `forecast_with_external` expects.
 pub fn group_by_date(v: Vec<ExternalTransaction>) -> BTreeMap<NaiveDate, Vec<ExternalTransaction>> {
     let mut m: BTreeMap<NaiveDate, Vec<ExternalTransaction>> = BTreeMap::new();
     for t in v {
@@ -319,20 +540,29 @@ struct Plan {
     tx_rules: Vec<Vec<(Op, usize)>>,
     tx_max_precision: Vec<bool>,
     scheduled: Vec<(usize, Timing, usize, usize)>, // schedule, timing, tx type, expr id
-    triggers: Vec<Option<(usize, usize)>>,          // per tx type: generated tx type, expr id
+    triggers: Vec<Option<(usize, usize)>>,         // per tx type: generated tx type, expr id
     instalment: Option<(Timing, usize, usize, usize)>, // timing, tx type, position, date idx
 }
 
+/// An open account: its parameters, positions and posted transactions.
+///
+/// Created by [`AccountTypeRuntime::open`](crate::AccountTypeRuntime::open). Serialisable; a
+/// deserialised account must be reopened before it can be forecast.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Account {
+    /// Start date.
     pub start_date: NaiveDate,
+    /// Position balances, in [`AccountType::positions`] order.
     pub positions: Vec<Decimal>,
     /// Scalar property values (value-dated ones hold zero here).
     pub properties: Vec<Decimal>,
     /// Value-dated property series, by property index.
     pub dated_properties: Vec<Option<BTreeMap<NaiveDate, Decimal>>>,
+    /// Date values, in [`AccountType::dates`] order.
     pub dates: Vec<NaiveDate>,
+    /// Schedules, in [`AccountType::schedule_types`] order.
     pub schedules: Vec<Schedule>,
+    /// Posted transactions, in posting order.
     pub transactions: Vec<Transaction>,
     // ---- derived at open (not serialised; reopen an account to rebuild) ----
     #[serde(skip)]
@@ -352,14 +582,14 @@ pub struct Account {
 
 /// Per-evaluation values (`value_date`, `transaction.amount`), set by the engine before each eval.
 #[derive(Debug, Clone, Copy, Default)]
-pub struct Frame {
-    pub value_date: NaiveDate,
-    pub transaction_amount: Option<Decimal>,
+pub(crate) struct Frame {
+    pub(crate) value_date: NaiveDate,
+    pub(crate) transaction_amount: Option<Decimal>,
 }
 
 /// Typed per-account objects supplied by the application (customer data, ...).
 #[derive(Clone, Default)]
-pub struct Extensions(Vec<(TypeId, Arc<dyn Any + Send + Sync>)>);
+pub(crate) struct Extensions(Vec<(TypeId, Arc<dyn Any + Send + Sync>)>);
 
 impl std::fmt::Debug for Extensions {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -368,13 +598,20 @@ impl std::fmt::Debug for Extensions {
 }
 
 impl Account {
+    /// Attach an application object of type `T` (one per type; replaces an earlier one).
+    /// Expose it to expressions with [`per_account`](crate::per_account).
     pub fn insert_extension<T: Any + Send + Sync>(&mut self, value: T) {
         self.extensions.0.retain(|(t, _)| *t != TypeId::of::<T>());
         self.extensions.0.push((TypeId::of::<T>(), Arc::new(value)));
     }
 
+    /// The attached object of type `T`, if any.
     pub fn extension<T: Any + Send + Sync>(&self) -> Option<&T> {
-        self.extensions.0.iter().find(|(t, _)| *t == TypeId::of::<T>()).and_then(|(_, v)| v.downcast_ref())
+        self.extensions
+            .0
+            .iter()
+            .find(|(t, _)| *t == TypeId::of::<T>())
+            .and_then(|(_, v)| v.downcast_ref())
     }
 
     /// The value date of the evaluation in progress.
@@ -389,16 +626,26 @@ impl Account {
         self.frame.get().transaction_amount
     }
 
-    /// Set the evaluation frame (used by the engine and ad-hoc evaluation).
+    /// Set the value date and triggering amount seen by the next evaluation, for evaluating
+    /// compiled [`Expressions`] directly.
     #[inline]
     pub fn set_frame(&self, value_date: NaiveDate, transaction_amount: Option<Decimal>) {
-        self.frame.set(Frame { value_date, transaction_amount });
+        self.frame.set(Frame {
+            value_date,
+            transaction_amount,
+        });
     }
 }
 
 impl Account {
-    pub fn open(p: &AccountType, b: &Expressions, params: OpenParams) -> Result<Account, Error> {
-        let start_date = params.start_date.ok_or_else(|| Error::new("start_date is required"))?;
+    pub(crate) fn open(
+        p: &AccountType,
+        b: &Expressions,
+        params: OpenParams,
+    ) -> Result<Account, Error> {
+        let start_date = params
+            .start_date
+            .ok_or_else(|| Error::new("start_date is required"))?;
         let mut properties = vec![Decimal::ZERO; p.properties.len()];
         let mut dated_properties = vec![None; p.properties.len()];
         let mut set = vec![false; p.properties.len()];
@@ -411,13 +658,19 @@ impl Account {
             set[i] = true;
         }
         if let Some(i) = set.iter().position(|s| !s) {
-            return err(format!("property {} is required for account type {}", p.properties[i], p.name));
+            return err(format!(
+                "property {} is required for account type {}",
+                p.properties[i], p.name
+            ));
         }
         let mut dates = vec![start_date; p.dates.len()];
         for (k, v) in &params.dates {
             dates[index_of(&p.dates, k, "date")?] = *v;
         }
-        let expr = |src: &str| b.expr_id(src).ok_or_else(|| Error::new(format!("expression not prepared: {src}")));
+        let expr = |src: &str| {
+            b.expr_id(src)
+                .ok_or_else(|| Error::new(format!("expression not prepared: {src}")))
+        };
 
         let mut tx_rules = Vec::new();
         for t in &p.transaction_types {
@@ -430,15 +683,29 @@ impl Account {
         }
         let mut triggers = vec![None; p.transaction_types.len()];
         for t in &p.triggered_transactions {
-            triggers[p.transaction_type(&t.trigger)?] = Some((p.transaction_type(&t.generated)?, expr(&t.amount_expression)?));
+            triggers[p.transaction_type(&t.trigger)?] = Some((
+                p.transaction_type(&t.generated)?,
+                expr(&t.amount_expression)?,
+            ));
         }
         let plan = Plan {
             tx_rules,
-            tx_max_precision: p.transaction_types.iter().map(|t| t.maximum_precision).collect(),
+            tx_max_precision: p
+                .transaction_types
+                .iter()
+                .map(|t| t.maximum_precision)
+                .collect(),
             scheduled: p
                 .scheduled_transactions
                 .iter()
-                .map(|s| Ok((p.schedule_type(&s.schedule)?, s.timing, p.transaction_type(&s.transaction_type)?, expr(&s.amount_expression)?)))
+                .map(|s| {
+                    Ok((
+                        p.schedule_type(&s.schedule)?,
+                        s.timing,
+                        p.transaction_type(&s.transaction_type)?,
+                        expr(&s.amount_expression)?,
+                    ))
+                })
                 .collect::<Result<_, Error>>()?,
             triggers,
             instalment: match &p.instalment {
@@ -462,7 +729,10 @@ impl Account {
             dates,
             schedules: Vec::new(),
             transactions: Vec::new(),
-            frame: Cell::new(Frame { value_date: start_date, transaction_amount: None }),
+            frame: Cell::new(Frame {
+                value_date: start_date,
+                transaction_amount: None,
+            }),
             extensions: Extensions::default(),
             due: Vec::new(),
             instalments: vec![None; days],
@@ -489,18 +759,26 @@ impl Account {
             }
             acc.schedules.push(sched);
         }
-        acc.due = acc.schedules.iter_mut().map(|s| s.due_flags(start_date, days)).collect();
+        acc.due = acc
+            .schedules
+            .iter_mut()
+            .map(|s| s.due_flags(start_date, days))
+            .collect();
         if let Some(i) = &p.instalment {
             let sched = p.schedule_type(&i.schedule)?;
             for (off, due) in acc.due[sched].iter().enumerate() {
                 if *due {
-                    acc.instalments[off] = Some(Instalment { amount: Decimal::ZERO, is_fixed: false });
+                    acc.instalments[off] = Some(Instalment {
+                        amount: Decimal::ZERO,
+                        is_fixed: false,
+                    });
                 }
             }
         }
         Ok(acc)
     }
 
+    /// Set the amount of every calculated (not fixed) instalment, e.g. a known payment.
     pub fn apply_calculated_instalment(&mut self, amount: Decimal) {
         for i in self.instalments.iter_mut().flatten() {
             if !i.is_fixed {
@@ -509,26 +787,30 @@ impl Account {
         }
     }
 
-    pub fn position(&self, p: &AccountType, name: &str) -> Decimal {
-        self.positions[index_of(&p.positions, name, "position").unwrap()]
+    pub(crate) fn position(&self, p: &AccountType, name: &str) -> Result<Decimal, Error> {
+        Ok(self.positions[index_of(&p.positions, name, "position")?])
     }
 
-    pub fn schedule(&self, p: &AccountType, name: &str) -> &Schedule {
-        &self.schedules[p.schedule_type(name).unwrap()]
+    pub(crate) fn schedule(&self, p: &AccountType, name: &str) -> Result<&Schedule, Error> {
+        Ok(&self.schedules[p.schedule_type(name)?])
     }
 
-    pub fn schedule_dates(&self, p: &AccountType, name: &str) -> Vec<NaiveDate> {
-        let s = p.schedule_type(name).unwrap();
-        self.due[s]
+    pub(crate) fn schedule_dates(
+        &self,
+        p: &AccountType,
+        name: &str,
+    ) -> Result<Vec<NaiveDate>, Error> {
+        let s = p.schedule_type(name)?;
+        Ok(self.due[s]
             .iter()
             .enumerate()
             .filter(|(_, due)| **due)
             .map(|(off, _)| self.start_date + chrono::Duration::days(off as i64))
-            .collect()
+            .collect())
     }
 
     /// Value-dated property on `d`, or the scalar value for a plain property.
-    pub fn property_at(&self, i: usize, d: NaiveDate) -> Result<Decimal, Error> {
+    pub(crate) fn property_at(&self, i: usize, d: NaiveDate) -> Result<Decimal, Error> {
         match &self.dated_properties[i] {
             None => Ok(self.properties[i]),
             Some(series) => series
@@ -555,7 +837,6 @@ fn round2(x: Decimal) -> Decimal {
 }
 
 fn create_transaction(
-    p: &AccountType,
     b: &Expressions,
     acc: &mut Account,
     tt: usize,
@@ -571,16 +852,27 @@ fn create_transaction(
             Op::Set => amount,
         };
     }
-    acc.transactions.push(Transaction { value_date, transaction_type: tt as u16, amount, system_generated: system });
+    acc.transactions.push(Transaction {
+        value_date,
+        transaction_type: tt as u16,
+        amount,
+        system_generated: system,
+    });
     if let Some((generated, e)) = acc.plan.triggers[tt] {
         acc.set_frame(value_date, Some(amount));
         let amount = b.eval(e, acc)?.as_num()?;
-        create_transaction(p, b, acc, generated, value_date, amount, true)?;
+        create_transaction(b, acc, generated, value_date, amount, true)?;
     }
     Ok(())
 }
 
-fn run_scheduled(p: &AccountType, b: &Expressions, acc: &mut Account, value_date: NaiveDate, timing: Timing) -> Result<(), Error> {
+fn run_scheduled(
+    p: &AccountType,
+    b: &Expressions,
+    acc: &mut Account,
+    value_date: NaiveDate,
+    timing: Timing,
+) -> Result<(), Error> {
     let off = acc.offset(value_date);
     for k in 0..acc.plan.scheduled.len() {
         let (sched, t, tt, e) = acc.plan.scheduled[k];
@@ -588,21 +880,23 @@ fn run_scheduled(p: &AccountType, b: &Expressions, acc: &mut Account, value_date
             continue;
         }
         acc.set_frame(value_date, None);
-        let mut amount = b
-            .eval(e, acc)
-            .and_then(|v| v.as_num())
-            .map_err(|x| Error::new(format!("error calculating {} on {value_date}: {x}", p.transaction_types[tt].name)))?;
+        let mut amount = b.eval(e, acc).and_then(|v| v.as_num()).map_err(|x| {
+            Error::new(format!(
+                "error calculating {} on {value_date}: {x}",
+                p.transaction_types[tt].name
+            ))
+        })?;
         if !acc.plan.tx_max_precision[tt] {
             amount = round2(amount);
         }
         if !amount.is_zero() {
-            create_transaction(p, b, acc, tt, value_date, amount, true)?;
+            create_transaction(b, acc, tt, value_date, amount, true)?;
         }
     }
     if let Some((it, tt, _, _)) = acc.plan.instalment {
         if it == timing {
             if let Some(Some(inst)) = acc.instalments.get(off).copied() {
-                create_transaction(p, b, acc, tt, value_date, inst.amount, true)?;
+                create_transaction(b, acc, tt, value_date, inst.amount, true)?;
             }
         }
     }
@@ -619,14 +913,14 @@ fn run_external(
     if let Some(list) = external.get(&value_date) {
         for t in list {
             let tt = p.transaction_type(&t.transaction_type)?;
-            create_transaction(p, b, acc, tt, value_date, t.amount, false)?;
+            create_transaction(b, acc, tt, value_date, t.amount, false)?;
         }
     }
     Ok(())
 }
 
 /// Python `AccountValuation.forecast`.
-pub fn forecast_with_external(
+pub(crate) fn forecast_with_external(
     p: &AccountType,
     b: &Expressions,
     acc: &mut Account,
@@ -638,7 +932,9 @@ pub fn forecast_with_external(
     run_external(p, b, acc, d, external)?;
     while d < to {
         run_scheduled(p, b, acc, d, Timing::EndOfDay)?;
-        d = d.succ_opt().unwrap();
+        d = d
+            .succ_opt()
+            .ok_or_else(|| Error::new("date out of range"))?;
         run_scheduled(p, b, acc, d, Timing::StartOfDay)?;
         run_external(p, b, acc, d, external)?;
     }
@@ -646,11 +942,18 @@ pub fn forecast_with_external(
 }
 
 /// Forecast with no external transactions.
-pub fn forecast(p: &AccountType, b: &Expressions, acc: &mut Account, to: NaiveDate) -> Result<(), Error> {
+pub(crate) fn forecast(
+    p: &AccountType,
+    b: &Expressions,
+    acc: &mut Account,
+    to: NaiveDate,
+) -> Result<(), Error> {
     forecast_with_external(p, b, acc, to, &BTreeMap::new())
 }
 
+/// The result of [`AccountTypeRuntime::calculate_payment`](crate::AccountTypeRuntime::calculate_payment).
 #[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
 pub struct Solved {
     /// The regular payment: the smallest whole cent that repays the position in full.
     pub payment: Decimal,
@@ -670,8 +973,16 @@ pub struct Solved {
 /// reduced by the overpayment so the position ends at exactly zero.
 ///
 /// The account is left with the solved instalments applied (and positions reset).
-pub fn calculate_payment(p: &AccountType, b: &Expressions, acc: &mut Account, adjust_last_payment: bool) -> Result<Solved, Error> {
-    let (_, _, pos, date_idx) = acc.plan.instalment.ok_or_else(|| Error::new("account type has no instalment"))?;
+pub(crate) fn calculate_payment(
+    p: &AccountType,
+    b: &Expressions,
+    acc: &mut Account,
+    adjust_last_payment: bool,
+) -> Result<Solved, Error> {
+    let (_, _, pos, date_idx) = acc
+        .plan
+        .instalment
+        .ok_or_else(|| Error::new("account type has no instalment"))?;
     let to = acc.dates[date_idx];
     if let Some(off) = acc.adjusted_last.take() {
         if let Some(i) = acc.instalments[off].as_mut() {
@@ -711,7 +1022,8 @@ pub fn calculate_payment(p: &AccountType, b: &Expressions, acc: &mut Account, ad
     // Smallest cent with a balance <= 0. Rounding Brent's root lands on it or next to it; a larger
     // payment always leaves a smaller balance.
     let cent = Decimal::new(1, 2);
-    let rounded = Decimal::from_str(&format!("{root:.2}")).map_err(|e| Error::new(e.to_string()))?;
+    let rounded =
+        Decimal::from_str(&format!("{root:.2}")).map_err(|e| Error::new(e.to_string()))?;
     let mut payment = rounded;
     acc.apply_calculated_instalment(payment);
     let mut balance = run(acc)?;
@@ -746,7 +1058,10 @@ pub fn calculate_payment(p: &AccountType, b: &Expressions, acc: &mut Account, ad
         // and the solve date can leave a cent, so repeat until the balance is zero
         for _ in 0..5 {
             last_payment += balance; // balance < 0: overpaid
-            acc.instalments[off] = Some(Instalment { amount: last_payment, is_fixed: true });
+            acc.instalments[off] = Some(Instalment {
+                amount: last_payment,
+                is_fixed: true,
+            });
             balance = run(acc)?;
             if balance.is_zero() {
                 break;
@@ -754,11 +1069,22 @@ pub fn calculate_payment(p: &AccountType, b: &Expressions, acc: &mut Account, ad
         }
     }
     acc.reset();
-    Ok(Solved { payment, last_payment, balance, rounded, forecasts })
+    Ok(Solved {
+        payment,
+        last_payment,
+        balance,
+        rounded,
+        forecasts,
+    })
 }
 
 /// Port of scipy's `brentq` (scipy/optimize/Zeros/brentq.c), rtol = 4*eps, maxiter = 100.
-pub fn brentq(f: &mut dyn FnMut(f64) -> f64, xa: f64, xb: f64, xtol: f64) -> Result<f64, Error> {
+pub(crate) fn brentq(
+    f: &mut dyn FnMut(f64) -> f64,
+    xa: f64,
+    xb: f64,
+    xtol: f64,
+) -> Result<f64, Error> {
     let rtol = 4.0 * f64::EPSILON;
     let (mut xpre, mut xcur) = (xa, xb);
     let (mut xblk, mut fblk, mut spre, mut scur) = (0.0, 0.0, 0.0, 0.0);
@@ -817,7 +1143,13 @@ pub fn brentq(f: &mut dyn FnMut(f64) -> f64, xa: f64, xb: f64, xtol: f64) -> Res
         }
         xpre = xcur;
         fpre = fcur;
-        xcur += if scur.abs() > delta { scur } else if sbis > 0.0 { delta } else { -delta };
+        xcur += if scur.abs() > delta {
+            scur
+        } else if sbis > 0.0 {
+            delta
+        } else {
+            -delta
+        };
         fcur = f(xcur);
         if fcur.is_nan() {
             return err("objective returned NaN");
@@ -828,23 +1160,34 @@ pub fn brentq(f: &mut dyn FnMut(f64) -> f64, xa: f64, xb: f64, xtol: f64) -> Res
 
 // ---- valuation difference -----------------------------------------------------------
 
+/// Where two transaction lists differ for one date and transaction type.
 #[derive(Debug, Clone)]
 pub struct TransactionDifference {
+    /// Value date.
     pub value_date: NaiveDate,
+    /// Transaction type name.
     pub transaction_type: String,
-    /// new - original
+    /// New total minus original total.
     pub amount: Decimal,
+    /// Original transactions of that date and type.
     pub original: Vec<Transaction>,
+    /// New transactions of that date and type.
     pub new: Vec<Transaction>,
 }
 
 /// Python `valuation_difference`: per (date, type), where the summed amounts differ.
-pub fn valuation_difference(p: &AccountType, original: &[Transaction], new: &[Transaction]) -> BTreeMap<NaiveDate, Vec<TransactionDifference>> {
+pub fn valuation_difference(
+    p: &AccountType,
+    original: &[Transaction],
+    new: &[Transaction],
+) -> BTreeMap<NaiveDate, Vec<TransactionDifference>> {
     type Key = (NaiveDate, u16);
     let group = |ts: &[Transaction]| {
         let mut m: BTreeMap<Key, Vec<Transaction>> = BTreeMap::new();
         for t in ts {
-            m.entry((t.value_date, t.transaction_type)).or_default().push(*t);
+            m.entry((t.value_date, t.transaction_type))
+                .or_default()
+                .push(*t);
         }
         m
     };
@@ -854,8 +1197,14 @@ pub fn valuation_difference(p: &AccountType, original: &[Transaction], new: &[Tr
     keys.dedup();
     let mut out: BTreeMap<NaiveDate, Vec<TransactionDifference>> = BTreeMap::new();
     for k in keys {
-        let (ot, nt) = (o.get(&k).cloned().unwrap_or_default(), n.get(&k).cloned().unwrap_or_default());
-        let (os, ns): (Decimal, Decimal) = (ot.iter().map(|t| t.amount).sum(), nt.iter().map(|t| t.amount).sum());
+        let (ot, nt) = (
+            o.get(&k).cloned().unwrap_or_default(),
+            n.get(&k).cloned().unwrap_or_default(),
+        );
+        let (os, ns): (Decimal, Decimal) = (
+            ot.iter().map(|t| t.amount).sum(),
+            nt.iter().map(|t| t.amount).sum(),
+        );
         if os != ns {
             out.entry(k.0).or_default().push(TransactionDifference {
                 value_date: k.0,

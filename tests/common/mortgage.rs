@@ -1,9 +1,9 @@
 //! Client fixture: the 30-year mortgage product used by the golden tests and the benchmark.
 //! It matches the product the Python baseline was measured with (see spikes/FINDINGS.md).
 #![allow(dead_code)]
-use transaction_rules::*;
 use chrono::NaiveDate;
 use rust_decimal_macros::dec;
+use transaction_rules::*;
 
 pub const START: NaiveDate = ymd(2025, 1, 15);
 pub const END: NaiveDate = ymd(2055, 1, 15);
@@ -15,7 +15,13 @@ const fn ymd(y: i32, m: u32, d: u32) -> NaiveDate {
     }
 }
 
-fn schedule(name: &str, frequency: Frequency, end_type: EndType, start: &str, end: Option<&str>) -> ScheduleType {
+fn schedule(
+    name: &str,
+    frequency: Frequency,
+    end_type: EndType,
+    start: &str,
+    end: Option<&str>,
+) -> ScheduleType {
     let s = ScheduleType::new(name, frequency, end_type, "1", start);
     match end {
         Some(e) => s.with_end_date(e),
@@ -31,7 +37,12 @@ fn tx(name: &str, rules: &[(Op, &str)], maximum_precision: bool) -> TransactionT
     }
 }
 
-fn scheduled(schedule: &str, timing: Timing, transaction_type: &str, amount: &str) -> ScheduledTransaction {
+fn scheduled(
+    schedule: &str,
+    timing: Timing,
+    transaction_type: &str,
+    amount: &str,
+) -> ScheduledTransaction {
     ScheduledTransaction {
         schedule: schedule.into(),
         timing,
@@ -83,7 +94,10 @@ pub fn product() -> AccountType {
 pub fn params() -> OpenParams {
     OpenParams {
         start_date: Some(START),
-        properties: vec![("advance".into(), dec!(500000).into()), ("payment".into(), dec!(0).into())],
+        properties: vec![
+            ("advance".into(), dec!(500000).into()),
+            ("payment".into(), dec!(0).into()),
+        ],
         dates: vec![("end_date".into(), END)],
         schedules: vec![],
     }

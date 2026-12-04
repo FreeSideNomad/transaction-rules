@@ -6,7 +6,9 @@ pub mod mortgage;
 use chrono::NaiveDate;
 use rust_decimal::Decimal;
 use rust_decimal_macros::dec;
-use transaction_rules::{AccountType, Calendar, EndType, Frequency, InstalmentType, ScheduleType, Timing};
+use transaction_rules::{
+    AccountType, Calendar, EndType, Frequency, InstalmentType, ScheduleType, Timing,
+};
 
 pub fn d(y: i32, m: u32, day: u32) -> NaiveDate {
     NaiveDate::from_ymd_opt(y, m, day).unwrap()
@@ -28,11 +30,21 @@ pub fn create_savings_account() -> AccountType {
 
     acc.add_transaction_type("deposit", false).credit("current");
     acc.add_transaction_type("fee", false).debit("current");
-    acc.add_transaction_type("interestAccrued", true).credit("accrued");
-    acc.add_transaction_type("capitalized", false).credit("current").debit("accrued");
-    acc.add_transaction_type("withholdingTax", false).credit("withholding");
+    acc.add_transaction_type("interestAccrued", true)
+        .credit("accrued");
+    acc.add_transaction_type("capitalized", false)
+        .credit("current")
+        .debit("accrued");
+    acc.add_transaction_type("withholdingTax", false)
+        .credit("withholding");
 
-    acc.add_schedule_type(ScheduleType::new("accrual", Frequency::Daily, EndType::NoEnd, "1", "account.start_date"));
+    acc.add_schedule_type(ScheduleType::new(
+        "accrual",
+        Frequency::Daily,
+        EndType::NoEnd,
+        "1",
+        "account.start_date",
+    ));
     acc.add_schedule_type(ScheduleType::new(
         "compounding",
         Frequency::Monthly,
@@ -41,21 +53,35 @@ pub fn create_savings_account() -> AccountType {
         "account.start_date + months(1) - days(1)",
     ));
 
-    acc.add_scheduled_transaction("compounding", Timing::EndOfDay, "fee", "account.monthlyFee[value_date]");
+    acc.add_scheduled_transaction(
+        "compounding",
+        Timing::EndOfDay,
+        "fee",
+        "account.monthlyFee[value_date]",
+    );
     acc.add_scheduled_transaction(
         "accrual",
         Timing::EndOfDay,
         "interestAccrued",
         "account.current * accountType.interest.get_rate(value_date, account.current) / 365",
     );
-    acc.add_scheduled_transaction("compounding", Timing::EndOfDay, "capitalized", "account.accrued");
+    acc.add_scheduled_transaction(
+        "compounding",
+        Timing::EndOfDay,
+        "capitalized",
+        "account.accrued",
+    );
 
     acc.add_rate_type("interest")
         .add_tier(d(2019, 1, 1), dec!(10000), dec!(0.03))
         .add_tier(d(2019, 1, 1), dec!(100000), dec!(0.035))
         .add_tier(d(2019, 1, 1), dec!(50000), dec!(0.04));
 
-    acc.add_trigger_transaction("capitalized", "withholdingTax", "transaction.amount * account.withholdingTax[value_date]");
+    acc.add_trigger_transaction(
+        "capitalized",
+        "withholdingTax",
+        "transaction.amount * account.withholdingTax[value_date]",
+    );
     acc
 }
 
@@ -63,34 +89,73 @@ pub fn create_savings_account() -> AccountType {
 /// The top tier is `Decimal(1E30)` in Python, beyond rust_decimal's range; `Decimal::MAX` is equivalent here.
 pub fn create_loan_given_account() -> AccountType {
     let mut l = AccountType::new("Loan");
-    for p in ["conversion_interest", "early_redemption_fee", "accrued", "interest_capitalized", "principal"] {
+    for p in [
+        "conversion_interest",
+        "early_redemption_fee",
+        "accrued",
+        "interest_capitalized",
+        "principal",
+    ] {
         l.add_position_type(p);
     }
     l.add_date_type("accrual_start");
     l.add_date_type("end_date");
 
-    l.add_schedule_type(ScheduleType::new("accrual", Frequency::Daily, EndType::NoEnd, "1", "account.start_date"));
+    l.add_schedule_type(ScheduleType::new(
+        "accrual",
+        Frequency::Daily,
+        EndType::NoEnd,
+        "1",
+        "account.start_date",
+    ));
     l.add_schedule_type(
-        ScheduleType::new("interest", Frequency::Monthly, EndType::NoEnd, "1", "account.start_date")
-            .with_end_date("account.end_date"),
+        ScheduleType::new(
+            "interest",
+            Frequency::Monthly,
+            EndType::NoEnd,
+            "1",
+            "account.start_date",
+        )
+        .with_end_date("account.end_date"),
     );
     l.add_schedule_type(
-        ScheduleType::new("redemption", Frequency::Monthly, EndType::NoEnd, "1", "account.start_date + months(1)")
-            .with_end_date("account.end_date"),
+        ScheduleType::new(
+            "redemption",
+            Frequency::Monthly,
+            EndType::NoEnd,
+            "1",
+            "account.start_date + months(1)",
+        )
+        .with_end_date("account.end_date"),
     );
     l.add_schedule_type(
-        ScheduleType::new("advance", Frequency::Daily, EndType::EndDate, "1", "account.start_date")
-            .with_end_date("account.start_date"),
+        ScheduleType::new(
+            "advance",
+            Frequency::Daily,
+            EndType::EndDate,
+            "1",
+            "account.start_date",
+        )
+        .with_end_date("account.start_date"),
     );
 
-    l.add_transaction_type("interestAccrued", true).credit("accrued");
-    l.add_transaction_type("interestCapitalized", false).credit("interest_capitalized").debit("accrued").credit("principal");
-    l.add_transaction_type("earlyRedemptionFee", false).credit("early_redemption_fee");
-    l.add_transaction_type("conversionInterest", false).credit("conversion_interest");
-    l.add_transaction_type("redemption", false).debit("principal");
+    l.add_transaction_type("interestAccrued", true)
+        .credit("accrued");
+    l.add_transaction_type("interestCapitalized", false)
+        .credit("interest_capitalized")
+        .debit("accrued")
+        .credit("principal");
+    l.add_transaction_type("earlyRedemptionFee", false)
+        .credit("early_redemption_fee");
+    l.add_transaction_type("conversionInterest", false)
+        .credit("conversion_interest");
+    l.add_transaction_type("redemption", false)
+        .debit("principal");
     l.add_transaction_type("advance", false).credit("principal");
-    l.add_transaction_type("additionalAdvance", false).credit("principal");
-    l.add_transaction_type("interestPayment", false).debit("accrued");
+    l.add_transaction_type("additionalAdvance", false)
+        .credit("principal");
+    l.add_transaction_type("interestPayment", false)
+        .debit("accrued");
 
     l.add_scheduled_transaction(
         "accrual",
@@ -98,7 +163,12 @@ pub fn create_loan_given_account() -> AccountType {
         "interestAccrued",
         "account.principal * accountType.interest.get_rate(value_date, account.principal) / 365",
     );
-    l.add_scheduled_transaction("interest", Timing::EndOfDay, "interestCapitalized", "account.accrued");
+    l.add_scheduled_transaction(
+        "interest",
+        Timing::EndOfDay,
+        "interestCapitalized",
+        "account.accrued",
+    );
     l.add_scheduled_transaction("advance", Timing::StartOfDay, "advance", "account.advance");
 
     l.add_instalment_type(InstalmentType {

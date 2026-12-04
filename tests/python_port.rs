@@ -33,17 +33,46 @@ mod test_calendar {
         assert!(!calendar.is_business_day(d(2019, 4, 22))); // easter monday
         assert!(calendar.is_business_day(d(2019, 4, 23)));
 
-        assert_eq!(d(2019, 4, 23), calendar.get_next_business_day(d(2019, 4, 19)));
-        assert_eq!(d(2019, 4, 18), calendar.get_previous_business_day(d(2019, 4, 22)));
+        assert_eq!(
+            d(2019, 4, 23),
+            calendar.get_next_business_day(d(2019, 4, 19))
+        );
+        assert_eq!(
+            d(2019, 4, 18),
+            calendar.get_previous_business_day(d(2019, 4, 22))
+        );
 
         use BusinessDayCalculation::*;
-        assert_eq!(d(2019, 4, 23), calendar.get_calculated_business_day(d(2019, 4, 19), NextBusinessDay));
-        assert_eq!(d(2019, 4, 18), calendar.get_calculated_business_day(d(2019, 4, 22), PreviousBusinessDay));
-        assert_eq!(d(2019, 4, 18), calendar.get_calculated_business_day(d(2019, 4, 20), ClosestBusinessDayOrNext));
-        assert_eq!(d(2019, 4, 23), calendar.get_calculated_business_day(d(2019, 4, 21), ClosestBusinessDayOrNext));
-        assert_eq!(d(2019, 8, 30), calendar.get_calculated_business_day(d(2019, 8, 31), NextBusinessDayThisMonthOrPrevious));
-        assert_eq!(d(2019, 9, 30), calendar.get_calculated_business_day(d(2019, 9, 29), NextBusinessDayThisMonthOrPrevious));
-        assert_eq!(d(2019, 9, 29), calendar.get_calculated_business_day(d(2019, 9, 29), AnyDay));
+        assert_eq!(
+            d(2019, 4, 23),
+            calendar.get_calculated_business_day(d(2019, 4, 19), NextBusinessDay)
+        );
+        assert_eq!(
+            d(2019, 4, 18),
+            calendar.get_calculated_business_day(d(2019, 4, 22), PreviousBusinessDay)
+        );
+        assert_eq!(
+            d(2019, 4, 18),
+            calendar.get_calculated_business_day(d(2019, 4, 20), ClosestBusinessDayOrNext)
+        );
+        assert_eq!(
+            d(2019, 4, 23),
+            calendar.get_calculated_business_day(d(2019, 4, 21), ClosestBusinessDayOrNext)
+        );
+        assert_eq!(
+            d(2019, 8, 30),
+            calendar
+                .get_calculated_business_day(d(2019, 8, 31), NextBusinessDayThisMonthOrPrevious)
+        );
+        assert_eq!(
+            d(2019, 9, 30),
+            calendar
+                .get_calculated_business_day(d(2019, 9, 29), NextBusinessDayThisMonthOrPrevious)
+        );
+        assert_eq!(
+            d(2019, 9, 29),
+            calendar.get_calculated_business_day(d(2019, 9, 29), AnyDay)
+        );
     }
 }
 
@@ -81,7 +110,10 @@ mod test_loan_given {
     fn loan_params(start: NaiveDate, end: NaiveDate) -> OpenParams {
         OpenParams {
             start_date: Some(start),
-            properties: vec![("advance".into(), dec!(624000).into()), ("payment".into(), dec!(0).into())],
+            properties: vec![
+                ("advance".into(), dec!(624000).into()),
+                ("payment".into(), dec!(0).into()),
+            ],
             dates: vec![("accrual_start".into(), start), ("end_date".into(), end)],
             schedules: vec![],
         }
@@ -89,12 +121,12 @@ mod test_loan_given {
 
     /// `create_loan_account`: interest and redemption schedules start on 31 March and
     /// additionally include the end date.
-    fn create_loan_account(p: &AccountType, b: &Expressions, start: NaiveDate) -> (Account, NaiveDate) {
+    fn create_loan_account(rt: &AccountTypeRuntime, start: NaiveDate) -> (Account, NaiveDate) {
         let end = start + Months::new(12 * 25);
-        let acc = Account::open(p, b, loan_params(start, end)).unwrap();
+        let acc = rt.open(loan_params(start, end)).unwrap();
         let mut schedules = Vec::new();
         for name in ["interest", "redemption"] {
-            let mut s = acc.schedule(p, name).clone();
+            let mut s = rt.schedule(&acc, name).unwrap().clone();
             s.start_date = d(2013, 3, 31);
             s.end_date = Some(end);
             s.include_dates.push(end);
@@ -102,7 +134,7 @@ mod test_loan_given {
         }
         let mut params = loan_params(start, end);
         params.schedules = schedules;
-        let acc = Account::open(p, b, params).unwrap();
+        let acc = rt.open(params).unwrap();
         // the Python helper also serialises the account; make sure that works
         serde_json::to_string(&acc).unwrap();
         (acc, end)
@@ -114,9 +146,11 @@ mod test_loan_given {
     fn test_serialize() {
         let json = serde_json::to_string(&create_loan_given_account()).unwrap();
         let account_type: AccountType = serde_json::from_str(&json).unwrap();
-        let b = Expressions::prepare(&account_type).unwrap();
+        let rt = AccountTypeRuntime::new(account_type.clone()).unwrap();
         let start = d(2013, 3, 8);
-        let acc = Account::open(&account_type, &b, loan_params(start, start + Months::new(12 * 25))).unwrap();
+        let acc = rt
+            .open(loan_params(start, start + Months::new(12 * 25)))
+            .unwrap();
         assert_eq!(5, acc.positions.len());
     }
 
@@ -130,24 +164,28 @@ mod test_loan_given {
     #[test]
     fn test_mandatory_properties() {
         let p = create_loan_given_account();
-        let b = Expressions::prepare(&p).unwrap();
+        let rt = AccountTypeRuntime::new(p.clone()).unwrap();
         let start = d(2013, 3, 8);
         let mut params = loan_params(start, start + Months::new(12 * 25));
         params.properties.clear();
-        assert!(Account::open(&p, &b, params).is_err());
+        assert!(rt.open(params).is_err());
     }
 
     #[test]
     fn test_forecast() {
         let p = create_loan_given_account();
-        let b = Expressions::prepare(&p).unwrap();
-        let (mut acc, end) = create_loan_account(&p, &b, d(2013, 3, 8));
-        forecast(&p, &b, &mut acc, end.succ_opt().unwrap()).unwrap();
+        let rt = AccountTypeRuntime::new(p.clone()).unwrap();
+        let (mut acc, end) = create_loan_account(&rt, d(2013, 3, 8));
+        rt.forecast(&mut acc, end.succ_opt().unwrap()).unwrap();
 
         assert_eq!(5, acc.positions.len());
-        assert_almost_eq!(dec!(1333778.93), acc.position(&p, "principal"), 2);
-        assert_almost_eq!(dec!(709778.93), acc.position(&p, "interest_capitalized"), 2);
-        assert_almost_eq!(dec!(0.005), acc.position(&p, "accrued"), 2);
+        assert_almost_eq!(dec!(1333778.93), rt.position(&acc, "principal").unwrap(), 2);
+        assert_almost_eq!(
+            dec!(709778.93),
+            rt.position(&acc, "interest_capitalized").unwrap(),
+            2
+        );
+        assert_almost_eq!(dec!(0.005), rt.position(&acc, "accrued").unwrap(), 2);
     }
 
     /// Errors in Python 0.2.1 with current scipy (Decimal objective); the expected payment
@@ -155,11 +193,14 @@ mod test_loan_given {
     #[test]
     fn test_installments() {
         let p = create_loan_given_account();
-        let b = Expressions::prepare(&p).unwrap();
-        let (mut acc, _) = create_loan_account(&p, &b, d(2013, 3, 8));
-        let solved = calculate_payment(&p, &b, &mut acc, false).unwrap();
+        let rt = AccountTypeRuntime::new(p.clone()).unwrap();
+        let (mut acc, _) = create_loan_account(&rt, d(2013, 3, 8));
+        let solved = rt.calculate_payment(&mut acc, false).unwrap();
         assert_almost_eq!(dec!(2964.37), solved.payment, 2);
-        assert_eq!(13, solved.forecasts, "11 brentq steps, as in scipy, + 2 cent checks");
+        assert_eq!(
+            13, solved.forecasts,
+            "11 brentq steps, as in scipy, + 2 cent checks"
+        );
     }
 }
 
@@ -181,7 +222,8 @@ mod test_rate_type {
     fn test_get_rate() {
         let vd = d(2019, 1, 1);
         let mut r = RateType::new("payments");
-        r.add_tier(vd, dec!(1000), dec!(0)).add_tier(vd, dec!(10000), dec!(0.01));
+        r.add_tier(vd, dec!(1000), dec!(0))
+            .add_tier(vd, dec!(10000), dec!(0.01));
         assert_eq!(r.get_rate(vd, dec!(0.000000001)).unwrap(), Decimal::ZERO);
     }
 
@@ -198,11 +240,20 @@ mod test_rate_type {
     fn test_get_daily_fee() {
         let mut users = RateType::new("userRates");
         let vd = d(2019, 1, 1);
-        users.add_tier(vd, dec!(3), dec!(30)).add_tier(vd, dec!(10), dec!(25)).add_tier(vd, dec!(1000), dec!(10));
+        users
+            .add_tier(vd, dec!(3), dec!(30))
+            .add_tier(vd, dec!(10), dec!(25))
+            .add_tier(vd, dec!(1000), dec!(10));
         let value_date = d(2020, 4, 20);
         assert_eq!(users.get_daily_fee(dec!(1), value_date).unwrap(), dec!(1));
-        assert_eq!(users.get_daily_fee(dec!(5), value_date).unwrap(), Decimal::from(3 * 30 + 2 * 25) / dec!(30));
-        assert_eq!(users.get_daily_fee(dec!(12), value_date).unwrap(), Decimal::from(3 * 30 + 7 * 25 + 2 * 10) / dec!(30));
+        assert_eq!(
+            users.get_daily_fee(dec!(5), value_date).unwrap(),
+            Decimal::from(3 * 30 + 2 * 25) / dec!(30)
+        );
+        assert_eq!(
+            users.get_daily_fee(dec!(12), value_date).unwrap(),
+            Decimal::from(3 * 30 + 7 * 25 + 2 * 10) / dec!(30)
+        );
     }
 }
 
@@ -214,38 +265,53 @@ mod test_runtime {
     fn scalar_params(start: NaiveDate) -> OpenParams {
         OpenParams {
             start_date: Some(start),
-            properties: vec![("monthlyFee".into(), dec!(1).into()), ("withholdingTax".into(), dec!(0.2).into())],
+            properties: vec![
+                ("monthlyFee".into(), dec!(1).into()),
+                ("withholdingTax".into(), dec!(0.2).into()),
+            ],
             dates: vec![],
             schedules: vec![],
         }
     }
 
-    fn evaluate_account(p: &AccountType, b: &Expressions, monthly_fee: Decimal, deposit: Decimal, withholding: &[(NaiveDate, Decimal)]) -> Account {
+    fn evaluate_account(
+        rt: &AccountTypeRuntime,
+        monthly_fee: Decimal,
+        deposit: Decimal,
+        withholding: &[(NaiveDate, Decimal)],
+    ) -> Account {
         let start = d(2019, 1, 1);
         let params = OpenParams {
             start_date: Some(start),
             properties: vec![
-                ("monthlyFee".into(), PropertyValue::dated([(start, monthly_fee)])),
-                ("withholdingTax".into(), PropertyValue::dated(withholding.iter().copied())),
+                (
+                    "monthlyFee".into(),
+                    PropertyValue::dated([(start, monthly_fee)]),
+                ),
+                (
+                    "withholdingTax".into(),
+                    PropertyValue::dated(withholding.iter().copied()),
+                ),
             ],
             dates: vec![],
             schedules: vec![],
         };
-        let mut acc = Account::open(p, b, params).unwrap();
+        let mut acc = rt.open(params).unwrap();
         let external = group_by_date(vec![ExternalTransaction {
             transaction_type: "deposit".into(),
             amount: deposit,
             value_date: start,
         }]);
-        forecast_with_external(p, b, &mut acc, d(2020, 1, 1), &external).unwrap();
+        rt.forecast_with_external(&mut acc, d(2020, 1, 1), &external)
+            .unwrap();
         acc
     }
 
     #[test]
     fn test_create_account() {
         let p = create_savings_account();
-        let b = Expressions::prepare(&p).unwrap();
-        let acc = Account::open(&p, &b, scalar_params(d(2026, 12, 3))).unwrap();
+        let rt = AccountTypeRuntime::new(p.clone()).unwrap();
+        let acc = rt.open(scalar_params(d(2026, 12, 3))).unwrap();
         assert_eq!(3, acc.positions.len());
         let json = serde_json::to_string(&acc).unwrap();
         let acc2: Account = serde_json::from_str(&json).unwrap();
@@ -255,39 +321,54 @@ mod test_runtime {
     #[test]
     fn test_eval() {
         let p = create_savings_account();
-        let b = Expressions::prepare(&p).unwrap();
+        let rt = AccountTypeRuntime::new(p.clone()).unwrap();
         let start = d(2019, 1, 1);
-        let acc = Account::open(&p, &b, scalar_params(start)).unwrap();
-        acc.set_frame(start, None);
-        assert_eq!(Value::Num(Decimal::ZERO), b.evaluate("account.current", &acc).unwrap());
-        assert_eq!(Value::Date(start), b.evaluate("account.start_date", &acc).unwrap());
-        assert_eq!(Value::Date(d(2019, 1, 31)), b.evaluate("account.start_date + months(1) - days(1)", &acc).unwrap());
+        let acc = rt.open(scalar_params(start)).unwrap();
+        assert_eq!(
+            Value::Num(Decimal::ZERO),
+            rt.evaluate(&acc, "account.current", start).unwrap()
+        );
+        assert_eq!(
+            Value::Date(start),
+            rt.evaluate(&acc, "account.start_date", start).unwrap()
+        );
+        assert_eq!(
+            Value::Date(d(2019, 1, 31)),
+            rt.evaluate(&acc, "account.start_date + months(1) - days(1)", start)
+                .unwrap()
+        );
     }
 
     #[test]
     fn test_valuation() {
         let p = create_savings_account();
-        let b = Expressions::prepare(&p).unwrap();
-        let acc = evaluate_account(&p, &b, dec!(1), dec!(1000), &[(d(2019, 1, 1), dec!(0.2))]);
-        assert_almost_eq!(acc.position(&p, "current"), dec!(1018.25), 4);
-        assert_almost_eq!(acc.position(&p, "withholding"), dec!(6.05), 4);
+        let rt = AccountTypeRuntime::new(p.clone()).unwrap();
+        let acc = evaluate_account(&rt, dec!(1), dec!(1000), &[(d(2019, 1, 1), dec!(0.2))]);
+        assert_almost_eq!(rt.position(&acc, "current").unwrap(), dec!(1018.25), 4);
+        assert_almost_eq!(rt.position(&acc, "withholding").unwrap(), dec!(6.05), 4);
         assert_almost_eq!(acc.transactions[1].amount, dec!(0.08219), 4);
     }
 
     #[test]
     fn test_valuation_difference() {
         let p = create_savings_account();
-        let b = Expressions::prepare(&p).unwrap();
-        let original = evaluate_account(&p, &b, dec!(1), dec!(1000), &[(d(2019, 1, 1), dec!(0.2))]).transactions;
-        let new = evaluate_account(&p, &b, dec!(0), dec!(1000), &[(d(2019, 1, 1), dec!(0.1))]).transactions;
+        let rt = AccountTypeRuntime::new(p.clone()).unwrap();
+        let original =
+            evaluate_account(&rt, dec!(1), dec!(1000), &[(d(2019, 1, 1), dec!(0.2))]).transactions;
+        let new =
+            evaluate_account(&rt, dec!(0), dec!(1000), &[(d(2019, 1, 1), dec!(0.1))]).transactions;
 
-        let difference: BTreeMap<_, Vec<TransactionDifference>> = valuation_difference(&p, &original, &new);
+        let difference: BTreeMap<_, Vec<TransactionDifference>> =
+            valuation_difference(&p, &original, &new);
         assert_eq!(335, difference.len());
 
         let diff = &difference[&d(2019, 1, 31)];
         assert_eq!(3, diff.len());
         let fee = diff.iter().find(|t| t.transaction_type == "fee").unwrap();
-        let withholding = diff.iter().find(|t| t.transaction_type == "withholdingTax").unwrap();
+        let withholding = diff
+            .iter()
+            .find(|t| t.transaction_type == "withholdingTax")
+            .unwrap();
         assert_eq!(dec!(-1), fee.amount);
         assert_eq!(1, fee.original.len());
         assert_eq!(0, fee.new.len());
@@ -297,10 +378,15 @@ mod test_runtime {
     #[test]
     fn test_property_valuation() {
         let p = create_savings_account();
-        let b = Expressions::prepare(&p).unwrap();
-        let acc = evaluate_account(&p, &b, dec!(1), dec!(1000), &[(d(2019, 1, 1), dec!(0.2)), (d(2019, 7, 1), dec!(0.1))]);
-        assert_almost_eq!(acc.position(&p, "current"), dec!(1018.25), 2);
-        assert_almost_eq!(acc.position(&p, "withholding"), dec!(4.52), 2);
+        let rt = AccountTypeRuntime::new(p.clone()).unwrap();
+        let acc = evaluate_account(
+            &rt,
+            dec!(1),
+            dec!(1000),
+            &[(d(2019, 1, 1), dec!(0.2)), (d(2019, 7, 1), dec!(0.1))],
+        );
+        assert_almost_eq!(rt.position(&acc, "current").unwrap(), dec!(1018.25), 2);
+        assert_almost_eq!(rt.position(&acc, "withholding").unwrap(), dec!(4.52), 2);
         assert_almost_eq!(acc.transactions[1].amount, dec!(0.08219), 4);
     }
 }

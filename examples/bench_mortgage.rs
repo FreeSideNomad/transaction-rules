@@ -6,10 +6,10 @@
 #[path = "../tests/common/mortgage.rs"]
 mod mortgage;
 
-use transaction_rules::*;
 use rust_decimal_macros::dec;
 use std::hint::black_box;
 use std::time::{Duration, Instant};
+use transaction_rules::*;
 
 fn median(mut v: Vec<Duration>) -> Duration {
     v.sort();
@@ -21,7 +21,10 @@ fn ms(d: Duration) -> f64 {
 }
 
 fn main() {
-    let runs: usize = std::env::args().nth(1).and_then(|s| s.parse().ok()).unwrap_or(20);
+    let runs: usize = std::env::args()
+        .nth(1)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(20);
 
     let t = Instant::now();
     let rt = AccountTypeRuntime::new(mortgage::product()).unwrap();
@@ -55,7 +58,9 @@ fn main() {
     acc.positions[0] = dec!(500000);
     acc.set_frame(mortgage::START, None);
     let ex = rt.expressions();
-    let id = ex.expr_id(&rt.product().scheduled_transactions[0].amount_expression).unwrap();
+    let id = ex
+        .expr_id(&rt.product().scheduled_transactions[0].amount_expression)
+        .unwrap();
     let n = 200_000;
     let t = Instant::now();
     for _ in 0..n {
