@@ -1279,7 +1279,7 @@ pub(crate) fn brentq(
         return Ok(xcur);
     }
     if fpre.is_sign_negative() == fcur.is_sign_negative() {
-        return err("f(a) and f(b) must have different signs");
+        return err("the position has the same sign at both ends of the search range");
     }
     for _ in 0..100 {
         if fpre != 0.0 && fcur != 0.0 && fpre.is_sign_negative() != fcur.is_sign_negative() {

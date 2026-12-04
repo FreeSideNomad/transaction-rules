@@ -1,6 +1,5 @@
 //! A product's expressions, compiled once with safe-expr.
 use crate::engine::{Account, AccountType};
-use crate::namespaces::{standard_environment, standard_rate_methods};
 use safe_expr::{Environment, Error, Program, ProgramCache, Value};
 use std::collections::HashMap;
 
@@ -23,15 +22,6 @@ impl std::fmt::Debug for Expressions {
 }
 
 impl Expressions {
-    /// Compile with the standard environment (built-in namespaces and functions only).
-    #[allow(dead_code)]
-    pub(crate) fn prepare(product: &AccountType) -> Result<Self, Error> {
-        Self::prepare_with(
-            product,
-            standard_environment(product, standard_rate_methods()),
-        )
-    }
-
     /// Compile every product expression against `env` (built-ins plus application registrations).
     pub(crate) fn prepare_with(
         product: &AccountType,

@@ -8,7 +8,6 @@
 //! | `account`     | positions, properties (`[date]` for value-dated), dates, `start_date` |
 //! | `accountType` | rate tables, with methods from a [`RateMethods`] registry         |
 use crate::engine::{Account, AccountType, RateType, err};
-use rust_decimal::Decimal;
 use safe_expr::{
     Arity, Environment, IndexReader, MethodCall, MethodRegistry, Namespace, ObjectNamespace,
     Reader, Value,
@@ -185,11 +184,4 @@ impl Namespace<Account> for AccountTypeNamespace {
             Arc::new(move |_: &Account, args: &[Value]| f(&rate, args)),
         ))
     }
-}
-
-#[allow(dead_code)]
-fn _assert_send_sync() {
-    fn is<T: Send + Sync>() {}
-    is::<RateMethods>();
-    let _ = Decimal::ZERO;
 }
