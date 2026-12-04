@@ -1,0 +1,110 @@
+use transaction_rules::*;
+
+fn base() -> AccountType {
+    let mut p = AccountType::new("kinds");
+    p.add_position_type("balance");
+    p.add_position_type("flag");
+    p.add_transaction_type("deposit", false)
+        .credit("balance")
+        .validate("transaction.amount > 0", "invalid_amount");
+    p.add_transaction_type("cap", false)
+        .credit("balance")
+        .frozen();
+    p.add_transaction_type("tax", false)
+        .debit("balance")
+        .frozen();
+    p.add_transaction_type("flag", true).set("flag").internal();
+    p.add_constraint("non_negative", "account.balance >= 0", "insufficient_funds");
+    p
+}
+
+#[test]
+fn new_fields_round_trip_and_default_when_missing() {
+    let mut p = base();
+    p.version = 3;
+    p.compatible_versions = vec![2];
+    p.max_back_value_days = 10;
+    let json = serde_json::to_string(&p).unwrap();
+    let back: AccountType = serde_json::from_str(&json).unwrap();
+    assert_eq!(back, p);
+    let old = r#"{"name":"old","positions":[],"properties":[],"dates":[],"rates":[],
+        "transaction_types":[{"name":"t","rules":[],"maximum_precision":false}],
+        "schedule_types":[],"scheduled_transactions":[],"triggered_transactions":[],"instalment":null}"#;
+    let o: AccountType = serde_json::from_str(old).unwrap();
+    assert_eq!(
+        (o.version, o.max_back_value_days, o.constraints.len()),
+        (0, 0, 0)
+    );
+    assert!(!o.transaction_types[0].frozen && !o.transaction_types[0].internal);
+}
+
+#[test]
+fn validation_and_constraint_expressions_are_compiled_when_built() {
+    let mut p = base();
+    p.add_constraint("bad", "account.nope >= 0", "x");
+    let e = AccountTypeRuntime::new(p).unwrap_err();
+    assert!(e.message().contains("account.nope"), "{}", e.message());
+}
+
+#[test]
+fn a_type_cannot_be_frozen_and_internal() {
+    let mut p = base();
+    p.add_transaction_type("both", true)
+        .set("flag")
+        .frozen()
+        .internal();
+    assert_eq!(
+        AccountTypeRuntime::new(p).unwrap_err().message(),
+        "transaction type 'both' cannot be both frozen and internal"
+    );
+}
+
+#[test]
+fn frozen_types_trigger_and_are_triggered_only_by_frozen_types() {
+    let mut p = base();
+    p.add_trigger_transaction("cap", "tax", "transaction.amount * 0.2");
+    assert!(AccountTypeRuntime::new(p).is_ok());
+
+    let mut p = base();
+    p.add_trigger_transaction("cap", "deposit", "1");
+    assert_eq!(
+        AccountTypeRuntime::new(p).unwrap_err().message(),
+        "frozen type 'cap' may trigger only frozen types; it triggers 'deposit'"
+    );
+
+    let mut p = base();
+    p.add_trigger_transaction("deposit", "tax", "1");
+    assert_eq!(
+        AccountTypeRuntime::new(p).unwrap_err().message(),
+        "frozen type 'tax' may be triggered only by frozen types; 'deposit' triggers it"
+    );
+}
+
+#[test]
+fn internal_types_trigger_only_internal_types() {
+    let mut p = base();
+    p.add_trigger_transaction("flag", "deposit", "1");
+    assert_eq!(
+        AccountTypeRuntime::new(p).unwrap_err().message(),
+        "internal type 'flag' may trigger only internal types; it triggers 'deposit'"
+    );
+}
+
+#[test]
+fn position_names_resolve_from_indexes() {
+    let p = base();
+    assert_eq!(p.position_name(1), Some("flag"));
+    assert_eq!(p.position_name(9), None);
+}
+
+#[test]
+fn transactions_default_and_deserialise_without_the_new_fields() {
+    let t: Transaction = serde_json::from_str(
+        r#"{"value_date":"2025-01-01","transaction_type":0,"amount":"1","system_generated":false}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        (t.sequence, t.parent, t.adjustment, t.positions_after.len()),
+        (0, None, false, 0)
+    );
+}

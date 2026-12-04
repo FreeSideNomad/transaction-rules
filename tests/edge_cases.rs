@@ -212,6 +212,7 @@ fn reopen_rejects_transactions_of_types_the_product_lacks() {
         transaction_type: 9,
         amount: dec!(1),
         system_generated: false,
+        ..Default::default()
     });
     assert_eq!(
         rt.reopen(acc).unwrap_err().message(),

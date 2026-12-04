@@ -191,8 +191,21 @@ impl RateType {
     }
 }
 
-/// A kind of transaction and the positions it moves.
+/// A named boolean rule with a rejection reason: a transaction type's validation (checked before
+/// the posting, with `transaction.amount` and `value_date`) or a product constraint (checked on
+/// the account after an external posting and its triggers).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Rule {
+    /// Reported as the rule that failed.
+    pub name: String,
+    /// A safe-expr expression giving a boolean.
+    pub expression: String,
+    /// The rejection reason when it is false.
+    pub reason: String,
+}
+
+/// A kind of transaction and the positions it moves.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct TransactionType {
     /// Name used by schedules, triggers and external transactions.
     pub name: String,
@@ -201,9 +214,37 @@ pub struct TransactionType {
     /// Keep full precision; otherwise every amount posted with this type (scheduled, triggered,
     /// external or instalment) is rounded to 2 decimal places (banker's rounding).
     pub maximum_precision: bool,
+    /// Back-valuation never recomputes it: a re-run posts exactly the stored postings.
+    #[serde(default)]
+    pub frozen: bool,
+    /// Moves positions only to drive formulas: never returned, stored or adjusted.
+    #[serde(default)]
+    pub internal: bool,
+    /// Checked before an external posting of this type; a false rule rejects it.
+    #[serde(default)]
+    pub validations: Vec<Rule>,
 }
 
 impl TransactionType {
+    /// Mark the type frozen.
+    pub fn frozen(&mut self) -> &mut Self {
+        self.frozen = true;
+        self
+    }
+    /// Mark the type internal.
+    pub fn internal(&mut self) -> &mut Self {
+        self.internal = true;
+        self
+    }
+    /// Add a validation; `expression` is also the rule's name.
+    pub fn validate(&mut self, expression: &str, reason: &str) -> &mut Self {
+        self.validations.push(Rule {
+            name: expression.into(),
+            expression: expression.into(),
+            reason: reason.into(),
+        });
+        self
+    }
     /// Credit `position` with the amount.
     pub fn credit(&mut self, position: &str) -> &mut Self {
         self.rules.push((Op::Credit, position.into()));
@@ -341,6 +382,18 @@ pub struct AccountType {
     pub triggered_transactions: Vec<TriggeredTransaction>,
     /// The calculated instalment, if any.
     pub instalment: Option<InstalmentType>,
+    /// Product version, saved in every [`AccountState`](crate::AccountState).
+    #[serde(default)]
+    pub version: u32,
+    /// Earlier versions whose saved states this version loads.
+    #[serde(default)]
+    pub compatible_versions: Vec<u32>,
+    /// How far before the open day `post_back_valued` may go, in days.
+    #[serde(default)]
+    pub max_back_value_days: u32,
+    /// Checked after every external posting and its triggers; a false rule rejects the posting.
+    #[serde(default)]
+    pub constraints: Vec<Rule>,
 }
 
 fn index_of(names: &[String], name: &str, what: &str) -> Result<usize, Error> {
@@ -381,6 +434,9 @@ impl AccountType {
             name: name.into(),
             rules: Vec::new(),
             maximum_precision,
+            frozen: false,
+            internal: false,
+            validations: Vec::new(),
         });
         self.transaction_types.last_mut().unwrap()
     }
@@ -425,6 +481,18 @@ impl AccountType {
     pub fn add_instalment_type(&mut self, i: InstalmentType) {
         self.instalment = Some(i);
     }
+    /// Add a product constraint.
+    pub fn add_constraint(&mut self, name: &str, expression: &str, reason: &str) {
+        self.constraints.push(Rule {
+            name: name.into(),
+            expression: expression.into(),
+            reason: reason.into(),
+        });
+    }
+    /// The name of the position at `index`, e.g. in [`Transaction::positions_after`].
+    pub fn position_name(&self, index: u16) -> Option<&str> {
+        self.positions.get(usize::from(index)).map(String::as_str)
+    }
 
     /// Every expression string in the product (compiled up front by a backend).
     pub fn expressions(&self) -> Vec<&str> {
@@ -445,6 +513,10 @@ impl AccountType {
                 .iter()
                 .map(|s| s.amount_expression.as_str()),
         );
+        for t in &self.transaction_types {
+            v.extend(t.validations.iter().map(|r| r.expression.as_str()));
+        }
+        v.extend(self.constraints.iter().map(|r| r.expression.as_str()));
         v
     }
     /// The name of the transaction type at `index`, e.g. of a posted [`Transaction`].
@@ -454,7 +526,7 @@ impl AccountType {
             .map(|t| t.name.as_str())
     }
 
-    fn transaction_type(&self, name: &str) -> Result<usize, Error> {
+    pub(crate) fn transaction_type(&self, name: &str) -> Result<usize, Error> {
         self.transaction_types
             .iter()
             .position(|t| t.name == name)
@@ -471,7 +543,7 @@ impl AccountType {
 // ---- runtime --------------------------------------------------------------------
 
 /// A posted transaction.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Transaction {
     /// Value date.
     pub value_date: Date,
@@ -479,8 +551,21 @@ pub struct Transaction {
     pub transaction_type: u16,
     /// Amount as posted: rounded to the cent unless the type keeps maximum precision.
     pub amount: Decimal,
-    /// Posted by the engine (schedule, trigger, instalment) rather than supplied externally.
+    /// Posted by the engine (schedule, trigger, instalment, adjustment) rather than supplied
+    /// externally.
     pub system_generated: bool,
+    /// Position in the account's posting order (live accounts; 0 in forecasts).
+    #[serde(default)]
+    pub sequence: u64,
+    /// The sequence of the posting that triggered it; for an adjustment, the back-dated posting's.
+    #[serde(default)]
+    pub parent: Option<u64>,
+    /// An adjustment posting from back-valuation.
+    #[serde(default)]
+    pub adjustment: bool,
+    /// Each position the posting changed, by index, with its value right after it (live accounts).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub positions_after: Vec<(u16, Decimal)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -554,6 +639,9 @@ pub(crate) struct Plan {
     pub(crate) scheduled: Vec<(usize, Timing, usize, usize)>, // schedule, timing, tx type, expr id
     pub(crate) triggers: Vec<Vec<(usize, usize)>>, // per tx type: generated tx types, expr ids
     pub(crate) instalment: Option<(Timing, usize, usize, usize)>, // timing, tx type, position, date idx
+    pub(crate) tx_positions: Vec<Vec<usize>>, // per tx type: the positions it changes, once each
+    pub(crate) validations: Vec<Vec<usize>>,  // per tx type: expr ids
+    pub(crate) constraints: Vec<usize>,       // expr ids
 }
 
 /// An open account: its parameters, positions and posted transactions.
@@ -700,6 +788,49 @@ pub(crate) fn check_trigger_cycles(p: &AccountType) -> Result<(), Error> {
     }
     for t in &p.triggered_transactions {
         visit(p, &t.trigger, &mut Vec::new())?;
+    }
+    Ok(())
+}
+
+/// Frozen and internal types: a type can't be both; a frozen type triggers and is triggered only
+/// by frozen types; an internal type triggers only internal types.
+pub(crate) fn check_kinds(p: &AccountType) -> Result<(), Error> {
+    for t in &p.transaction_types {
+        if t.frozen && t.internal {
+            return err(format!(
+                "transaction type '{}' cannot be both frozen and internal",
+                t.name
+            ));
+        }
+    }
+    let kind = |name: &str| {
+        p.transaction_types
+            .iter()
+            .find(|t| t.name == name)
+            .map(|t| (t.frozen, t.internal))
+    };
+    for g in &p.triggered_transactions {
+        let (Some((tf, ti)), Some((gf, gi))) = (kind(&g.trigger), kind(&g.generated)) else {
+            continue; // unknown names are reported when the plan is built
+        };
+        if tf && !gf {
+            return err(format!(
+                "frozen type '{}' may trigger only frozen types; it triggers '{}'",
+                g.trigger, g.generated
+            ));
+        }
+        if gf && !tf {
+            return err(format!(
+                "frozen type '{}' may be triggered only by frozen types; '{}' triggers it",
+                g.generated, g.trigger
+            ));
+        }
+        if ti && !gi {
+            return err(format!(
+                "internal type '{}' may trigger only internal types; it triggers '{}'",
+                g.trigger, g.generated
+            ));
+        }
     }
     Ok(())
 }
@@ -934,6 +1065,18 @@ impl Account {
                     .collect::<Result<Vec<_>, Error>>()?,
             );
         }
+        let tx_positions = tx_rules
+            .iter()
+            .map(|rules: &Vec<(Op, usize)>| {
+                let mut v: Vec<usize> = Vec::new();
+                for &(_, pos) in rules {
+                    if !v.contains(&pos) {
+                        v.push(pos);
+                    }
+                }
+                v
+            })
+            .collect();
         let mut triggers = vec![Vec::new(); p.transaction_types.len()];
         for t in &p.triggered_transactions {
             triggers[p.transaction_type(&t.trigger)?].push((
@@ -971,6 +1114,17 @@ impl Account {
                     index_of(&p.dates, &i.solve_for_date, "date")?,
                 )),
             },
+            tx_positions,
+            validations: p
+                .transaction_types
+                .iter()
+                .map(|t| t.validations.iter().map(|r| expr(&r.expression)).collect())
+                .collect::<Result<_, Error>>()?,
+            constraints: p
+                .constraints
+                .iter()
+                .map(|r| expr(&r.expression))
+                .collect::<Result<_, Error>>()?,
         };
         Ok(plan)
     }
@@ -1081,6 +1235,7 @@ fn create_transaction(
         transaction_type: tt as u16,
         amount,
         system_generated: system,
+        ..Default::default()
     });
     for k in 0..acc.plan.triggers[tt].len() {
         let (generated, e) = acc.plan.triggers[tt][k];
@@ -1435,7 +1590,7 @@ pub fn valuation_difference(
         for t in ts {
             m.entry((t.value_date, t.transaction_type))
                 .or_default()
-                .push(*t);
+                .push(t.clone());
         }
         m
     };

@@ -31,6 +31,7 @@ fn tx(name: &str, rules: &[(Op, &str)], maximum_precision: bool) -> TransactionT
         name: name.into(),
         rules: rules.iter().map(|(o, p)| (*o, p.to_string())).collect(),
         maximum_precision,
+        ..Default::default()
     }
 }
 
@@ -130,6 +131,7 @@ pub fn product() -> AccountType {
             solve_for_zero_position: "principal".into(),
             solve_for_date: "end_date".into(),
         }),
+        ..Default::default()
     }
 }
 

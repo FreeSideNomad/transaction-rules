@@ -92,7 +92,7 @@ mod schedule;
 pub use calendar::{BusinessDayCalculation, Calendar, HolidayDate};
 pub use engine::{
     Account, AccountType, BusinessDayAdjustment, EndType, ExternalTransaction, Frequency,
-    InstalmentType, Op, OpenParams, PropertyValue, RateTier, RateType, ScheduleType,
+    InstalmentType, Op, OpenParams, PropertyValue, RateTier, RateType, Rule, ScheduleType,
     ScheduledTransaction, Solved, Timing, Transaction, TransactionDifference, TransactionType,
     TriggeredTransaction, group_by_date, valuation_difference,
 };

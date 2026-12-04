@@ -105,6 +105,7 @@ impl RuntimeBuilder {
     /// of arguments; or triggered transactions form a cycle.
     pub fn build(self) -> Result<AccountTypeRuntime, Error> {
         engine::check_trigger_cycles(&self.product)?;
+        engine::check_kinds(&self.product)?;
         let mut env = standard_environment(&self.product, self.rate_methods);
         for r in self.registrations {
             r(&mut env);
