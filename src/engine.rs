@@ -543,14 +543,15 @@ pub fn group_by_date(v: Vec<ExternalTransaction>) -> BTreeMap<Date, Vec<External
     m
 }
 
-/// Names resolved to indices once, at account opening.
+/// Names resolved to indices once.
 #[derive(Debug, Clone, Default)]
-struct Plan {
-    tx_rules: Vec<Vec<(Op, usize)>>,
-    tx_max_precision: Vec<bool>,
-    scheduled: Vec<(usize, Timing, usize, usize)>, // schedule, timing, tx type, expr id
-    triggers: Vec<Vec<(usize, usize)>>,            // per tx type: generated tx types, expr ids
-    instalment: Option<(Timing, usize, usize, usize)>, // timing, tx type, position, date idx
+pub(crate) struct Plan {
+    pub(crate) tx_names: Vec<String>,
+    pub(crate) tx_rules: Vec<Vec<(Op, usize)>>,
+    pub(crate) tx_max_precision: Vec<bool>,
+    pub(crate) scheduled: Vec<(usize, Timing, usize, usize)>, // schedule, timing, tx type, expr id
+    pub(crate) triggers: Vec<Vec<(usize, usize)>>, // per tx type: generated tx types, expr ids
+    pub(crate) instalment: Option<(Timing, usize, usize, usize)>, // timing, tx type, position, date idx
 }
 
 /// An open account: its parameters, positions and posted transactions.
@@ -939,6 +940,7 @@ impl Account {
             ));
         }
         let plan = Plan {
+            tx_names: p.transaction_types.iter().map(|t| t.name.clone()).collect(),
             tx_rules,
             tx_max_precision: p
                 .transaction_types
@@ -1025,6 +1027,42 @@ fn round2(x: Decimal) -> Decimal {
     x.round_dp_with_strategy(2, RoundingStrategy::MidpointNearestEven)
 }
 
+/// `amount` rounded as transaction type `tt` says.
+pub(crate) fn round_for(plan: &Plan, tt: usize, amount: Decimal) -> Decimal {
+    if plan.tx_max_precision[tt] {
+        amount
+    } else {
+        round2(amount)
+    }
+}
+
+/// Apply transaction type `tt`'s rules to the positions, with checked arithmetic.
+pub(crate) fn apply_rules(
+    acc: &mut Account,
+    tt: usize,
+    value_date: Date,
+    amount: Decimal,
+) -> Result<(), Error> {
+    for &(op, pos) in &acc.plan.tx_rules[tt] {
+        let cur = acc.positions[pos];
+        let next = match op {
+            Op::Credit => cur.checked_add(amount),
+            Op::Debit => cur.checked_sub(amount),
+            Op::Set => Some(amount),
+        };
+        match next {
+            Some(v) => acc.positions[pos] = v,
+            None => {
+                return err(format!(
+                    "overflow posting {} of {amount} on {value_date}",
+                    acc.plan.tx_names[tt]
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn create_transaction(
     b: &Expressions,
     acc: &mut Account,
@@ -1034,19 +1072,8 @@ fn create_transaction(
     system: bool,
 ) -> Result<(), Error> {
     // every posting is rounded as its transaction type says; triggers see the posted amount
-    let amount = if acc.plan.tx_max_precision[tt] {
-        amount
-    } else {
-        round2(amount)
-    };
-    for &(op, pos) in &acc.plan.tx_rules[tt] {
-        let cur = &mut acc.positions[pos];
-        *cur = match op {
-            Op::Credit => *cur + amount,
-            Op::Debit => *cur - amount,
-            Op::Set => amount,
-        };
-    }
+    let amount = round_for(&acc.plan, tt, amount);
+    apply_rules(acc, tt, value_date, amount)?;
     acc.transactions.push(Transaction {
         value_date,
         transaction_type: tt as u16,
@@ -1082,9 +1109,7 @@ fn run_scheduled(
                 p.transaction_types[tt].name
             ))
         })?;
-        if !acc.plan.tx_max_precision[tt] {
-            amount = round2(amount); // here too, so an amount that rounds to zero is not posted
-        }
+        amount = round_for(&acc.plan, tt, amount); // here too, so an amount that rounds to zero is not posted
         if !amount.is_zero() {
             create_transaction(b, acc, tt, value_date, amount, true)?;
         }
@@ -1123,6 +1148,12 @@ pub(crate) fn forecast_with_external(
     to: Date,
     external: &BTreeMap<Date, Vec<ExternalTransaction>>,
 ) -> Result<(), Error> {
+    if let Some(early) = external.range(..acc.start_date).next().map(|(d, _)| *d) {
+        return err(format!(
+            "external transaction value date {early} is before the start date {}",
+            acc.start_date
+        ));
+    }
     acc.reset();
     let mut d = acc.start_date;
     run_scheduled(p, b, acc, d, Timing::StartOfDay)?;
