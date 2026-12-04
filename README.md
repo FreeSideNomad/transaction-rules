@@ -26,7 +26,9 @@ runtime.forecast(&mut account, end_date)?;
 assert_eq!(runtime.position(&account, "principal")?, Decimal::ZERO);
 ```
 
-See the [documentation](https://docs.rs/transaction-rules) for a complete, runnable mortgage example.
+See the [documentation](https://docs.rs/transaction-rules) for a complete, runnable mortgage example,
+and the [guide](GUIDE.md) for the daily processing order, rounding, schedules, payment solving, the
+JSON product format ([sample](examples/products/mortgage.json)) and saving accounts.
 
 ## Features
 
@@ -40,15 +42,15 @@ See the [documentation](https://docs.rs/transaction-rules) for a complete, runna
 - **Tiered, value-dated rates and properties;** holiday calendars and business-day calculations.
 - **Extensible without forking:** register functions, variables, shared objects, per-account
   objects and rate-table methods on `AccountTypeRuntime::builder`.
-- **Checked up front:** unknown names and wrong argument counts in product formulas fail when the
-  runtime is built, not in the middle of a forecast.
+- **Checked up front:** unknown names and wrong argument counts in product formulas, and trigger
+  cycles, fail when the runtime is built, not in the middle of a forecast.
+- **Persistent accounts:** accounts serialise with serde and are reopened against their product.
 
 ## Performance
 
 Solving the payment of a 30-year mortgage (500,000 at 5.25 %, daily accrual, monthly
 capitalisation; 15 full daily forecasts): **13 ms** on Apple Silicon
-(`cargo run --release --example bench_mortgage`). The Python original takes about 1.4 s for the
-same job.
+(`cargo run --release --example bench_mortgage`).
 
 ## Origin
 
@@ -56,7 +58,8 @@ A Rust port of the Python library
 [transaction-accounts](https://pypi.org/project/transaction-accounts/) (MIT), with the same
 results to the cent on its test suite, which is ported in `tests/python_port.rs`. Product formulas
 use a small, safe expression language instead of Python's `eval()`, so `Decimal(365)` becomes
-`365` and `relativedelta(months=+1)` becomes `months(1)`.
+`365` and `relativedelta(months=+1)` becomes `months(1)`. The Python original takes about 1.4 s to
+solve the benchmark mortgage.
 
 ## License
 

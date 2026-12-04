@@ -1,5 +1,5 @@
 //! Configuration, accounts and the forecast engine.
-//! Semantics deliberately mirror Python transaction-accounts 0.2.1 so results compare exactly.
+//! Semantics match the original transaction-accounts library, so results compare exactly.
 use crate::expressions::Expressions;
 use crate::schedule::{HORIZON_YEARS, Schedule};
 use chrono::{Months, NaiveDate};
@@ -63,8 +63,8 @@ pub enum EndType {
     EndRepeats,
 }
 
-/// How schedule dates falling on non-business days move. Not applied yet (as in the Python
-/// original); kept so configurations round-trip.
+/// How schedule dates falling on non-business days move. Not applied yet; kept so configurations
+/// round-trip.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum BusinessDayAdjustment {
@@ -108,7 +108,8 @@ impl RateType {
         }
     }
 
-    /// Same as Python `add_tier`: the new tier starts where the previous highest one ended.
+    /// Add a tier taking effect on `value_date`, starting where the highest tier for that date
+    /// ends (or at zero).
     pub fn add_tier(&mut self, value_date: NaiveDate, to: Decimal, rate: Decimal) -> &mut Self {
         let from = self.get_max_to_amount(value_date);
         self.tiers
@@ -155,7 +156,12 @@ impl RateType {
         }
     }
 
-    /// Tiered fee for the band [from, to) (Python `get_fee`).
+    /// The fee for the band `from..to`: each part of the band is charged at the rate of the tier
+    /// it falls in. Nothing is charged above the last tier.
+    ///
+    /// # Errors
+    ///
+    /// The table has no tiers on or before `value_date`.
     pub fn get_fee(
         &self,
         value_date: NaiveDate,
@@ -346,7 +352,7 @@ fn index_of(names: &[String], name: &str, what: &str) -> Result<usize, Error> {
         .ok_or_else(|| Error::new(format!("unknown {what} '{name}'")))
 }
 
-/// Builder API mirroring the Python `AccountType.add_*` methods.
+/// Builder methods.
 impl AccountType {
     /// An empty product.
     pub fn new(name: &str) -> Self {
@@ -443,6 +449,13 @@ impl AccountType {
         );
         v
     }
+    /// The name of the transaction type at `index`, e.g. of a posted [`Transaction`].
+    pub fn transaction_type_name(&self, index: u16) -> Option<&str> {
+        self.transaction_types
+            .get(usize::from(index))
+            .map(|t| t.name.as_str())
+    }
+
     fn transaction_type(&self, name: &str) -> Result<usize, Error> {
         self.transaction_types
             .iter()
@@ -464,9 +477,10 @@ impl AccountType {
 pub struct Transaction {
     /// Value date.
     pub value_date: NaiveDate,
-    /// Index into [`AccountType::transaction_types`].
+    /// Index into [`AccountType::transaction_types`]; see [`AccountType::transaction_type_name`].
     pub transaction_type: u16,
-    /// Amount (rounded to 2 dp unless the type keeps maximum precision).
+    /// Amount as posted (scheduled amounts are rounded to the cent unless the type keeps maximum
+    /// precision).
     pub amount: Decimal,
     /// Posted by the engine (schedule, trigger, instalment) rather than supplied externally.
     pub system_generated: bool,
@@ -1084,7 +1098,7 @@ fn run_external(
     Ok(())
 }
 
-/// Python `AccountValuation.forecast`.
+/// The daily forecast loop: see the guide for the order of a day.
 pub(crate) fn forecast_with_external(
     p: &AccountType,
     b: &Expressions,
@@ -1133,7 +1147,7 @@ pub struct Solved {
     pub forecasts: usize,
 }
 
-/// Python `solve_instalment`, then a whole-cent search: Brent's method finds the instalment that
+/// Solve the instalment, then a whole-cent search: Brent's method finds the instalment that
 /// brings the configured position to zero on the configured date; the payment is then the smallest
 /// cent that repays in full (position `<= 0`). With `adjust_last_payment` the final instalment is
 /// reduced by the overpayment so the position ends at exactly zero.
@@ -1340,7 +1354,9 @@ pub struct TransactionDifference {
     pub new: Vec<Transaction>,
 }
 
-/// Python `valuation_difference`: per (date, type), where the summed amounts differ.
+/// Compare two lists of transactions of product `p`, e.g. before and after a change: for each
+/// (date, transaction type) whose summed amounts differ, the new total minus the original.
+/// A transaction type `p` does not have is named by its index, e.g. `#7`.
 pub fn valuation_difference(
     p: &AccountType,
     original: &[Transaction],
@@ -1373,7 +1389,10 @@ pub fn valuation_difference(
         if os != ns {
             out.entry(k.0).or_default().push(TransactionDifference {
                 value_date: k.0,
-                transaction_type: p.transaction_types[k.1 as usize].name.clone(),
+                transaction_type: p
+                    .transaction_types
+                    .get(usize::from(k.1))
+                    .map_or_else(|| format!("#{}", k.1), |t| t.name.clone()),
                 amount: ns - os,
                 original: ot,
                 new: nt,

@@ -84,6 +84,17 @@ fn triggers_chain_and_are_marked_as_system_generated() {
         posted,
         vec![(dec!(1000), false), (dec!(10), true), (dec!(1), true)]
     );
+    let names: Vec<_> = acc
+        .transactions
+        .iter()
+        .map(|t| {
+            rt.product()
+                .transaction_type_name(t.transaction_type)
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(names, ["deposit", "fee", "tax"]);
+    assert_eq!(rt.product().transaction_type_name(99), None);
 }
 
 #[test]

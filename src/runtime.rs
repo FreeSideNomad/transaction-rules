@@ -97,7 +97,12 @@ impl RuntimeBuilder {
         self
     }
 
-    /// Compile every product expression; unknown names and wrong arity are reported here.
+    /// Compile every product expression.
+    ///
+    /// # Errors
+    ///
+    /// A formula does not parse, uses an unknown name or calls something with the wrong number
+    /// of arguments; or triggered transactions form a cycle.
     pub fn build(self) -> Result<AccountTypeRuntime, Error> {
         engine::check_trigger_cycles(&self.product)?;
         let mut env = standard_environment(&self.product, self.rate_methods);
@@ -123,6 +128,10 @@ impl AccountTypeRuntime {
     }
 
     /// A runtime with the built-in names only.
+    ///
+    /// # Errors
+    ///
+    /// As [`RuntimeBuilder::build`].
     pub fn new(product: AccountType) -> Result<Self, Error> {
         Self::builder(product).build()
     }
@@ -138,6 +147,11 @@ impl AccountTypeRuntime {
     }
 
     /// Open an account: check parameters, materialise schedules and instalments.
+    ///
+    /// # Errors
+    ///
+    /// `start_date` is missing; a property is missing or unknown; a date is unknown; a schedule
+    /// expression fails or gives an interval below 1.
     pub fn open(&self, params: OpenParams) -> Result<Account, Error> {
         Account::open(&self.product, &self.expressions, params)
     }
@@ -154,7 +168,12 @@ impl AccountTypeRuntime {
     }
 
     /// Run the account forward day by day up to `to`, posting scheduled, triggered and
-    /// instalment transactions.
+    /// instalment transactions. The account starts over from its start date with zero balances.
+    ///
+    /// # Errors
+    ///
+    /// The account belongs to another product or must be reopened; a formula fails on some date
+    /// (the message names the transaction type and date). The account is then left part-way.
     pub fn forecast(&self, acc: &mut Account, to: NaiveDate) -> Result<(), Error> {
         acc.check(&self.product, true)?;
         engine::forecast(&self.product, &self.expressions, acc, to)
@@ -162,6 +181,10 @@ impl AccountTypeRuntime {
 
     /// Like [`forecast`](Self::forecast), also posting external transactions grouped by date
     /// ([`group_by_date`](crate::group_by_date)).
+    ///
+    /// # Errors
+    ///
+    /// As [`forecast`](Self::forecast), and an external transaction names an unknown type.
     pub fn forecast_with_external(
         &self,
         acc: &mut Account,
@@ -178,6 +201,12 @@ impl AccountTypeRuntime {
     /// smallest payment that repays in full (position `<= 0`). With `adjust_last_payment` the
     /// final instalment is reduced by the overpayment so the position ends at exactly zero.
     /// The account is left with the solved instalments applied and its positions reset.
+    ///
+    /// # Errors
+    ///
+    /// The product has no instalment; the account belongs to another product or must be
+    /// reopened; a forecast fails; Brent's method finds no payment between −100,000,000 and
+    /// 100,000,000 that changes the sign of the position.
     pub fn calculate_payment(
         &self,
         acc: &mut Account,
@@ -187,7 +216,11 @@ impl AccountTypeRuntime {
         engine::calculate_payment(&self.product, &self.expressions, acc, adjust_last_payment)
     }
 
-    /// Evaluate an ad-hoc expression for `acc` on `value_date`.
+    /// Evaluate an ad-hoc expression for `acc` on `value_date`. Compiled expressions are cached.
+    ///
+    /// # Errors
+    ///
+    /// The account belongs to another product; the expression does not compile or fails.
     pub fn evaluate(
         &self,
         acc: &Account,
@@ -200,18 +233,31 @@ impl AccountTypeRuntime {
     }
 
     /// The balance of a position by name.
+    ///
+    /// # Errors
+    ///
+    /// The account belongs to another product; the product has no such position.
     pub fn position(&self, acc: &Account, name: &str) -> Result<Decimal, Error> {
         acc.check(&self.product, false)?;
         acc.position(&self.product, name)
     }
 
     /// A schedule of the account by name.
+    ///
+    /// # Errors
+    ///
+    /// The account belongs to another product; the product has no such schedule.
     pub fn schedule<'a>(&self, acc: &'a Account, name: &str) -> Result<&'a Schedule, Error> {
         acc.check(&self.product, false)?;
         acc.schedule(&self.product, name)
     }
 
-    /// The due dates of a schedule by name.
+    /// The due dates of a schedule by name, up to the engine's horizon.
+    ///
+    /// # Errors
+    ///
+    /// The account belongs to another product or must be reopened; the product has no such
+    /// schedule.
     pub fn schedule_dates(&self, acc: &Account, name: &str) -> Result<Vec<NaiveDate>, Error> {
         acc.check(&self.product, true)?;
         acc.schedule_dates(&self.product, name)

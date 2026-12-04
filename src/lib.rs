@@ -5,8 +5,8 @@
 //! triggered, external and instalment transactions) and solves instalments such as a mortgage
 //! payment. Formulas are [`safe_expr`] expressions, compiled once when the product is loaded.
 //!
-//! A Rust port of the Python library
-//! [transaction-accounts](https://pypi.org/project/transaction-accounts/), with matching results.
+//! The [`guide`] explains the daily processing order, rounding, schedules, payment solving, the
+//! JSON format and saving accounts.
 //!
 //! ```
 //! use transaction_rules::*;
@@ -79,6 +79,9 @@
 //! [`AccountTypeRuntime::reopen`] to rebuild its working state; every runtime method checks that
 //! the account was opened with the runtime's product.
 #![warn(missing_docs)]
+
+#[doc = include_str!("../GUIDE.md")]
+pub mod guide {}
 
 mod calendar;
 mod engine;

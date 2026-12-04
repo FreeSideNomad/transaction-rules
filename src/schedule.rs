@@ -107,11 +107,12 @@ impl Schedule {
             || (self.end_type == EndType::EndRepeats && repeats > self.number_of_repeats)
     }
 
-    /// All due dates up to `to` (plus include dates, minus exclude dates), in Python's order.
+    /// All due dates up to `to`: the repeating dates in order, then include dates, without the
+    /// exclude dates.
     pub fn get_all_dates(&mut self, to: NaiveDate) -> Vec<NaiveDate> {
         let mut dates = Vec::new();
         let mut repeats = 1;
-        let mut d = self.start_date; // business-day adjustment is a TODO in Python 0.2.1 as well
+        let mut d = self.start_date; // business-day adjustment is not applied yet
         while !self.is_completed(repeats, d, to) {
             dates.push(d);
             if self.interval < 1 {

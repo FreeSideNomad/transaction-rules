@@ -19,7 +19,7 @@ use std::sync::Arc;
 /// Methods callable on rate tables: `accountType.<rate>.<method>(..)`.
 pub(crate) type RateMethods = MethodRegistry<RateType>;
 
-/// The methods Python's `RateType` exposes: `get_rate`, `get_fee`, `get_daily_fee`.
+/// The built-in rate-table methods: `get_rate`, `get_fee`, `get_daily_fee`.
 pub(crate) fn standard_rate_methods() -> RateMethods {
     let mut m = RateMethods::new();
     m.register("get_rate", Arity::Exact(2), |r, a| {
