@@ -149,6 +149,36 @@ impl AccountTypeRuntime {
         self.plan.clone()
     }
 
+    /// A live account opened or loaded by this runtime (not one restored with serde, whose
+    /// compiled plan is empty, nor one from another runtime, whose expression ids differ).
+    fn check_live(&self, acc: &Account) -> Result<(), Error> {
+        acc.check_product(&self.product)?;
+        match &self.plan {
+            Ok(plan) if Arc::ptr_eq(plan, &acc.plan) => Ok(()),
+            Ok(_) => Err(Error::new(
+                "account was not opened or loaded by this runtime: use open_live or load_state",
+            )),
+            Err(e) => Err(e.clone()),
+        }
+    }
+
+    /// External postings may not be of an internal type (never stored, so a re-run would lose
+    /// them).
+    fn check_external(&self, tx: &ExternalTransaction) -> Result<(), Error> {
+        match self
+            .product
+            .transaction_types
+            .iter()
+            .find(|t| t.name == tx.transaction_type)
+        {
+            Some(t) if t.internal => Err(Error::new(format!(
+                "transaction type '{}' is internal and cannot be posted externally",
+                t.name
+            ))),
+            _ => Ok(()),
+        }
+    }
+
     fn ctx(&self) -> live::Ctx<'_> {
         live::Ctx {
             p: &self.product,
@@ -175,7 +205,7 @@ impl AccountTypeRuntime {
     /// Not a live account of this product; `to` is before the open day; a formula fails (the
     /// account is then unchanged).
     pub fn advance(&self, acc: &mut Account, to: Date) -> Result<(), Error> {
-        acc.check_product(&self.product)?;
+        self.check_live(acc)?;
         live::advance(&self.ctx(), acc, to)
     }
 
@@ -187,7 +217,8 @@ impl AccountTypeRuntime {
     /// Not a live account of this product; the value date isn't the open day; an unknown
     /// transaction type; a formula fails.
     pub fn post(&self, acc: &mut Account, tx: &ExternalTransaction) -> Result<PostOutcome, Error> {
-        acc.check_product(&self.product)?;
+        self.check_live(acc)?;
+        self.check_external(tx)?;
         live::post(&self.ctx(), acc, tx)
     }
 
@@ -197,7 +228,7 @@ impl AccountTypeRuntime {
     ///
     /// Not a live account of this product; postings not taken yet.
     pub fn save_state(&self, acc: &Account) -> Result<AccountState, Error> {
-        acc.check_product(&self.product)?;
+        self.check_live(acc)?;
         state::save(&self.product, acc)
     }
 
@@ -230,7 +261,8 @@ impl AccountTypeRuntime {
         tx: &ExternalTransaction,
         history: &[Transaction],
     ) -> Result<PostOutcome, Error> {
-        acc.check_product(&self.product)?;
+        self.check_live(acc)?;
+        self.check_external(tx)?;
         live::post_back_valued(&self.ctx(), acc, tx, history)
     }
 

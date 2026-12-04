@@ -29,7 +29,9 @@ fn key(t: &Transaction) -> Key {
     )
 }
 
-fn run(seed: u64) {
+/// `max_cents`: largest amount in cents. `low`: withdrawals up to 1.5 × the balance, so some are
+/// rejected (and left out of the forecast) and the minimum-balance fee is charged.
+fn run(seed: u64, max_cents: u64, low: bool) -> (usize, usize) {
     let rt = runtime();
     let mut rng = Rng(seed);
     let start = d(2026, 12, 31);
@@ -38,22 +40,27 @@ fn run(seed: u64) {
     let mut live: Vec<Transaction> = rt.take_postings(&mut acc);
     let mut external: BTreeMap<Date, Vec<ExternalTransaction>> = BTreeMap::new();
     let mut day = start;
+    let mut rejected = 0;
     for i in 0..=days {
         for _ in 0..rng.below(4) {
-            let cents = Decimal::new((rng.below(5_000_000) + 1) as i64, 2);
+            let cents = Decimal::new((rng.below(max_cents) + 1) as i64, 2);
             let balance = rt.position(&acc, "balance").unwrap();
-            let tx = if rng.below(3) == 0 && balance > Decimal::ONE {
+            let tx = if low && rng.below(2) == 0 && balance > Decimal::ZERO {
+                let w = (balance * Decimal::new(15, 1) * Decimal::from(rng.below(100) + 1)
+                    / Decimal::from(100))
+                .round_dp(2);
+                withdrawal(w.max(Decimal::new(1, 2)), day)
+            } else if !low && rng.below(3) == 0 && balance > Decimal::ONE {
                 let w = (balance / Decimal::from(2)).round_dp(2).min(cents);
                 withdrawal(w.max(Decimal::new(1, 2)), day)
             } else {
                 deposit(cents, day)
             };
-            assert_eq!(
-                rt.post(&mut acc, &tx).unwrap(),
-                PostOutcome::Posted,
-                "seed {seed}"
-            );
-            external.entry(day).or_default().push(tx);
+            match rt.post(&mut acc, &tx).unwrap() {
+                PostOutcome::Posted => external.entry(day).or_default().push(tx),
+                PostOutcome::Rejected { .. } if low => rejected += 1,
+                other => panic!("seed {seed}: {other:?}"),
+            }
         }
         live.extend(rt.take_postings(&mut acc));
         if i < days {
@@ -84,11 +91,34 @@ fn run(seed: u64) {
     );
     assert_eq!(live_keys, forecast, "seed {seed}");
     assert_eq!(acc.positions, f.positions, "seed {seed}");
+    let fee = rt
+        .product()
+        .transaction_types
+        .iter()
+        .position(|t| t.name == "fee")
+        .unwrap();
+    let fees = live
+        .iter()
+        .filter(|t| usize::from(t.transaction_type) == fee)
+        .count();
+    (rejected, fees)
 }
 
 #[test]
 fn live_processing_equals_a_forecast_with_the_same_external_transactions() {
     for seed in 1..=25 {
-        run(seed * 0x9E37_79B9_7F4A_7C15);
+        run(seed * 0x9E37_79B9_7F4A_7C15, 5_000_000, false);
     }
+}
+
+/// Small balances: rejected withdrawals and minimum-balance fees are exercised too (review m2).
+#[test]
+fn live_equals_forecast_with_small_balances_rejections_and_fees() {
+    let (mut rejected, mut fees) = (0, 0);
+    for seed in 1..=25 {
+        let (r, f) = run(seed * 0x2545_F491_4F6C_DD1D, 100_000, true);
+        rejected += r;
+        fees += f;
+    }
+    assert!(rejected > 0 && fees > 0, "rejected {rejected}, fees {fees}");
 }

@@ -107,6 +107,9 @@ pub(crate) fn save(p: &AccountType, acc: &Account) -> Result<AccountState, Error
 }
 
 pub(crate) fn load(p: &AccountType, plan: Arc<Plan>, s: AccountState) -> Result<Account, Error> {
+    if p.instalment.is_some() {
+        return err("live accounts do not support instalments");
+    }
     if s.product != p.name {
         return err(format!(
             "state belongs to product '{}', not '{}'",

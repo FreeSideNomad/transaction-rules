@@ -801,13 +801,27 @@ pub(crate) fn check_trigger_cycles(p: &AccountType) -> Result<(), Error> {
     Ok(())
 }
 
-/// Frozen and internal types: a type can't be both; a frozen type triggers and is triggered only
-/// by frozen types; an internal type triggers only internal types.
+/// Frozen and internal types: a type can't be both; a frozen type is scheduled at most once (a
+/// re-run re-posts the stored postings of a day once per scheduled entry); a frozen type triggers
+/// and is triggered only by frozen types; an internal type triggers only internal types.
 pub(crate) fn check_kinds(p: &AccountType) -> Result<(), Error> {
     for t in &p.transaction_types {
         if t.frozen && t.internal {
             return err(format!(
                 "transaction type '{}' cannot be both frozen and internal",
+                t.name
+            ));
+        }
+    }
+    for t in p.transaction_types.iter().filter(|t| t.frozen) {
+        let n = p
+            .scheduled_transactions
+            .iter()
+            .filter(|s| s.transaction_type == t.name)
+            .count();
+        if n > 1 {
+            return err(format!(
+                "frozen type '{}' is scheduled {n} times; a frozen type may be scheduled at most once",
                 t.name
             ));
         }
