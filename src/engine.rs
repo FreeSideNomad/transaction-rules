@@ -540,7 +540,7 @@ struct Plan {
     tx_rules: Vec<Vec<(Op, usize)>>,
     tx_max_precision: Vec<bool>,
     scheduled: Vec<(usize, Timing, usize, usize)>, // schedule, timing, tx type, expr id
-    triggers: Vec<Option<(usize, usize)>>,         // per tx type: generated tx type, expr id
+    triggers: Vec<Vec<(usize, usize)>>,            // per tx type: generated tx types, expr ids
     instalment: Option<(Timing, usize, usize, usize)>, // timing, tx type, position, date idx
 }
 
@@ -647,6 +647,39 @@ impl Account {
     }
 }
 
+fn check_interval(schedule: &str, interval: i64) -> Result<(), Error> {
+    if interval < 1 {
+        return err(format!(
+            "schedule '{schedule}' interval must be at least 1, got {interval}"
+        ));
+    }
+    Ok(())
+}
+
+/// Reject triggered transactions that would trigger themselves, directly or through others.
+pub(crate) fn check_trigger_cycles(p: &AccountType) -> Result<(), Error> {
+    fn visit<'a>(p: &'a AccountType, t: &'a str, path: &mut Vec<&'a str>) -> Result<(), Error> {
+        if let Some(i) = path.iter().position(|x| *x == t) {
+            let mut cycle = path[i..].to_vec();
+            cycle.push(t);
+            return err(format!(
+                "triggered transactions form a cycle: {}",
+                cycle.join(" -> ")
+            ));
+        }
+        path.push(t);
+        for g in p.triggered_transactions.iter().filter(|g| g.trigger == t) {
+            visit(p, &g.generated, path)?;
+        }
+        path.pop();
+        Ok(())
+    }
+    for t in &p.triggered_transactions {
+        visit(p, &t.trigger, &mut Vec::new())?;
+    }
+    Ok(())
+}
+
 fn expr_id(b: &Expressions, src: &str) -> Result<usize, Error> {
     b.expr_id(src)
         .ok_or_else(|| Error::new(format!("expression not prepared: {src}")))
@@ -740,12 +773,14 @@ impl Account {
         // schedules: expressions evaluated with value_date = account start
         for s in &p.schedule_types {
             if let Some((_, given)) = params.schedules.iter().find(|(n, _)| n == &s.name) {
+                check_interval(&s.name, given.interval)?;
                 acc.schedules.push(given.clone());
                 continue;
             }
             acc.set_frame(start_date, None);
             let start = b.eval(expr(&s.start_date_expression)?, &acc)?.as_date()?;
             let interval = b.eval(expr(&s.interval_expression)?, &acc)?.as_int()?;
+            check_interval(&s.name, interval)?;
             let mut sched = Schedule::new(start, s.end_type, s.frequency, interval);
             sched.adjustment = s.business_day_adjustment;
             if let Some(e) = &s.end_date_expression {
@@ -867,9 +902,9 @@ impl Account {
                     .collect::<Result<Vec<_>, Error>>()?,
             );
         }
-        let mut triggers = vec![None; p.transaction_types.len()];
+        let mut triggers = vec![Vec::new(); p.transaction_types.len()];
         for t in &p.triggered_transactions {
-            triggers[p.transaction_type(&t.trigger)?] = Some((
+            triggers[p.transaction_type(&t.trigger)?].push((
                 p.transaction_type(&t.generated)?,
                 expr(&t.amount_expression)?,
             ));
@@ -987,7 +1022,8 @@ fn create_transaction(
         amount,
         system_generated: system,
     });
-    if let Some((generated, e)) = acc.plan.triggers[tt] {
+    for k in 0..acc.plan.triggers[tt].len() {
+        let (generated, e) = acc.plan.triggers[tt][k];
         acc.set_frame(value_date, Some(amount));
         let amount = b.eval(e, acc)?.as_num()?;
         create_transaction(b, acc, generated, value_date, amount, true)?;
@@ -1056,6 +1092,7 @@ pub(crate) fn forecast_with_external(
     to: NaiveDate,
     external: &BTreeMap<NaiveDate, Vec<ExternalTransaction>>,
 ) -> Result<(), Error> {
+    acc.reset();
     let mut d = acc.start_date;
     run_scheduled(p, b, acc, d, Timing::StartOfDay)?;
     run_external(p, b, acc, d, external)?;
@@ -1121,7 +1158,6 @@ pub(crate) fn calculate_payment(
     let mut forecasts = 0;
     let mut run = |acc: &mut Account| -> Result<Decimal, Error> {
         forecasts += 1;
-        acc.reset();
         forecast(p, b, acc, to)?;
         Ok(acc.positions[pos])
     };

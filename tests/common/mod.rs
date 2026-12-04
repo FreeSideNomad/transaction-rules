@@ -2,6 +2,7 @@
 #![allow(dead_code)]
 pub mod euro_holidays;
 pub mod mortgage;
+pub mod study;
 
 use chrono::NaiveDate;
 use rust_decimal::Decimal;

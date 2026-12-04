@@ -59,10 +59,22 @@ impl Schedule {
         }
     }
 
+    /// Every day from the start, with no include or exclude dates: due dates are computed
+    /// directly instead of enumerated.
     fn is_simple_daily(&self) -> bool {
         self.frequency == Frequency::Daily
             && self.interval == 1
             && self.adjustment == BusinessDayAdjustment::NoAdjustment
+            && self.include_dates.is_empty()
+            && self.exclude_dates.is_empty()
+    }
+
+    /// The inclusive end date, if the schedule ends on one. `EndDate` without a date never ends.
+    fn end(&self) -> Option<NaiveDate> {
+        match self.end_type {
+            EndType::EndDate => self.end_date,
+            _ => None,
+        }
     }
 
     fn last_date(&self) -> NaiveDate {
@@ -71,14 +83,8 @@ impl Schedule {
 
     /// Whether `d` is a due date.
     pub fn is_due(&mut self, d: NaiveDate) -> bool {
-        if self.is_simple_daily() {
-            match self.end_type {
-                EndType::NoEnd => return d >= self.start_date,
-                EndType::EndDate => {
-                    return self.start_date <= d && self.end_date.is_some_and(|e| d <= e);
-                }
-                EndType::EndRepeats => {}
-            }
+        if self.is_simple_daily() && self.end_type != EndType::EndRepeats {
+            return self.start_date <= d && self.end().is_none_or(|e| d <= e);
         }
         if self.cached.is_none() {
             let last = self.last_date();
@@ -97,7 +103,7 @@ impl Schedule {
 
     fn is_completed(&self, repeats: i64, d: NaiveDate, last: NaiveDate) -> bool {
         d > last
-            || (self.end_type == EndType::EndDate && self.end_date.is_some_and(|e| d > e))
+            || self.end().is_some_and(|e| d > e)
             || (self.end_type == EndType::EndRepeats && repeats > self.number_of_repeats)
     }
 
@@ -108,6 +114,9 @@ impl Schedule {
         let mut d = self.start_date; // business-day adjustment is a TODO in Python 0.2.1 as well
         while !self.is_completed(repeats, d, to) {
             dates.push(d);
+            if self.interval < 1 {
+                break; // a schedule that does not move forward has only its start date
+            }
             d = self.next(repeats);
             repeats += 1;
         }
@@ -132,10 +141,7 @@ impl Schedule {
             }
         };
         if self.is_simple_daily() && self.end_type != EndType::EndRepeats {
-            let end = match self.end_type {
-                EndType::EndDate => self.end_date.unwrap_or(self.start_date),
-                _ => origin + Duration::days(days as i64),
-            };
+            let end = self.end().unwrap_or(origin + Duration::days(days as i64));
             let mut d = self.start_date.max(origin);
             while d <= end && ((d - origin).num_days() as usize) < days {
                 set(d);

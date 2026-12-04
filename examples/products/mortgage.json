@@ -1,0 +1,154 @@
+{
+  "name": "mortgage",
+  "positions": [
+    "principal",
+    "accrued",
+    "interest_capitalized"
+  ],
+  "properties": [
+    "advance",
+    "payment"
+  ],
+  "dates": [
+    "end_date"
+  ],
+  "rates": [
+    {
+      "name": "interest",
+      "tiers": {
+        "2000-01-01": [
+          {
+            "from": "0",
+            "to": "1000000",
+            "rate": "0.0525"
+          },
+          {
+            "from": "1000000",
+            "to": "1000000000000",
+            "rate": "0.05"
+          }
+        ]
+      }
+    }
+  ],
+  "transaction_types": [
+    {
+      "name": "interestAccrued",
+      "rules": [
+        [
+          "Credit",
+          "accrued"
+        ]
+      ],
+      "maximum_precision": true
+    },
+    {
+      "name": "interestCapitalized",
+      "rules": [
+        [
+          "Credit",
+          "interest_capitalized"
+        ],
+        [
+          "Debit",
+          "accrued"
+        ],
+        [
+          "Credit",
+          "principal"
+        ]
+      ],
+      "maximum_precision": false
+    },
+    {
+      "name": "redemption",
+      "rules": [
+        [
+          "Debit",
+          "principal"
+        ]
+      ],
+      "maximum_precision": false
+    },
+    {
+      "name": "advance",
+      "rules": [
+        [
+          "Credit",
+          "principal"
+        ]
+      ],
+      "maximum_precision": false
+    }
+  ],
+  "schedule_types": [
+    {
+      "name": "accrual",
+      "frequency": "Daily",
+      "end_type": "NoEnd",
+      "business_day_adjustment": "NoAdjustment",
+      "interval_expression": "1",
+      "start_date_expression": "account.start_date",
+      "end_date_expression": null,
+      "number_of_repeats_expression": null
+    },
+    {
+      "name": "interest",
+      "frequency": "Monthly",
+      "end_type": "EndDate",
+      "business_day_adjustment": "NoAdjustment",
+      "interval_expression": "1",
+      "start_date_expression": "account.start_date + months(1)",
+      "end_date_expression": "account.end_date",
+      "number_of_repeats_expression": null
+    },
+    {
+      "name": "redemption",
+      "frequency": "Monthly",
+      "end_type": "EndDate",
+      "business_day_adjustment": "NoAdjustment",
+      "interval_expression": "1",
+      "start_date_expression": "account.start_date + months(1)",
+      "end_date_expression": "account.end_date",
+      "number_of_repeats_expression": null
+    },
+    {
+      "name": "advance",
+      "frequency": "Daily",
+      "end_type": "EndDate",
+      "business_day_adjustment": "NoAdjustment",
+      "interval_expression": "1",
+      "start_date_expression": "account.start_date",
+      "end_date_expression": "account.start_date",
+      "number_of_repeats_expression": null
+    }
+  ],
+  "scheduled_transactions": [
+    {
+      "schedule": "accrual",
+      "timing": "EndOfDay",
+      "transaction_type": "interestAccrued",
+      "amount_expression": "account.principal * accountType.interest.get_rate(value_date, account.principal) / 365"
+    },
+    {
+      "schedule": "interest",
+      "timing": "EndOfDay",
+      "transaction_type": "interestCapitalized",
+      "amount_expression": "account.accrued"
+    },
+    {
+      "schedule": "advance",
+      "timing": "StartOfDay",
+      "transaction_type": "advance",
+      "amount_expression": "account.advance"
+    }
+  ],
+  "triggered_transactions": [],
+  "instalment": {
+    "timing": "StartOfDay",
+    "schedule": "redemption",
+    "transaction_type": "redemption",
+    "solve_for_zero_position": "principal",
+    "solve_for_date": "end_date"
+  }
+}

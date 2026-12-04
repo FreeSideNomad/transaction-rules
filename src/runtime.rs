@@ -99,6 +99,7 @@ impl RuntimeBuilder {
 
     /// Compile every product expression; unknown names and wrong arity are reported here.
     pub fn build(self) -> Result<AccountTypeRuntime, Error> {
+        engine::check_trigger_cycles(&self.product)?;
         let mut env = standard_environment(&self.product, self.rate_methods);
         for r in self.registrations {
             r(&mut env);
