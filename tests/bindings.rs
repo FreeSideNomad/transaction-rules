@@ -149,9 +149,10 @@ fn unknown_field_on_registered_object_is_rejected() {
         .build()
         .unwrap();
     let acc = rt.open(mortgage::params()).unwrap();
-    assert!(rt
-        .evaluate(&acc, "calendar.colour", mortgage::START)
-        .is_err());
+    assert!(
+        rt.evaluate(&acc, "calendar.colour", mortgage::START)
+            .is_err()
+    );
 }
 
 #[test]

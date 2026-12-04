@@ -1,10 +1,10 @@
 //! Configuration, accounts and the forecast engine.
 //! Semantics deliberately mirror Python transaction-accounts 0.2.1 so results compare exactly.
 use crate::expressions::Expressions;
-use crate::schedule::{Schedule, HORIZON_YEARS};
+use crate::schedule::{HORIZON_YEARS, Schedule};
 use chrono::{Months, NaiveDate};
-use rust_decimal::prelude::*;
 use rust_decimal::RoundingStrategy;
+use rust_decimal::prelude::*;
 use safe_expr::Error;
 use serde::{Deserialize, Serialize};
 use std::any::{Any, TypeId};

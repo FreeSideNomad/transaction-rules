@@ -189,11 +189,12 @@ fn unregistered_method_is_rejected_when_runtime_is_built() {
 fn unknown_names_in_lookups_are_errors_not_panics() {
     let rt = AccountTypeRuntime::new(mortgage::product()).unwrap();
     let acc = rt.open(mortgage::params()).unwrap();
-    assert!(rt
-        .position(&acc, "principle")
-        .unwrap_err()
-        .to_string()
-        .contains("principle"));
+    assert!(
+        rt.position(&acc, "principle")
+            .unwrap_err()
+            .to_string()
+            .contains("principle")
+    );
     assert!(rt.schedule(&acc, "nope").is_err());
     assert!(rt.schedule_dates(&acc, "nope").is_err());
 }

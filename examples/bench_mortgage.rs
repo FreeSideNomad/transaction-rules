@@ -71,6 +71,12 @@ fn main() {
     println!("rust (release)  runs={runs}");
     println!(
         "calculate_payment median {:.2} ms  min {:.2} ms | forecast {:.2} ms | accrual eval {:.0} ns | prepare {:.2} ms | payment={} forecasts={}",
-        ms(med), ms(min), ms(median(ftimes)), per_eval, ms(prepare), solved.payment, solved.forecasts
+        ms(med),
+        ms(min),
+        ms(median(ftimes)),
+        per_eval,
+        ms(prepare),
+        solved.payment,
+        solved.forecasts
     );
 }

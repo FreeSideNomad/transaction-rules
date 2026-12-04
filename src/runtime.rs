@@ -13,7 +13,7 @@ use crate::engine::{
     self, Account, AccountType, ExternalTransaction, OpenParams, RateType, Solved,
 };
 use crate::expressions::Expressions;
-use crate::namespaces::{standard_environment, standard_rate_methods, RateMethods};
+use crate::namespaces::{RateMethods, standard_environment, standard_rate_methods};
 use crate::schedule::Schedule;
 use chrono::NaiveDate;
 use rust_decimal::Decimal;

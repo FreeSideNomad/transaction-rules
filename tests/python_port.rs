@@ -13,7 +13,7 @@ fn close(a: Decimal, b: Decimal, places: u32) -> bool {
 }
 
 macro_rules! assert_almost_eq {
-    ($a:expr, $b:expr, $places:expr) => {{
+    ($a:expr_2021, $b:expr_2021, $places:expr_2021) => {{
         let (a, b) = ($a, $b);
         assert!(close(a, b, $places), "{a} != {b} to {} places", $places);
     }};

@@ -85,15 +85,15 @@ mod schedule;
 
 pub use calendar::{BusinessDayCalculation, Calendar, HolidayDate};
 pub use engine::{
-    group_by_date, valuation_difference, Account, AccountType, BusinessDayAdjustment, EndType,
-    ExternalTransaction, Frequency, InstalmentType, Op, OpenParams, PropertyValue, RateTier,
-    RateType, ScheduleType, ScheduledTransaction, Solved, Timing, Transaction,
-    TransactionDifference, TransactionType, TriggeredTransaction,
+    Account, AccountType, BusinessDayAdjustment, EndType, ExternalTransaction, Frequency,
+    InstalmentType, Op, OpenParams, PropertyValue, RateTier, RateType, ScheduleType,
+    ScheduledTransaction, Solved, Timing, Transaction, TransactionDifference, TransactionType,
+    TriggeredTransaction, group_by_date, valuation_difference,
 };
 pub use expressions::Expressions;
 pub use namespaces::per_account;
 pub use runtime::{AccountTypeRuntime, RuntimeBuilder};
-pub use schedule::{Schedule, HORIZON_YEARS};
+pub use schedule::{HORIZON_YEARS, Schedule};
 
 /// Re-exported so applications need only this crate for registrations.
 pub use safe_expr::{Arity, Environment, Error, MethodRegistry, Namespace, ObjectNamespace, Value};

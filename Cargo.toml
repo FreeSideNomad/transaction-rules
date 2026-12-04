@@ -1,7 +1,7 @@
 [package]
 name = "transaction-rules"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
 rust-version = "1.85"
 description = "Configurable transaction accounts (savings, loans, mortgages): daily forecasts, rule-driven postings and payment solving, with product formulas in safe-expr"
 license = "MIT"

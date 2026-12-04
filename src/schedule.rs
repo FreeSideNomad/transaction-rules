@@ -75,7 +75,7 @@ impl Schedule {
             match self.end_type {
                 EndType::NoEnd => return d >= self.start_date,
                 EndType::EndDate => {
-                    return self.start_date <= d && self.end_date.is_some_and(|e| d <= e)
+                    return self.start_date <= d && self.end_date.is_some_and(|e| d <= e);
                 }
                 EndType::EndRepeats => {}
             }

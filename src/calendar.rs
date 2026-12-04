@@ -133,11 +133,7 @@ impl Calendar {
                     self.get_next_business_day(d),
                 );
                 // ties go to the next business day
-                if (d - prev) < (next - d) {
-                    prev
-                } else {
-                    next
-                }
+                if (d - prev) < (next - d) { prev } else { next }
             }
             NextBusinessDayThisMonthOrPrevious => {
                 let next = self.get_next_business_day(d);
