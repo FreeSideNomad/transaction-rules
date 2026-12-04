@@ -49,6 +49,8 @@ pub enum Frequency {
     Daily,
     /// Every `interval` months, clamped to the month end.
     Monthly,
+    /// The last day of every `interval` months, from the first month end on or after the start.
+    MonthEnd,
 }
 
 /// How a schedule ends.

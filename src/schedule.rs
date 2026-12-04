@@ -23,6 +23,11 @@ pub(crate) fn days_from(from: Date, to: Date) -> i64 {
     i64::from((to - from).get_days())
 }
 
+/// Whole calendar months from `a`'s month to `b`'s month.
+fn months_between(a: Date, b: Date) -> i64 {
+    (i64::from(b.year()) - i64::from(a.year())) * 12 + (i64::from(b.month()) - i64::from(a.month()))
+}
+
 /// The last day an account opened on `start` is processed: [`HORIZON_YEARS`] later.
 pub(crate) fn horizon(start: Date) -> Option<Date> {
     add_months(start, 12 * i64::from(HORIZON_YEARS))
@@ -117,7 +122,66 @@ impl Schedule {
             Frequency::Monthly => {
                 add_months(self.start_date, self.interval.saturating_mul(repeats))
             }
+            Frequency::MonthEnd => add_months(
+                self.start_date.first_of_month(),
+                self.interval.saturating_mul(repeats),
+            )
+            .map(|d| d.last_of_month()),
         }
+    }
+
+    /// The first repeating date: the start, or for a month-end schedule the first month end on or
+    /// after it.
+    fn first(&self) -> Date {
+        match self.frequency {
+            Frequency::MonthEnd => self.start_date.last_of_month(),
+            _ => self.start_date,
+        }
+    }
+
+    /// Position of `d` in the repeating sequence (0 = the first date), if it is one of its dates,
+    /// ignoring the end, the repeat count and include/exclude dates.
+    fn repeat_index(&self, d: Date) -> Option<i64> {
+        let first = self.first();
+        if d < first {
+            return None;
+        }
+        if self.interval < 1 {
+            return (d == first).then_some(0);
+        }
+        let k = match self.frequency {
+            Frequency::Daily => days_from(self.start_date, d),
+            Frequency::Monthly => {
+                let m = months_between(self.start_date, d);
+                if add_months(self.start_date, m) != Some(d) {
+                    return None;
+                }
+                m
+            }
+            Frequency::MonthEnd => {
+                if d != d.last_of_month() {
+                    return None;
+                }
+                months_between(first, d)
+            }
+        };
+        (k % self.interval == 0).then_some(k / self.interval)
+    }
+
+    /// Whether `d` is a due date, computed from the definition alone: no horizon, no cache.
+    /// Inside the forecast horizon it agrees with [`get_all_dates`](Self::get_all_dates).
+    pub fn is_due_on(&self, d: Date) -> bool {
+        if self.exclude_dates.contains(&d) {
+            return false;
+        }
+        if self.include_dates.contains(&d) {
+            return true;
+        }
+        let Some(n) = self.repeat_index(d) else {
+            return false;
+        };
+        self.end().is_none_or(|e| d <= e)
+            && (self.end_type != EndType::EndRepeats || n < self.number_of_repeats)
     }
 
     fn is_completed(&self, repeats: i64, d: Date, last: Date) -> bool {
@@ -131,7 +195,7 @@ impl Schedule {
     pub fn get_all_dates(&mut self, to: Date) -> Vec<Date> {
         let mut dates = Vec::new();
         let mut repeats = 1;
-        let mut d = self.start_date; // business-day adjustment is not applied yet
+        let mut d = self.first(); // business-day adjustment is not applied yet
         while !self.is_completed(repeats, d, to) {
             dates.push(d);
             if self.interval < 1 {

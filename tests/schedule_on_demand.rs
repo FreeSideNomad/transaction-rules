@@ -1,0 +1,83 @@
+use transaction_rules::*;
+
+fn d(y: i16, m: i8, day: i8) -> Date {
+    Date::new(y, m, day).unwrap()
+}
+
+fn schedules() -> Vec<Schedule> {
+    let mut v = Vec::new();
+    for (start, freq, interval) in [
+        (d(2025, 1, 1), Frequency::Daily, 1),
+        (d(2025, 1, 3), Frequency::Daily, 3),
+        (d(2025, 1, 31), Frequency::Monthly, 1),
+        (d(2025, 1, 15), Frequency::Monthly, 2),
+        (d(2025, 2, 10), Frequency::MonthEnd, 1),
+        (d(2025, 11, 30), Frequency::MonthEnd, 1),
+        (d(2025, 1, 1), Frequency::MonthEnd, 3),
+    ] {
+        v.push(Schedule::new(start, EndType::NoEnd, freq, interval));
+        let mut e = Schedule::new(start, EndType::EndDate, freq, interval);
+        e.end_date = Some(d(2026, 6, 30));
+        v.push(e);
+        let mut r = Schedule::new(start, EndType::EndRepeats, freq, interval);
+        r.number_of_repeats = 5;
+        v.push(r);
+        let mut x = Schedule::new(start, EndType::NoEnd, freq, interval);
+        x.include_dates = vec![d(2025, 3, 7)];
+        x.exclude_dates = vec![d(2025, 2, 28), d(2025, 1, 4)];
+        v.push(x);
+    }
+    v
+}
+
+#[test]
+fn is_due_on_agrees_with_get_all_dates() {
+    let to = d(2028, 12, 31);
+    for mut s in schedules() {
+        let all: std::collections::HashSet<Date> = s.get_all_dates(to).into_iter().collect();
+        let mut day = d(2024, 11, 1);
+        while day <= to {
+            assert_eq!(s.is_due_on(day), all.contains(&day), "{s:?} on {day}");
+            day = day.tomorrow().unwrap();
+        }
+    }
+}
+
+#[test]
+fn month_end_is_due_on_the_last_day_of_every_month_from_the_first_month_end() {
+    let s = Schedule::new(d(2027, 2, 10), EndType::NoEnd, Frequency::MonthEnd, 1);
+    assert!(!s.is_due_on(d(2027, 2, 10)));
+    assert!(s.is_due_on(d(2027, 2, 28)));
+    assert!(s.is_due_on(d(2027, 3, 31)));
+    assert!(s.is_due_on(d(2027, 4, 30)));
+    assert!(!s.is_due_on(d(2027, 4, 29)));
+    let nov = Schedule::new(d(2026, 11, 30), EndType::NoEnd, Frequency::MonthEnd, 1);
+    assert!(nov.is_due_on(d(2026, 11, 30)));
+    assert!(nov.is_due_on(d(2027, 1, 31)));
+}
+
+#[test]
+fn a_month_end_schedule_drives_a_forecast() {
+    let mut p = AccountType::new("me");
+    p.add_position_type("count");
+    p.add_transaction_type("tick", true).credit("count");
+    p.add_schedule_type(ScheduleType::new(
+        "me",
+        Frequency::MonthEnd,
+        EndType::NoEnd,
+        "1",
+        "end_of_month(account.start_date) + days(1)",
+    ));
+    p.add_scheduled_transaction("me", Timing::EndOfDay, "tick", "1");
+    let rt = AccountTypeRuntime::new(p).unwrap();
+    let acc = rt
+        .open(OpenParams {
+            start_date: Some(d(2027, 2, 10)),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(
+        &rt.schedule_dates(&acc, "me").unwrap()[..3],
+        &[d(2027, 3, 31), d(2027, 4, 30), d(2027, 5, 31)]
+    );
+}
