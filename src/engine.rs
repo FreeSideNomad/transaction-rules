@@ -547,9 +547,12 @@ struct Plan {
 /// An open account: its parameters, positions and posted transactions.
 ///
 /// Created by [`AccountTypeRuntime::open`](crate::AccountTypeRuntime::open). Serialisable; a
-/// deserialised account must be reopened before it can be forecast.
+/// deserialised account must be reopened with
+/// [`AccountTypeRuntime::reopen`](crate::AccountTypeRuntime::reopen) before it can be forecast.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Account {
+    /// Name of the product that opened the account.
+    product: String,
     /// Start date.
     pub start_date: NaiveDate,
     /// Position balances, in [`AccountType::positions`] order.
@@ -564,18 +567,20 @@ pub struct Account {
     pub schedules: Vec<Schedule>,
     /// Posted transactions, in posting order.
     pub transactions: Vec<Transaction>,
+    /// Instalment amounts, by day offset from the start date.
+    #[serde(with = "sparse_instalments")]
+    instalments: Vec<Option<Instalment>>,
+    /// Offset of a last instalment fixed by `calculate_payment(.., adjust_last_payment = true)`.
+    adjusted_last: Option<usize>,
     // ---- derived at open (not serialised; reopen an account to rebuild) ----
+    #[serde(skip)]
+    opened: bool,
     #[serde(skip)]
     frame: Cell<Frame>,
     #[serde(skip)]
     extensions: Extensions,
     #[serde(skip)]
     due: Vec<Vec<bool>>,
-    #[serde(skip)]
-    instalments: Vec<Option<Instalment>>,
-    /// Offset of a last instalment fixed by `calculate_payment(.., adjust_last_payment = true)`.
-    #[serde(skip)]
-    adjusted_last: Option<usize>,
     #[serde(skip)]
     plan: Plan,
 }
@@ -603,6 +608,11 @@ impl Account {
     pub fn insert_extension<T: Any + Send + Sync>(&mut self, value: T) {
         self.extensions.0.retain(|(t, _)| *t != TypeId::of::<T>());
         self.extensions.0.push((TypeId::of::<T>(), Arc::new(value)));
+    }
+
+    /// Name of the product that opened the account.
+    pub fn product(&self) -> &str {
+        &self.product
     }
 
     /// The attached object of type `T`, if any.
@@ -637,6 +647,41 @@ impl Account {
     }
 }
 
+fn expr_id(b: &Expressions, src: &str) -> Result<usize, Error> {
+    b.expr_id(src)
+        .ok_or_else(|| Error::new(format!("expression not prepared: {src}")))
+}
+
+/// Serialise instalments as `[offset, amount, is_fixed]` for the dates that have one.
+mod sparse_instalments {
+    use super::Instalment;
+    use rust_decimal::Decimal;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub(super) fn serialize<S: Serializer>(
+        v: &[Option<Instalment>],
+        s: S,
+    ) -> Result<S::Ok, S::Error> {
+        v.iter()
+            .enumerate()
+            .filter_map(|(o, i)| i.map(|i| (o, i.amount, i.is_fixed)))
+            .collect::<Vec<_>>()
+            .serialize(s)
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        d: D,
+    ) -> Result<Vec<Option<Instalment>>, D::Error> {
+        let sparse = Vec::<(usize, Decimal, bool)>::deserialize(d)?;
+        let len = sparse.iter().map(|(o, ..)| o + 1).max().unwrap_or(0);
+        let mut v = vec![None; len];
+        for (o, amount, is_fixed) in sparse {
+            v[o] = Some(Instalment { amount, is_fixed });
+        }
+        Ok(v)
+    }
+}
+
 impl Account {
     pub(crate) fn open(
         p: &AccountType,
@@ -667,11 +712,152 @@ impl Account {
         for (k, v) in &params.dates {
             dates[index_of(&p.dates, k, "date")?] = *v;
         }
-        let expr = |src: &str| {
-            b.expr_id(src)
-                .ok_or_else(|| Error::new(format!("expression not prepared: {src}")))
+        let plan = Self::plan(p, b)?;
+        let expr = |src: &str| expr_id(b, src);
+        let horizon = start_date + Months::new(12 * HORIZON_YEARS);
+        let days = (horizon - start_date).num_days() as usize + 1;
+        let mut acc = Account {
+            product: p.name.clone(),
+            start_date,
+            positions: vec![Decimal::ZERO; p.positions.len()],
+            properties,
+            dated_properties,
+            dates,
+            schedules: Vec::new(),
+            transactions: Vec::new(),
+            instalments: vec![None; days],
+            adjusted_last: None,
+            opened: false,
+            frame: Cell::new(Frame {
+                value_date: start_date,
+                transaction_amount: None,
+            }),
+            extensions: Extensions::default(),
+            due: Vec::new(),
+            plan,
         };
 
+        // schedules: expressions evaluated with value_date = account start
+        for s in &p.schedule_types {
+            if let Some((_, given)) = params.schedules.iter().find(|(n, _)| n == &s.name) {
+                acc.schedules.push(given.clone());
+                continue;
+            }
+            acc.set_frame(start_date, None);
+            let start = b.eval(expr(&s.start_date_expression)?, &acc)?.as_date()?;
+            let interval = b.eval(expr(&s.interval_expression)?, &acc)?.as_int()?;
+            let mut sched = Schedule::new(start, s.end_type, s.frequency, interval);
+            sched.adjustment = s.business_day_adjustment;
+            if let Some(e) = &s.end_date_expression {
+                sched.end_date = Some(b.eval(expr(e)?, &acc)?.as_date()?);
+            }
+            if let Some(e) = &s.number_of_repeats_expression {
+                sched.number_of_repeats = b.eval(expr(e)?, &acc)?.as_int()?;
+            }
+            acc.schedules.push(sched);
+        }
+        acc.derive(p)?;
+        Ok(acc)
+    }
+
+    /// Rebuild what `open` derives (plan, due dates, instalment slots) for a loaded account.
+    pub(crate) fn reopen(
+        p: &AccountType,
+        b: &Expressions,
+        mut acc: Account,
+    ) -> Result<Account, Error> {
+        acc.check_product(p)?;
+        let shape = [
+            (acc.positions.len(), p.positions.len(), "positions"),
+            (acc.properties.len(), p.properties.len(), "properties"),
+            (acc.dated_properties.len(), p.properties.len(), "properties"),
+            (acc.dates.len(), p.dates.len(), "dates"),
+            (acc.schedules.len(), p.schedule_types.len(), "schedules"),
+        ];
+        if let Some((has, wants, what)) = shape.into_iter().find(|(a, b, _)| a != b) {
+            return err(format!(
+                "account has {has} {what} but product '{}' has {wants}; it was opened with a different version of the product",
+                p.name
+            ));
+        }
+        if let Some(t) = acc
+            .transactions
+            .iter()
+            .find(|t| usize::from(t.transaction_type) >= p.transaction_types.len())
+        {
+            return err(format!(
+                "account has a transaction of type {} but product '{}' has {} transaction types; it was opened with a different version of the product",
+                t.transaction_type,
+                p.name,
+                p.transaction_types.len()
+            ));
+        }
+        acc.plan = Self::plan(p, b)?;
+        acc.derive(p)?;
+        Ok(acc)
+    }
+
+    /// The account belongs to `p`, and (with `opened`) has its derived state.
+    pub(crate) fn check(&self, p: &AccountType, opened: bool) -> Result<(), Error> {
+        self.check_product(p)?;
+        if opened && !self.opened {
+            return err("account must be reopened with AccountTypeRuntime::reopen after loading");
+        }
+        Ok(())
+    }
+
+    fn check_product(&self, p: &AccountType) -> Result<(), Error> {
+        if self.product != p.name {
+            return err(format!(
+                "account was opened with product '{}', not '{}'",
+                self.product, p.name
+            ));
+        }
+        Ok(())
+    }
+
+    /// Due flags from the schedules, and an instalment slot on every instalment date (keeping
+    /// amounts already set, e.g. by a loaded account).
+    fn derive(&mut self, p: &AccountType) -> Result<(), Error> {
+        let horizon = self.start_date + Months::new(12 * HORIZON_YEARS);
+        let days = (horizon - self.start_date).num_days() as usize + 1;
+        let start_date = self.start_date;
+        self.due = self
+            .schedules
+            .iter_mut()
+            .map(|s| s.due_flags(start_date, days))
+            .collect();
+        let mut instalments = vec![None; days];
+        if let Some(i) = &p.instalment {
+            let sched = p.schedule_type(&i.schedule)?;
+            for (off, due) in self.due[sched].iter().enumerate() {
+                if *due {
+                    instalments[off] = Some(
+                        self.instalments
+                            .get(off)
+                            .copied()
+                            .flatten()
+                            .unwrap_or(Instalment {
+                                amount: Decimal::ZERO,
+                                is_fixed: false,
+                            }),
+                    );
+                }
+            }
+        }
+        self.instalments = instalments;
+        if self
+            .adjusted_last
+            .is_some_and(|o| self.instalments.get(o).copied().flatten().is_none())
+        {
+            self.adjusted_last = None;
+        }
+        self.opened = true;
+        Ok(())
+    }
+
+    fn plan(p: &AccountType, b: &Expressions) -> Result<Plan, Error> {
+        let expr = |src: &str| expr_id(b, src);
         let mut tx_rules = Vec::new();
         for t in &p.transaction_types {
             tx_rules.push(
@@ -718,64 +904,7 @@ impl Account {
                 )),
             },
         };
-
-        let horizon = start_date + Months::new(12 * HORIZON_YEARS);
-        let days = (horizon - start_date).num_days() as usize + 1;
-        let mut acc = Account {
-            start_date,
-            positions: vec![Decimal::ZERO; p.positions.len()],
-            properties,
-            dated_properties,
-            dates,
-            schedules: Vec::new(),
-            transactions: Vec::new(),
-            frame: Cell::new(Frame {
-                value_date: start_date,
-                transaction_amount: None,
-            }),
-            extensions: Extensions::default(),
-            due: Vec::new(),
-            instalments: vec![None; days],
-            adjusted_last: None,
-            plan,
-        };
-
-        // schedules: expressions evaluated with value_date = account start (as in Python)
-        for s in &p.schedule_types {
-            if let Some((_, given)) = params.schedules.iter().find(|(n, _)| n == &s.name) {
-                acc.schedules.push(given.clone());
-                continue;
-            }
-            acc.set_frame(start_date, None);
-            let start = b.eval(expr(&s.start_date_expression)?, &acc)?.as_date()?;
-            let interval = b.eval(expr(&s.interval_expression)?, &acc)?.as_int()?;
-            let mut sched = Schedule::new(start, s.end_type, s.frequency, interval);
-            sched.adjustment = s.business_day_adjustment;
-            if let Some(e) = &s.end_date_expression {
-                sched.end_date = Some(b.eval(expr(e)?, &acc)?.as_date()?);
-            }
-            if let Some(e) = &s.number_of_repeats_expression {
-                sched.number_of_repeats = b.eval(expr(e)?, &acc)?.as_int()?;
-            }
-            acc.schedules.push(sched);
-        }
-        acc.due = acc
-            .schedules
-            .iter_mut()
-            .map(|s| s.due_flags(start_date, days))
-            .collect();
-        if let Some(i) = &p.instalment {
-            let sched = p.schedule_type(&i.schedule)?;
-            for (off, due) in acc.due[sched].iter().enumerate() {
-                if *due {
-                    acc.instalments[off] = Some(Instalment {
-                        amount: Decimal::ZERO,
-                        is_fixed: false,
-                    });
-                }
-            }
-        }
-        Ok(acc)
+        Ok(plan)
     }
 
     /// Set the amount of every calculated (not fixed) instalment, e.g. a known payment.

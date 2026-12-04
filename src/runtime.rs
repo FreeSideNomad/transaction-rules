@@ -141,9 +141,21 @@ impl AccountTypeRuntime {
         Account::open(&self.product, &self.expressions, params)
     }
 
+    /// Make a loaded (deserialised) account usable again: rebuild the state that is not
+    /// serialised. Instalment amounts, including a solved payment, are kept.
+    ///
+    /// # Errors
+    ///
+    /// The account was opened with another product, or with a version of this product with a
+    /// different number of positions, properties, dates, schedules or transaction types.
+    pub fn reopen(&self, acc: Account) -> Result<Account, Error> {
+        Account::reopen(&self.product, &self.expressions, acc)
+    }
+
     /// Run the account forward day by day up to `to`, posting scheduled, triggered and
     /// instalment transactions.
     pub fn forecast(&self, acc: &mut Account, to: NaiveDate) -> Result<(), Error> {
+        acc.check(&self.product, true)?;
         engine::forecast(&self.product, &self.expressions, acc, to)
     }
 
@@ -155,6 +167,7 @@ impl AccountTypeRuntime {
         to: NaiveDate,
         external: &BTreeMap<NaiveDate, Vec<ExternalTransaction>>,
     ) -> Result<(), Error> {
+        acc.check(&self.product, true)?;
         engine::forecast_with_external(&self.product, &self.expressions, acc, to, external)
     }
 
@@ -169,6 +182,7 @@ impl AccountTypeRuntime {
         acc: &mut Account,
         adjust_last_payment: bool,
     ) -> Result<Solved, Error> {
+        acc.check(&self.product, true)?;
         engine::calculate_payment(&self.product, &self.expressions, acc, adjust_last_payment)
     }
 
@@ -179,22 +193,26 @@ impl AccountTypeRuntime {
         src: &str,
         value_date: NaiveDate,
     ) -> Result<Value, Error> {
+        acc.check(&self.product, false)?;
         acc.set_frame(value_date, None);
         self.expressions.evaluate(src, acc)
     }
 
     /// The balance of a position by name.
     pub fn position(&self, acc: &Account, name: &str) -> Result<Decimal, Error> {
+        acc.check(&self.product, false)?;
         acc.position(&self.product, name)
     }
 
     /// A schedule of the account by name.
     pub fn schedule<'a>(&self, acc: &'a Account, name: &str) -> Result<&'a Schedule, Error> {
+        acc.check(&self.product, false)?;
         acc.schedule(&self.product, name)
     }
 
     /// The due dates of a schedule by name.
     pub fn schedule_dates(&self, acc: &Account, name: &str) -> Result<Vec<NaiveDate>, Error> {
+        acc.check(&self.product, true)?;
         acc.schedule_dates(&self.product, name)
     }
 }

@@ -74,6 +74,10 @@
 //! Applications add their own names with [`AccountTypeRuntime::builder`]: functions, variables,
 //! shared objects (e.g. a holiday [`Calendar`]), per-account objects ([`per_account`]) and extra
 //! rate-table methods. `AccountType` itself stays serialisable data.
+//!
+//! An [`Account`] is serialisable too. After loading one, pass it to
+//! [`AccountTypeRuntime::reopen`] to rebuild its working state; every runtime method checks that
+//! the account was opened with the runtime's product.
 #![warn(missing_docs)]
 
 mod calendar;
