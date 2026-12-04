@@ -1,18 +1,15 @@
 //! Client fixture: the 30-year mortgage product used by the golden tests and the benchmark.
 //! It matches the product the Python baseline was measured with (see spikes/FINDINGS.md).
 #![allow(dead_code)]
-use chrono::NaiveDate;
 use rust_decimal_macros::dec;
+use transaction_rules::Date;
 use transaction_rules::*;
 
-pub const START: NaiveDate = ymd(2025, 1, 15);
-pub const END: NaiveDate = ymd(2055, 1, 15);
+pub const START: Date = ymd(2025, 1, 15);
+pub const END: Date = ymd(2055, 1, 15);
 
-const fn ymd(y: i32, m: u32, d: u32) -> NaiveDate {
-    match NaiveDate::from_ymd_opt(y, m, d) {
-        Some(d) => d,
-        None => panic!("invalid date"),
-    }
+const fn ymd(y: i16, m: i8, d: i8) -> Date {
+    transaction_rules::jiff::civil::date(y, m, d)
 }
 
 fn schedule(

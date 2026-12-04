@@ -4,11 +4,6 @@ all-features = true
 
 [advisories]
 yanked = "deny"
-ignore = [
-    # chrono is unmaintained (no fix exists); its NaiveDate is part of the public API, so moving
-    # to jiff or time is a breaking change decided separately.
-    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained; replacement tracked separately" },
-]
 
 [licenses]
 allow = ["MIT", "Apache-2.0", "Unicode-3.0"]

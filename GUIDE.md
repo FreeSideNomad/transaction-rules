@@ -64,10 +64,9 @@ Forecasting an account again starts over from the start date.
 
 ```rust
 use transaction_rules::*;
-use chrono::NaiveDate;
 use rust_decimal::Decimal;
 
-let day = |d| NaiveDate::from_ymd_opt(2025, 1, d).unwrap();
+let day = |d| Date::new(2025, 1, d).unwrap();
 let mut product = AccountType::new("deposit");
 for p in ["balance", "interest", "tax"] {
     product.add_position_type(p);
@@ -91,7 +90,7 @@ let deposits = group_by_date(vec![ExternalTransaction {
 runtime.forecast_with_external(&mut account, day(31), &deposits)?;
 assert_eq!(runtime.position(&account, "interest")?, Decimal::ZERO); // 31st: end of day not run yet
 
-runtime.forecast_with_external(&mut account, day(31).succ_opt().unwrap(), &deposits)?;
+runtime.forecast_with_external(&mut account, day(31).tomorrow().unwrap(), &deposits)?;
 assert_eq!(runtime.position(&account, "interest")?, Decimal::from(10));
 assert_eq!(runtime.position(&account, "tax")?, Decimal::new(250, 2));
 assert_eq!(runtime.position(&account, "balance")?, Decimal::new(100750, 2));
@@ -149,14 +148,13 @@ keyed by the date they take effect. [`examples/products/mortgage.json`][mortgage
 
 ```rust
 use transaction_rules::*;
-use chrono::NaiveDate;
 use rust_decimal::Decimal;
 
 let json = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/products/mortgage.json")).unwrap();
 let product: AccountType = serde_json::from_str(&json).unwrap();
 let runtime = AccountTypeRuntime::new(product)?;
 
-let date = |y, m, d| NaiveDate::from_ymd_opt(y, m, d).unwrap();
+let date = |y, m, d| Date::new(y, m, d).unwrap();
 let mut account = runtime.open(OpenParams {
     start_date: Some(date(2025, 1, 15)),
     properties: vec![
@@ -186,10 +184,9 @@ properties, dates, schedules or transaction types.
 
 ```rust
 # use transaction_rules::*;
-# use chrono::NaiveDate;
 # let json = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/products/mortgage.json")).unwrap();
 # let runtime = AccountTypeRuntime::new(serde_json::from_str(&json).unwrap())?;
-# let date = |y, m, d| NaiveDate::from_ymd_opt(y, m, d).unwrap();
+# let date = |y, m, d| Date::new(y, m, d).unwrap();
 # let mut account = runtime.open(OpenParams {
 #     start_date: Some(date(2025, 1, 15)),
 #     properties: vec![("advance".into(), rust_decimal::Decimal::from(500_000).into()), ("payment".into(), rust_decimal::Decimal::ZERO.into())],

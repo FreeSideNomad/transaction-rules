@@ -2,14 +2,14 @@
 //! transaction-accounts 0.2.1 (the migration baseline); see spikes/FINDINGS.md.
 mod common;
 
-use chrono::NaiveDate;
 use common::mortgage;
 use rust_decimal::Decimal;
 use rust_decimal_macros::dec;
+use transaction_rules::Date;
 use transaction_rules::*;
 
-fn d(y: i32, m: u32, day: u32) -> NaiveDate {
-    NaiveDate::from_ymd_opt(y, m, day).unwrap()
+fn d(y: i16, m: i8, day: i8) -> Date {
+    Date::new(y, m, day).unwrap()
 }
 
 fn fixed_payment_forecast(rt: &AccountTypeRuntime) -> Account {

@@ -1,5 +1,6 @@
 //! Holiday calendars and business-day calculations.
-use chrono::{Datelike, Duration, NaiveDate, Weekday};
+use crate::schedule::days_from;
+use jiff::civil::{Date, Weekday};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
@@ -25,7 +26,7 @@ pub struct HolidayDate {
     /// Description, e.g. `"Good Friday"`.
     pub description: String,
     /// The date.
-    pub value: NaiveDate,
+    pub value: Date,
 }
 
 /// A holiday calendar; weekends are never business days.
@@ -37,7 +38,7 @@ pub struct Calendar {
     /// Whether this is the default calendar.
     pub is_default: bool,
     holidays: Vec<HolidayDate>,
-    lookup: HashSet<NaiveDate>,
+    lookup: HashSet<Date>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -81,7 +82,7 @@ impl Calendar {
     }
 
     /// Add a holiday.
-    pub fn add(&mut self, description: &str, value: NaiveDate) -> &mut Self {
+    pub fn add(&mut self, description: &str, value: Date) -> &mut Self {
         self.holidays.push(HolidayDate {
             description: description.into(),
             value,
@@ -96,32 +97,34 @@ impl Calendar {
     }
 
     /// Not a weekend day and not a holiday.
-    pub fn is_business_day(&self, d: NaiveDate) -> bool {
-        !matches!(d.weekday(), Weekday::Sat | Weekday::Sun) && !self.lookup.contains(&d)
+    pub fn is_business_day(&self, d: Date) -> bool {
+        !matches!(d.weekday(), Weekday::Saturday | Weekday::Sunday) && !self.lookup.contains(&d)
     }
 
     /// `d` if it is a business day, else the closest business day before it.
-    pub fn get_previous_business_day(&self, mut d: NaiveDate) -> NaiveDate {
+    pub fn get_previous_business_day(&self, mut d: Date) -> Date {
         while !self.is_business_day(d) {
-            d -= Duration::days(1);
+            match d.yesterday() {
+                Ok(prev) => d = prev,
+                Err(_) => break,
+            }
         }
         d
     }
 
     /// `d` if it is a business day, else the closest business day after it.
-    pub fn get_next_business_day(&self, mut d: NaiveDate) -> NaiveDate {
+    pub fn get_next_business_day(&self, mut d: Date) -> Date {
         while !self.is_business_day(d) {
-            d += Duration::days(1);
+            match d.tomorrow() {
+                Ok(next) => d = next,
+                Err(_) => break,
+            }
         }
         d
     }
 
     /// Move `d` according to `adjustment`.
-    pub fn get_calculated_business_day(
-        &self,
-        d: NaiveDate,
-        adjustment: BusinessDayCalculation,
-    ) -> NaiveDate {
+    pub fn get_calculated_business_day(&self, d: Date, adjustment: BusinessDayCalculation) -> Date {
         use BusinessDayCalculation::*;
         match adjustment {
             AnyDay => d,
@@ -133,7 +136,11 @@ impl Calendar {
                     self.get_next_business_day(d),
                 );
                 // ties go to the next business day
-                if (d - prev) < (next - d) { prev } else { next }
+                if days_from(prev, d) < days_from(d, next) {
+                    prev
+                } else {
+                    next
+                }
             }
             NextBusinessDayThisMonthOrPrevious => {
                 let next = self.get_next_business_day(d);

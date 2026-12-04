@@ -1,18 +1,39 @@
 //! Materialised schedules.
 use super::{BusinessDayAdjustment, EndType, Frequency};
-use chrono::{Duration, Months, NaiveDate};
+use jiff::Span;
+use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
 /// How far ahead schedules without an end are materialised (`start_date + 50 years`).
 pub const HORIZON_YEARS: u32 = 50;
 
+/// `d` plus `n` days, if representable.
+pub(crate) fn add_days(d: Date, n: i64) -> Option<Date> {
+    d.checked_add(Span::new().try_days(n).ok()?).ok()
+}
+
+/// `d` plus `n` months (clamped to the month end), if representable.
+pub(crate) fn add_months(d: Date, n: i64) -> Option<Date> {
+    d.checked_add(Span::new().try_months(n).ok()?).ok()
+}
+
+/// Whole days from `from` to `to` (negative if `to` is earlier).
+pub(crate) fn days_from(from: Date, to: Date) -> i64 {
+    i64::from((to - from).get_days())
+}
+
+/// The last day an account opened on `start` is processed: [`HORIZON_YEARS`] later.
+pub(crate) fn horizon(start: Date) -> Option<Date> {
+    add_months(start, 12 * i64::from(HORIZON_YEARS))
+}
+
 /// A schedule with concrete dates, built from a [`ScheduleType`](crate::ScheduleType) when an
 /// account opens, or supplied in [`OpenParams::schedules`](crate::OpenParams::schedules).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Schedule {
     /// First date.
-    pub start_date: NaiveDate,
+    pub start_date: Date,
     /// How it ends.
     pub end_type: EndType,
     /// Unit of the interval.
@@ -23,28 +44,23 @@ pub struct Schedule {
     #[serde(default)]
     pub adjustment: BusinessDayAdjustment,
     /// Last date (inclusive), for [`EndType::EndDate`].
-    pub end_date: Option<NaiveDate>,
+    pub end_date: Option<Date>,
     /// Number of dates, for [`EndType::EndRepeats`].
     #[serde(default)]
     pub number_of_repeats: i64,
     /// Extra dates that are always due.
     #[serde(default)]
-    pub include_dates: Vec<NaiveDate>,
+    pub include_dates: Vec<Date>,
     /// Dates that are never due.
     #[serde(default)]
-    pub exclude_dates: Vec<NaiveDate>,
+    pub exclude_dates: Vec<Date>,
     #[serde(skip)]
-    cached: Option<HashSet<NaiveDate>>,
+    cached: Option<HashSet<Date>>,
 }
 
 impl Schedule {
     /// A schedule with no end date, repeats, include or exclude dates yet.
-    pub fn new(
-        start_date: NaiveDate,
-        end_type: EndType,
-        frequency: Frequency,
-        interval: i64,
-    ) -> Self {
+    pub fn new(start_date: Date, end_type: EndType, frequency: Frequency, interval: i64) -> Self {
         Schedule {
             start_date,
             end_type,
@@ -70,19 +86,19 @@ impl Schedule {
     }
 
     /// The inclusive end date, if the schedule ends on one. `EndDate` without a date never ends.
-    fn end(&self) -> Option<NaiveDate> {
+    fn end(&self) -> Option<Date> {
         match self.end_type {
             EndType::EndDate => self.end_date,
             _ => None,
         }
     }
 
-    fn last_date(&self) -> NaiveDate {
-        self.start_date + Months::new(12 * HORIZON_YEARS)
+    fn last_date(&self) -> Date {
+        horizon(self.start_date).unwrap_or(Date::MAX)
     }
 
     /// Whether `d` is a due date.
-    pub fn is_due(&mut self, d: NaiveDate) -> bool {
+    pub fn is_due(&mut self, d: Date) -> bool {
         if self.is_simple_daily() && self.end_type != EndType::EndRepeats {
             return self.start_date <= d && self.end().is_none_or(|e| d <= e);
         }
@@ -93,15 +109,18 @@ impl Schedule {
         self.cached.as_ref().is_some_and(|c| c.contains(&d))
     }
 
-    fn next(&self, repeats: i64) -> NaiveDate {
+    /// The date after `repeats` intervals, or `None` past the last representable date.
+    fn next(&self, repeats: i64) -> Option<Date> {
         match self.frequency {
-            Frequency::Daily => self.start_date + Duration::days(self.interval * repeats),
+            Frequency::Daily => add_days(self.start_date, self.interval.saturating_mul(repeats)),
             // from the anchor each time, so month-end clamping does not drift
-            Frequency::Monthly => self.start_date + Months::new((self.interval * repeats) as u32),
+            Frequency::Monthly => {
+                add_months(self.start_date, self.interval.saturating_mul(repeats))
+            }
         }
     }
 
-    fn is_completed(&self, repeats: i64, d: NaiveDate, last: NaiveDate) -> bool {
+    fn is_completed(&self, repeats: i64, d: Date, last: Date) -> bool {
         d > last
             || self.end().is_some_and(|e| d > e)
             || (self.end_type == EndType::EndRepeats && repeats > self.number_of_repeats)
@@ -109,7 +128,7 @@ impl Schedule {
 
     /// All due dates up to `to`: the repeating dates in order, then include dates, without the
     /// exclude dates.
-    pub fn get_all_dates(&mut self, to: NaiveDate) -> Vec<NaiveDate> {
+    pub fn get_all_dates(&mut self, to: Date) -> Vec<Date> {
         let mut dates = Vec::new();
         let mut repeats = 1;
         let mut d = self.start_date; // business-day adjustment is not applied yet
@@ -118,7 +137,10 @@ impl Schedule {
             if self.interval < 1 {
                 break; // a schedule that does not move forward has only its start date
             }
-            d = self.next(repeats);
+            match self.next(repeats) {
+                Some(next) => d = next,
+                None => break,
+            }
             repeats += 1;
         }
         for inc in &self.include_dates {
@@ -132,21 +154,27 @@ impl Schedule {
     }
 
     /// Due flags by day offset from `origin`, for `days` days (fast path for the engine).
-    pub(crate) fn due_flags(&mut self, origin: NaiveDate, days: usize) -> Vec<bool> {
+    pub(crate) fn due_flags(&mut self, origin: Date, days: usize) -> Vec<bool> {
         let mut flags = vec![false; days];
-        let mut set = |d: NaiveDate| {
+        let mut set = |d: Date| {
             if d >= origin {
-                if let Some(f) = flags.get_mut((d - origin).num_days() as usize) {
+                if let Some(f) = flags.get_mut(days_from(origin, d) as usize) {
                     *f = true;
                 }
             }
         };
         if self.is_simple_daily() && self.end_type != EndType::EndRepeats {
-            let end = self.end().unwrap_or(origin + Duration::days(days as i64));
+            let end = self
+                .end()
+                .or_else(|| add_days(origin, days as i64))
+                .unwrap_or(Date::MAX);
             let mut d = self.start_date.max(origin);
-            while d <= end && ((d - origin).num_days() as usize) < days {
+            while d <= end && (days_from(origin, d) as usize) < days {
                 set(d);
-                d += Duration::days(1);
+                match d.tomorrow() {
+                    Ok(next) => d = next,
+                    Err(_) => break,
+                }
             }
         } else {
             let last = self.last_date();

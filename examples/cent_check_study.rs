@@ -43,7 +43,7 @@ fn main() {
             c.advance,
             c.rate * dec!(100),
             c.years,
-            c.start.format("%Y-%m-%d"),
+            c.start,
             s.rounded,
             s.payment,
             -full,

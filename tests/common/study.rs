@@ -3,9 +3,9 @@
 #![allow(dead_code)]
 use super::mortgage;
 
-use chrono::{Months, NaiveDate};
 use rust_decimal::Decimal;
 use rust_decimal_macros::dec;
+use transaction_rules::jiff::ToSpan;
 use transaction_rules::*;
 
 pub struct Lcg(pub u64);
@@ -26,18 +26,18 @@ pub struct Case {
     pub advance: Decimal,
     pub rate: Decimal,
     pub years: u32,
-    pub start: NaiveDate,
+    pub start: Date,
 }
 
 pub fn case(r: &mut Lcg) -> Case {
     let advance = Decimal::from(r.range(10, 400) * 5_000); // 50k .. 2M in 5k steps
     let rate = Decimal::new(r.range(50, 1200) as i64, 4); // 0.50% .. 12.00% in 0.01% steps
     let years = r.range(5, 35) as u32;
-    let (y, m) = (r.range(2020, 2030) as i32, r.range(1, 12) as u32);
-    let day = r.range(1, 31) as u32;
+    let (y, m) = (r.range(2020, 2030) as i16, r.range(1, 12) as i8);
+    let day = r.range(1, 31) as i8;
     let start = (1..=day)
         .rev()
-        .find_map(|d| NaiveDate::from_ymd_opt(y, m, d))
+        .find_map(|d| Date::new(y, m, d).ok())
         .unwrap(); // clamp to month end
     Case {
         advance,
@@ -50,11 +50,7 @@ pub fn case(r: &mut Lcg) -> Case {
 pub fn product(rate: Decimal) -> AccountType {
     let mut p = mortgage::product();
     let mut interest = RateType::new("interest");
-    interest.add_tier(
-        NaiveDate::from_ymd_opt(2000, 1, 1).unwrap(),
-        Decimal::MAX,
-        rate,
-    );
+    interest.add_tier(Date::new(2000, 1, 1).unwrap(), Decimal::MAX, rate);
     p.rates = vec![interest];
     p
 }
@@ -66,22 +62,22 @@ pub fn params(c: &Case) -> OpenParams {
         ("advance".into(), c.advance.into()),
         ("payment".into(), dec!(0).into()),
     ];
-    p.dates = vec![("end_date".into(), c.start + Months::new(12 * c.years))];
+    p.dates = vec![("end_date".into(), c.start + i64::from(c.years).years())];
     p
 }
 
 pub fn balance(rt: &AccountTypeRuntime, c: &Case, payment: Decimal) -> Decimal {
     let mut acc = rt.open(params(c)).unwrap();
     acc.apply_calculated_instalment(payment);
-    rt.forecast(&mut acc, c.start + Months::new(12 * c.years))
+    rt.forecast(&mut acc, c.start + i64::from(c.years).years())
         .unwrap();
     rt.position(&acc, "principal").unwrap()
 }
 
 impl Case {
     /// The solve date: the end of the term.
-    pub fn end(&self) -> NaiveDate {
-        self.start + Months::new(12 * self.years)
+    pub fn end(&self) -> Date {
+        self.start + i64::from(self.years).years()
     }
 }
 

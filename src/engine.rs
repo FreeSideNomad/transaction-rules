@@ -1,8 +1,8 @@
 //! Configuration, accounts and the forecast engine.
 //! Semantics match the original transaction-accounts library, so results compare exactly.
 use crate::expressions::Expressions;
-use crate::schedule::{HORIZON_YEARS, Schedule};
-use chrono::{Months, NaiveDate};
+use crate::schedule::{Schedule, add_days, days_from, horizon};
+use jiff::civil::Date;
 use rust_decimal::RoundingStrategy;
 use rust_decimal::prelude::*;
 use safe_expr::Error;
@@ -55,7 +55,7 @@ pub enum Frequency {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum EndType {
-    /// Runs to the forecast horizon ([`HORIZON_YEARS`]).
+    /// Runs to the forecast horizon ([`HORIZON_YEARS`](crate::HORIZON_YEARS)).
     NoEnd,
     /// Runs to an end date (inclusive).
     EndDate,
@@ -96,7 +96,7 @@ pub struct RateType {
     /// Name used in expressions.
     pub name: String,
     /// Tiers by the date they take effect; the latest set on or before a date applies.
-    pub tiers: BTreeMap<NaiveDate, Vec<RateTier>>,
+    pub tiers: BTreeMap<Date, Vec<RateTier>>,
 }
 
 impl RateType {
@@ -110,7 +110,7 @@ impl RateType {
 
     /// Add a tier taking effect on `value_date`, starting where the highest tier for that date
     /// ends (or at zero).
-    pub fn add_tier(&mut self, value_date: NaiveDate, to: Decimal, rate: Decimal) -> &mut Self {
+    pub fn add_tier(&mut self, value_date: Date, to: Decimal, rate: Decimal) -> &mut Self {
         let from = self.get_max_to_amount(value_date);
         self.tiers
             .entry(value_date)
@@ -120,14 +120,14 @@ impl RateType {
     }
 
     /// Highest `to` among the tiers keyed exactly on `value_date` (0 if none).
-    pub fn get_max_to_amount(&self, value_date: NaiveDate) -> Decimal {
+    pub fn get_max_to_amount(&self, value_date: Date) -> Decimal {
         self.tiers
             .get(&value_date)
             .and_then(|t| t.iter().map(|t| t.to).max())
             .unwrap_or(Decimal::ZERO)
     }
 
-    fn tiers_at(&self, value_date: NaiveDate) -> Result<&[RateTier], Error> {
+    fn tiers_at(&self, value_date: Date) -> Result<&[RateTier], Error> {
         self.tiers
             .range(..=value_date)
             .next_back()
@@ -141,7 +141,7 @@ impl RateType {
     }
 
     /// The rate for `amount` on `value_date`; zero for negative amounts below every tier.
-    pub fn get_rate(&self, value_date: NaiveDate, amount: Decimal) -> Result<Decimal, Error> {
+    pub fn get_rate(&self, value_date: Date, amount: Decimal) -> Result<Decimal, Error> {
         match self
             .tiers_at(value_date)?
             .iter()
@@ -162,12 +162,7 @@ impl RateType {
     /// # Errors
     ///
     /// The table has no tiers on or before `value_date`.
-    pub fn get_fee(
-        &self,
-        value_date: NaiveDate,
-        from: Decimal,
-        to: Decimal,
-    ) -> Result<Decimal, Error> {
+    pub fn get_fee(&self, value_date: Date, from: Decimal, to: Decimal) -> Result<Decimal, Error> {
         let mut processed = from;
         let mut fee = Decimal::ZERO;
         for t in self.tiers_at(value_date)? {
@@ -188,9 +183,9 @@ impl RateType {
     }
 
     /// Monthly tiered fee for `users`, spread over the days of the month.
-    pub fn get_daily_fee(&self, users: Decimal, value_date: NaiveDate) -> Result<Decimal, Error> {
+    pub fn get_daily_fee(&self, users: Decimal, value_date: Date) -> Result<Decimal, Error> {
         let monthly = self.get_fee(value_date, Decimal::ZERO, users)?;
-        Ok(monthly / Decimal::from(safe_expr::days_in_month(value_date)))
+        Ok(monthly / Decimal::from(value_date.days_in_month()))
     }
 }
 
@@ -477,7 +472,7 @@ impl AccountType {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Transaction {
     /// Value date.
-    pub value_date: NaiveDate,
+    pub value_date: Date,
     /// Index into [`AccountType::transaction_types`]; see [`AccountType::transaction_type_name`].
     pub transaction_type: u16,
     /// Amount as posted: rounded to the cent unless the type keeps maximum precision.
@@ -499,12 +494,12 @@ pub enum PropertyValue {
     /// One value for the life of the account.
     Scalar(Decimal),
     /// Values by effective date; read in expressions as `account.<name>[value_date]`.
-    Dated(BTreeMap<NaiveDate, Decimal>),
+    Dated(BTreeMap<Date, Decimal>),
 }
 
 impl PropertyValue {
     /// A value-dated property from `(effective date, value)` pairs.
-    pub fn dated<I: IntoIterator<Item = (NaiveDate, Decimal)>>(values: I) -> Self {
+    pub fn dated<I: IntoIterator<Item = (Date, Decimal)>>(values: I) -> Self {
         PropertyValue::Dated(values.into_iter().collect())
     }
 }
@@ -519,11 +514,11 @@ impl From<Decimal> for PropertyValue {
 #[derive(Debug, Clone, Default)]
 pub struct OpenParams {
     /// Start date (required).
-    pub start_date: Option<NaiveDate>,
+    pub start_date: Option<Date>,
     /// A value for every property of the account type.
     pub properties: Vec<(String, PropertyValue)>,
     /// A value for every date of the account type.
-    pub dates: Vec<(String, NaiveDate)>,
+    pub dates: Vec<(String, Date)>,
     /// Pre-built schedules that replace the ones computed from the schedule types.
     pub schedules: Vec<(String, Schedule)>,
 }
@@ -536,12 +531,12 @@ pub struct ExternalTransaction {
     /// Amount.
     pub amount: Decimal,
     /// Value date.
-    pub value_date: NaiveDate,
+    pub value_date: Date,
 }
 
 /// Group external transactions by value date, as `forecast_with_external` expects.
-pub fn group_by_date(v: Vec<ExternalTransaction>) -> BTreeMap<NaiveDate, Vec<ExternalTransaction>> {
-    let mut m: BTreeMap<NaiveDate, Vec<ExternalTransaction>> = BTreeMap::new();
+pub fn group_by_date(v: Vec<ExternalTransaction>) -> BTreeMap<Date, Vec<ExternalTransaction>> {
+    let mut m: BTreeMap<Date, Vec<ExternalTransaction>> = BTreeMap::new();
     for t in v {
         m.entry(t.value_date).or_default().push(t);
     }
@@ -568,15 +563,15 @@ pub struct Account {
     /// Name of the product that opened the account.
     product: String,
     /// Start date.
-    pub start_date: NaiveDate,
+    pub start_date: Date,
     /// Position balances, in [`AccountType::positions`] order.
     pub positions: Vec<Decimal>,
     /// Scalar property values (value-dated ones hold zero here).
     pub properties: Vec<Decimal>,
     /// Value-dated property series, by property index.
-    pub dated_properties: Vec<Option<BTreeMap<NaiveDate, Decimal>>>,
+    pub dated_properties: Vec<Option<BTreeMap<Date, Decimal>>>,
     /// Date values, in [`AccountType::dates`] order.
-    pub dates: Vec<NaiveDate>,
+    pub dates: Vec<Date>,
     /// Schedules, in [`AccountType::schedule_types`] order.
     pub schedules: Vec<Schedule>,
     /// Posted transactions, in posting order.
@@ -602,7 +597,7 @@ pub struct Account {
 /// Per-evaluation values (`value_date`, `transaction.amount`), set by the engine before each eval.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct Frame {
-    pub(crate) value_date: NaiveDate,
+    pub(crate) value_date: Date,
     pub(crate) transaction_amount: Option<Decimal>,
 }
 
@@ -640,7 +635,7 @@ impl Account {
 
     /// The value date of the evaluation in progress.
     #[inline]
-    pub fn value_date(&self) -> NaiveDate {
+    pub fn value_date(&self) -> Date {
         self.frame.get().value_date
     }
 
@@ -653,12 +648,24 @@ impl Account {
     /// Set the value date and triggering amount seen by the next evaluation, for evaluating
     /// compiled [`Expressions`] directly.
     #[inline]
-    pub fn set_frame(&self, value_date: NaiveDate, transaction_amount: Option<Decimal>) {
+    pub fn set_frame(&self, value_date: Date, transaction_amount: Option<Decimal>) {
         self.frame.set(Frame {
             value_date,
             transaction_amount,
         });
     }
+}
+
+/// Days processed for an account opened on `start`: up to and including its horizon.
+fn horizon_days(start: Date) -> Result<usize, Error> {
+    horizon(start)
+        .map(|h| days_from(start, h) as usize + 1)
+        .ok_or_else(|| {
+            Error::new(format!(
+                "start_date {start} is too late: accounts are processed for {} years",
+                crate::schedule::HORIZON_YEARS
+            ))
+        })
 }
 
 fn check_interval(schedule: &str, interval: i64) -> Result<(), Error> {
@@ -761,8 +768,7 @@ impl Account {
         }
         let plan = Self::plan(p, b)?;
         let expr = |src: &str| expr_id(b, src);
-        let horizon = start_date + Months::new(12 * HORIZON_YEARS);
-        let days = (horizon - start_date).num_days() as usize + 1;
+        let days = horizon_days(start_date)?;
         let mut acc = Account {
             product: p.name.clone(),
             start_date,
@@ -868,8 +874,7 @@ impl Account {
     /// Due flags from the schedules, and an instalment slot on every instalment date (keeping
     /// amounts already set, e.g. by a loaded account).
     fn derive(&mut self, p: &AccountType) -> Result<(), Error> {
-        let horizon = self.start_date + Months::new(12 * HORIZON_YEARS);
-        let days = (horizon - self.start_date).num_days() as usize + 1;
+        let days = horizon_days(self.start_date)?;
         let start_date = self.start_date;
         self.due = self
             .schedules
@@ -973,22 +978,18 @@ impl Account {
         Ok(&self.schedules[p.schedule_type(name)?])
     }
 
-    pub(crate) fn schedule_dates(
-        &self,
-        p: &AccountType,
-        name: &str,
-    ) -> Result<Vec<NaiveDate>, Error> {
+    pub(crate) fn schedule_dates(&self, p: &AccountType, name: &str) -> Result<Vec<Date>, Error> {
         let s = p.schedule_type(name)?;
         Ok(self.due[s]
             .iter()
             .enumerate()
             .filter(|(_, due)| **due)
-            .map(|(off, _)| self.start_date + chrono::Duration::days(off as i64))
+            .filter_map(|(off, _)| add_days(self.start_date, off as i64))
             .collect())
     }
 
     /// Value-dated property on `d`, or the scalar value for a plain property.
-    pub(crate) fn property_at(&self, i: usize, d: NaiveDate) -> Result<Decimal, Error> {
+    pub(crate) fn property_at(&self, i: usize, d: Date) -> Result<Decimal, Error> {
         match &self.dated_properties[i] {
             None => Ok(self.properties[i]),
             Some(series) => series
@@ -1005,8 +1006,8 @@ impl Account {
     }
 
     #[inline]
-    fn offset(&self, d: NaiveDate) -> usize {
-        (d - self.start_date).num_days() as usize
+    fn offset(&self, d: Date) -> usize {
+        days_from(self.start_date, d) as usize
     }
 }
 
@@ -1018,7 +1019,7 @@ fn create_transaction(
     b: &Expressions,
     acc: &mut Account,
     tt: usize,
-    value_date: NaiveDate,
+    value_date: Date,
     amount: Decimal,
     system: bool,
 ) -> Result<(), Error> {
@@ -1055,7 +1056,7 @@ fn run_scheduled(
     p: &AccountType,
     b: &Expressions,
     acc: &mut Account,
-    value_date: NaiveDate,
+    value_date: Date,
     timing: Timing,
 ) -> Result<(), Error> {
     let off = acc.offset(value_date);
@@ -1092,8 +1093,8 @@ fn run_external(
     p: &AccountType,
     b: &Expressions,
     acc: &mut Account,
-    value_date: NaiveDate,
-    external: &BTreeMap<NaiveDate, Vec<ExternalTransaction>>,
+    value_date: Date,
+    external: &BTreeMap<Date, Vec<ExternalTransaction>>,
 ) -> Result<(), Error> {
     if let Some(list) = external.get(&value_date) {
         for t in list {
@@ -1109,8 +1110,8 @@ pub(crate) fn forecast_with_external(
     p: &AccountType,
     b: &Expressions,
     acc: &mut Account,
-    to: NaiveDate,
-    external: &BTreeMap<NaiveDate, Vec<ExternalTransaction>>,
+    to: Date,
+    external: &BTreeMap<Date, Vec<ExternalTransaction>>,
 ) -> Result<(), Error> {
     acc.reset();
     let mut d = acc.start_date;
@@ -1118,9 +1119,7 @@ pub(crate) fn forecast_with_external(
     run_external(p, b, acc, d, external)?;
     while d < to {
         run_scheduled(p, b, acc, d, Timing::EndOfDay)?;
-        d = d
-            .succ_opt()
-            .ok_or_else(|| Error::new("date out of range"))?;
+        d = d.tomorrow().map_err(|_| Error::new("date out of range"))?;
         run_scheduled(p, b, acc, d, Timing::StartOfDay)?;
         run_external(p, b, acc, d, external)?;
     }
@@ -1132,7 +1131,7 @@ pub(crate) fn forecast(
     p: &AccountType,
     b: &Expressions,
     acc: &mut Account,
-    to: NaiveDate,
+    to: Date,
 ) -> Result<(), Error> {
     forecast_with_external(p, b, acc, to, &BTreeMap::new())
 }
@@ -1349,7 +1348,7 @@ pub(crate) fn brentq(
 #[derive(Debug, Clone)]
 pub struct TransactionDifference {
     /// Value date.
-    pub value_date: NaiveDate,
+    pub value_date: Date,
     /// Transaction type name.
     pub transaction_type: String,
     /// New total minus original total.
@@ -1367,8 +1366,8 @@ pub fn valuation_difference(
     p: &AccountType,
     original: &[Transaction],
     new: &[Transaction],
-) -> BTreeMap<NaiveDate, Vec<TransactionDifference>> {
-    type Key = (NaiveDate, u16);
+) -> BTreeMap<Date, Vec<TransactionDifference>> {
+    type Key = (Date, u16);
     let group = |ts: &[Transaction]| {
         let mut m: BTreeMap<Key, Vec<Transaction>> = BTreeMap::new();
         for t in ts {
@@ -1382,7 +1381,7 @@ pub fn valuation_difference(
     let mut keys: Vec<Key> = o.keys().chain(n.keys()).copied().collect();
     keys.sort();
     keys.dedup();
-    let mut out: BTreeMap<NaiveDate, Vec<TransactionDifference>> = BTreeMap::new();
+    let mut out: BTreeMap<Date, Vec<TransactionDifference>> = BTreeMap::new();
     for k in keys {
         let (ot, nt) = (
             o.get(&k).cloned().unwrap_or_default(),

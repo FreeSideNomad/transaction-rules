@@ -49,7 +49,7 @@ fn params() -> OpenParams {
     }
 }
 
-fn external(kind: &str, amount: rust_decimal::Decimal, day: u32) -> ExternalTransaction {
+fn external(kind: &str, amount: rust_decimal::Decimal, day: i8) -> ExternalTransaction {
     ExternalTransaction {
         transaction_type: kind.into(),
         amount,
@@ -238,4 +238,21 @@ fn runtimes_are_shareable_and_describe_themselves() {
     let acc = rt.open(params()).unwrap();
     assert!(format!("{rt:?}").starts_with("AccountTypeRuntime(small, Expressions("));
     assert!(format!("{acc:?}").contains("Extensions(0)"));
+}
+
+#[test]
+fn an_account_must_fit_its_horizon_within_the_calendar() {
+    let rt = AccountTypeRuntime::new(product()).unwrap();
+    let mut late = params();
+    late.start_date = Some(d(9990, 1, 1));
+    assert_eq!(
+        rt.open(late).unwrap_err().message(),
+        "start_date 9990-01-01 is too late: accounts are processed for 50 years"
+    );
+}
+
+#[test]
+fn a_schedule_stepping_past_the_last_date_stops() {
+    let mut s = Schedule::new(d(2025, 1, 1), EndType::NoEnd, Frequency::Monthly, 1_000_000);
+    assert_eq!(s.get_all_dates(d(9999, 12, 31)), vec![d(2025, 1, 1)]);
 }

@@ -195,7 +195,7 @@ fn next_business_day_this_month_or_previous() {
 
 // ---- schedules -----------------------------------------------------------------------------
 
-fn monthly(start: chrono::NaiveDate) -> Schedule {
+fn monthly(start: Date) -> Schedule {
     Schedule::new(start, EndType::NoEnd, Frequency::Monthly, 1)
 }
 

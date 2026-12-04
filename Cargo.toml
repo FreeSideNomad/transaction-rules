@@ -19,7 +19,7 @@ targets = ["x86_64-unknown-linux-gnu"]
 # git source until safe-expr 0.1.0 is on crates.io; `cargo publish` uploads only the version
 safe-expr = { version = "0.1", git = "https://github.com/FreeSideNomad/safe-expr" }
 rust_decimal = { version = "1.43", default-features = false, features = ["std", "maths", "serde-with-str"] }
-chrono = { version = "0.4", default-features = false, features = ["std", "serde"] }
+jiff = { version = "1.1", default-features = false, features = ["std", "serde"] }
 serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]

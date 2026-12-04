@@ -52,9 +52,7 @@ fn params(fee_rate: Decimal) -> OpenParams {
     }
 }
 
-fn deposit(
-    amount: Decimal,
-) -> std::collections::BTreeMap<chrono::NaiveDate, Vec<ExternalTransaction>> {
+fn deposit(amount: Decimal) -> std::collections::BTreeMap<Date, Vec<ExternalTransaction>> {
     group_by_date(vec![ExternalTransaction {
         transaction_type: "deposit".into(),
         amount,

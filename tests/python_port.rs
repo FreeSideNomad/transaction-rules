@@ -105,9 +105,9 @@ mod test_configuration {
 // ---- test_loanGiven.py -----------------------------------------------------------
 mod test_loan_given {
     use super::*;
-    use chrono::{Months, NaiveDate};
+    use transaction_rules::jiff::ToSpan;
 
-    fn loan_params(start: NaiveDate, end: NaiveDate) -> OpenParams {
+    fn loan_params(start: Date, end: Date) -> OpenParams {
         OpenParams {
             start_date: Some(start),
             properties: vec![
@@ -121,8 +121,8 @@ mod test_loan_given {
 
     /// `create_loan_account`: interest and redemption schedules start on 31 March and
     /// additionally include the end date.
-    fn create_loan_account(rt: &AccountTypeRuntime, start: NaiveDate) -> (Account, NaiveDate) {
-        let end = start + Months::new(12 * 25);
+    fn create_loan_account(rt: &AccountTypeRuntime, start: Date) -> (Account, Date) {
+        let end = start + 25.years();
         let acc = rt.open(loan_params(start, end)).unwrap();
         let mut schedules = Vec::new();
         for name in ["interest", "redemption"] {
@@ -148,9 +148,7 @@ mod test_loan_given {
         let account_type: AccountType = serde_json::from_str(&json).unwrap();
         let rt = AccountTypeRuntime::new(account_type.clone()).unwrap();
         let start = d(2013, 3, 8);
-        let acc = rt
-            .open(loan_params(start, start + Months::new(12 * 25)))
-            .unwrap();
+        let acc = rt.open(loan_params(start, start + 25.years())).unwrap();
         assert_eq!(5, acc.positions.len());
     }
 
@@ -166,7 +164,7 @@ mod test_loan_given {
         let p = create_loan_given_account();
         let rt = AccountTypeRuntime::new(p.clone()).unwrap();
         let start = d(2013, 3, 8);
-        let mut params = loan_params(start, start + Months::new(12 * 25));
+        let mut params = loan_params(start, start + 25.years());
         params.properties.clear();
         assert!(rt.open(params).is_err());
     }
@@ -176,7 +174,7 @@ mod test_loan_given {
         let p = create_loan_given_account();
         let rt = AccountTypeRuntime::new(p.clone()).unwrap();
         let (mut acc, end) = create_loan_account(&rt, d(2013, 3, 8));
-        rt.forecast(&mut acc, end.succ_opt().unwrap()).unwrap();
+        rt.forecast(&mut acc, end.tomorrow().unwrap()).unwrap();
 
         assert_eq!(5, acc.positions.len());
         assert_almost_eq!(dec!(1333778.93), rt.position(&acc, "principal").unwrap(), 2);
@@ -259,9 +257,9 @@ mod test_rate_type {
 // ---- test_runtime.py -------------------------------------------------------------
 mod test_runtime {
     use super::*;
-    use chrono::NaiveDate;
+    use transaction_rules::Date;
 
-    fn scalar_params(start: NaiveDate) -> OpenParams {
+    fn scalar_params(start: Date) -> OpenParams {
         OpenParams {
             start_date: Some(start),
             properties: vec![
@@ -277,7 +275,7 @@ mod test_runtime {
         rt: &AccountTypeRuntime,
         monthly_fee: Decimal,
         deposit: Decimal,
-        withholding: &[(NaiveDate, Decimal)],
+        withholding: &[(Date, Decimal)],
     ) -> Account {
         let start = d(2019, 1, 1);
         let params = OpenParams {
@@ -396,13 +394,13 @@ mod test_runtime {
 // ---- test_schedule.py ------------------------------------------------------------
 mod test_schedule {
     use super::*;
-    use chrono::{Duration, Months, NaiveDate};
+    use transaction_rules::jiff::ToSpan;
 
-    fn start() -> NaiveDate {
+    fn start() -> Date {
         d(2013, 3, 8)
     }
-    fn end() -> NaiveDate {
-        start() + Months::new(12 * 25)
+    fn end() -> Date {
+        start() + 25.years()
     }
 
     fn daily(end_type: EndType) -> Schedule {
@@ -417,11 +415,11 @@ mod test_schedule {
         let dates = s.get_all_dates(end());
         assert_eq!(start(), dates[0]);
         assert_eq!(end(), *dates.last().unwrap());
-        assert_eq!((end() - start()).num_days() as usize + 1, dates.len());
+        assert_eq!((end() - start()).get_days() as usize + 1, dates.len());
         assert!(s.is_due(start()));
         assert!(s.is_due(end()));
-        assert!(!s.is_due(start() - Duration::days(1)));
-        assert!(s.is_due(end() + Duration::days(1)));
+        assert!(!s.is_due(start() - 1.day()));
+        assert!(s.is_due(end() + 1.day()));
     }
 
     #[test]
@@ -454,11 +452,11 @@ mod test_schedule {
         let dates = s.get_all_dates(end());
         assert_eq!(start(), dates[0]);
         assert_eq!(end(), *dates.last().unwrap());
-        assert_eq!((end() - start()).num_days() as usize + 1, dates.len());
+        assert_eq!((end() - start()).get_days() as usize + 1, dates.len());
         assert!(s.is_due(start()));
         assert!(s.is_due(end()));
-        assert!(!s.is_due(start() - Duration::days(1)));
-        assert!(!s.is_due(end() + Duration::days(1)));
+        assert!(!s.is_due(start() - 1.day()));
+        assert!(!s.is_due(end() + 1.day()));
     }
 
     #[test]

@@ -4,15 +4,15 @@ pub mod euro_holidays;
 pub mod mortgage;
 pub mod study;
 
-use chrono::NaiveDate;
 use rust_decimal::Decimal;
 use rust_decimal_macros::dec;
+use transaction_rules::Date;
 use transaction_rules::{
     AccountType, Calendar, EndType, Frequency, InstalmentType, ScheduleType, Timing,
 };
 
-pub fn d(y: i32, m: u32, day: u32) -> NaiveDate {
-    NaiveDate::from_ymd_opt(y, m, day).unwrap()
+pub fn d(y: i16, m: i8, day: i8) -> Date {
+    Date::new(y, m, day).unwrap()
 }
 
 /// `create_savings_account()`.

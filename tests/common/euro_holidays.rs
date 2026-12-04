@@ -1,5 +1,5 @@
 //! Euro calendar holidays, extracted from transaction-accounts tests/test_config.py.
-pub const EURO_HOLIDAYS: [(&str, i32, u32, u32); 153] = [
+pub const EURO_HOLIDAYS: [(&str, i16, i8, i8); 153] = [
     ("GOOD FRIDAY", 2000, 4, 21),
     ("EASTER MONDAY", 2000, 4, 24),
     ("LABOUR DAY (01 MAY)", 2000, 5, 1),

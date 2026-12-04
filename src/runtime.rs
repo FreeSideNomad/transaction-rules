@@ -15,7 +15,7 @@ use crate::engine::{
 use crate::expressions::Expressions;
 use crate::namespaces::{RateMethods, standard_environment, standard_rate_methods};
 use crate::schedule::Schedule;
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use rust_decimal::Decimal;
 use safe_expr::{Arity, Environment, Error, Namespace, Value};
 use std::collections::BTreeMap;
@@ -174,7 +174,7 @@ impl AccountTypeRuntime {
     ///
     /// The account belongs to another product or must be reopened; a formula fails on some date
     /// (the message names the transaction type and date). The account is then left part-way.
-    pub fn forecast(&self, acc: &mut Account, to: NaiveDate) -> Result<(), Error> {
+    pub fn forecast(&self, acc: &mut Account, to: Date) -> Result<(), Error> {
         acc.check(&self.product, true)?;
         engine::forecast(&self.product, &self.expressions, acc, to)
     }
@@ -188,8 +188,8 @@ impl AccountTypeRuntime {
     pub fn forecast_with_external(
         &self,
         acc: &mut Account,
-        to: NaiveDate,
-        external: &BTreeMap<NaiveDate, Vec<ExternalTransaction>>,
+        to: Date,
+        external: &BTreeMap<Date, Vec<ExternalTransaction>>,
     ) -> Result<(), Error> {
         acc.check(&self.product, true)?;
         engine::forecast_with_external(&self.product, &self.expressions, acc, to, external)
@@ -221,12 +221,7 @@ impl AccountTypeRuntime {
     /// # Errors
     ///
     /// The account belongs to another product; the expression does not compile or fails.
-    pub fn evaluate(
-        &self,
-        acc: &Account,
-        src: &str,
-        value_date: NaiveDate,
-    ) -> Result<Value, Error> {
+    pub fn evaluate(&self, acc: &Account, src: &str, value_date: Date) -> Result<Value, Error> {
         acc.check(&self.product, false)?;
         acc.set_frame(value_date, None);
         self.expressions.evaluate(src, acc)
@@ -258,7 +253,7 @@ impl AccountTypeRuntime {
     ///
     /// The account belongs to another product or must be reopened; the product has no such
     /// schedule.
-    pub fn schedule_dates(&self, acc: &Account, name: &str) -> Result<Vec<NaiveDate>, Error> {
+    pub fn schedule_dates(&self, acc: &Account, name: &str) -> Result<Vec<Date>, Error> {
         acc.check(&self.product, true)?;
         acc.schedule_dates(&self.product, name)
     }

@@ -10,10 +10,9 @@
 //!
 //! ```
 //! use transaction_rules::*;
-//! use chrono::NaiveDate;
 //! use rust_decimal::Decimal;
 //!
-//! let date = |y, m, d| NaiveDate::from_ymd_opt(y, m, d).unwrap();
+//! let date = |y, m, d| Date::new(y, m, d).unwrap();
 //!
 //! // a 30-year mortgage: daily accrual, monthly capitalisation, monthly payment
 //! let mut product = AccountType::new("mortgage");
@@ -103,4 +102,6 @@ pub use runtime::{AccountTypeRuntime, RuntimeBuilder};
 pub use schedule::{HORIZON_YEARS, Schedule};
 
 /// Re-exported so applications need only this crate for registrations.
-pub use safe_expr::{Arity, Environment, Error, MethodRegistry, Namespace, ObjectNamespace, Value};
+pub use safe_expr::{
+    Arity, Date, Environment, Error, MethodRegistry, Namespace, ObjectNamespace, Value, jiff,
+};
