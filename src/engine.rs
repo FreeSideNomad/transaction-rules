@@ -201,7 +201,8 @@ pub struct TransactionType {
     pub name: String,
     /// Position updates applied in order.
     pub rules: Vec<(Op, String)>,
-    /// Keep full precision; otherwise amounts are rounded to 2 decimal places (banker's rounding).
+    /// Keep full precision; otherwise every amount posted with this type (scheduled, triggered,
+    /// external or instalment) is rounded to 2 decimal places (banker's rounding).
     pub maximum_precision: bool,
 }
 
@@ -479,8 +480,7 @@ pub struct Transaction {
     pub value_date: NaiveDate,
     /// Index into [`AccountType::transaction_types`]; see [`AccountType::transaction_type_name`].
     pub transaction_type: u16,
-    /// Amount as posted (scheduled amounts are rounded to the cent unless the type keeps maximum
-    /// precision).
+    /// Amount as posted: rounded to the cent unless the type keeps maximum precision.
     pub amount: Decimal,
     /// Posted by the engine (schedule, trigger, instalment) rather than supplied externally.
     pub system_generated: bool,
@@ -1022,6 +1022,12 @@ fn create_transaction(
     amount: Decimal,
     system: bool,
 ) -> Result<(), Error> {
+    // every posting is rounded as its transaction type says; triggers see the posted amount
+    let amount = if acc.plan.tx_max_precision[tt] {
+        amount
+    } else {
+        round2(amount)
+    };
     for &(op, pos) in &acc.plan.tx_rules[tt] {
         let cur = &mut acc.positions[pos];
         *cur = match op {
@@ -1066,7 +1072,7 @@ fn run_scheduled(
             ))
         })?;
         if !acc.plan.tx_max_precision[tt] {
-            amount = round2(amount);
+            amount = round2(amount); // here too, so an amount that rounds to zero is not posted
         }
         if !amount.is_zero() {
             create_transaction(b, acc, tt, value_date, amount, true)?;

@@ -197,10 +197,9 @@ mod test_loan_given {
         let (mut acc, _) = create_loan_account(&rt, d(2013, 3, 8));
         let solved = rt.calculate_payment(&mut acc, false).unwrap();
         assert_almost_eq!(dec!(2964.37), solved.payment, 2);
-        assert_eq!(
-            13, solved.forecasts,
-            "11 brentq steps, as in scipy, + 2 cent checks"
-        );
+        // Python takes 11 brentq steps. Here every instalment is posted rounded to the cent, as its
+        // transaction type says, so the objective is a step function and Brent takes 13.
+        assert_eq!(15, solved.forecasts, "13 brentq steps + 2 cent checks");
     }
 }
 
@@ -372,7 +371,10 @@ mod test_runtime {
         assert_eq!(dec!(-1), fee.amount);
         assert_eq!(1, fee.original.len());
         assert_eq!(0, fee.new.len());
-        assert_almost_eq!(dec!(-0.26), withholding.amount, 2);
+        // Python posts withholding tax unrounded and its difference comes to -0.255 (-0.26 to the
+        // cent). Here each withholding transaction is rounded to the cent as its type says, so the
+        // posted amounts differ by exactly -0.25.
+        assert_eq!(dec!(-0.25), withholding.amount);
     }
 
     #[test]

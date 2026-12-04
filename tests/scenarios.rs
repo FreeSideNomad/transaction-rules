@@ -253,3 +253,35 @@ fn a_product_loads_from_its_json_description() {
         dec!(2761.69)
     );
 }
+
+#[test]
+fn every_posting_is_rounded_as_its_transaction_type_says() {
+    let mut p = deposit_product();
+    p.add_transaction_type("cashback", false).credit("balance");
+    p.add_trigger_transaction("deposit", "cashback", "transaction.amount * 0.012345");
+    let rt = AccountTypeRuntime::new(p).unwrap();
+    let mut acc = rt.open(params(dec!(0.00001234))).unwrap();
+    rt.forecast_with_external(&mut acc, d(2025, 1, 1), &deposit(dec!(1000.005)))
+        .unwrap();
+    let posted: Vec<_> = acc
+        .transactions
+        .iter()
+        .map(|t| {
+            (
+                rt.product()
+                    .transaction_type_name(t.transaction_type)
+                    .unwrap(),
+                t.amount,
+            )
+        })
+        .collect();
+    assert_eq!(
+        posted,
+        vec![
+            ("deposit", dec!(1000.00)), // external, rounded half to even
+            ("fee", dec!(0.0123400)),   // maximum precision: kept
+            ("tax", dec!(0.00123400)),  // maximum precision: kept
+            ("cashback", dec!(12.34)),  // triggered 12.345, rounded half to even
+        ]
+    );
+}

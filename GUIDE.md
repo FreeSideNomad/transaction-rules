@@ -100,9 +100,12 @@ assert_eq!(runtime.position(&account, "balance")?, Decimal::new(100750, 2));
 
 ## Amounts and rounding
 
-* Scheduled amounts are rounded to the cent (half to even) unless their transaction type keeps
-  maximum precision (`add_transaction_type(name, true)`). A scheduled amount of zero is not posted.
-* Triggered, external and instalment amounts are posted as they are.
+* Every amount posted, whether scheduled, triggered, external or an instalment, is rounded to the
+  cent (half to even) unless its transaction type keeps maximum precision
+  (`add_transaction_type(name, true)`).
+* Triggered transactions see the amount as posted: withholding tax is computed on the rounded
+  interest.
+* A scheduled amount that is zero after rounding is not posted.
 * Arithmetic is exact decimal throughout; nothing is converted to floating point except inside the
   payment solver's search (below), whose answer is checked with exact forecasts.
 

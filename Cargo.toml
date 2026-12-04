@@ -9,7 +9,11 @@ repository = "https://github.com/FreeSideNomad/transaction-rules"
 readme = "README.md"
 keywords = ["banking", "loans", "mortgage", "interest", "accounts"]
 categories = ["finance", "simulation"]
-exclude = [".github/"]
+exclude = [".github/", "deny.toml", "mutants.toml"]
+
+[package.metadata.docs.rs]
+# platform-independent: build the documentation once
+targets = ["x86_64-unknown-linux-gnu"]
 
 [dependencies]
 # git source until safe-expr 0.1.0 is on crates.io; `cargo publish` uploads only the version

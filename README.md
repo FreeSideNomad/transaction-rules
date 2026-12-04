@@ -37,8 +37,8 @@ JSON product format ([sample](examples/products/mortgage.json)) and saving accou
 - **Payment solving:** Brent's method finds the instalment that brings a position to zero on a
   date; the result is the smallest whole-cent payment that repays in full, optionally with the final
   instalment adjusted so the balance ends at exactly zero.
-- **Exact arithmetic:** decimal throughout, banker's rounding to the cent unless a transaction type
-  keeps maximum precision.
+- **Exact arithmetic:** decimal throughout; every posting is rounded to the cent (banker's
+  rounding) unless its transaction type keeps maximum precision.
 - **Tiered, value-dated rates and properties;** holiday calendars and business-day calculations.
 - **Extensible without forking:** register functions, variables, shared objects, per-account
   objects and rate-table methods on `AccountTypeRuntime::builder`.
@@ -55,8 +55,10 @@ capitalisation; 15 full daily forecasts): **13 ms** on Apple Silicon
 ## Origin
 
 A Rust port of the Python library
-[transaction-accounts](https://pypi.org/project/transaction-accounts/) (MIT), with the same
-results to the cent on its test suite, which is ported in `tests/python_port.rs`. Product formulas
+[transaction-accounts](https://pypi.org/project/transaction-accounts/) (MIT). Its test suite is
+ported in `tests/python_port.rs` and gives the same results to the cent, with one deliberate
+difference: here every amount is rounded as its transaction type says, where the original rounds
+only scheduled amounts (triggered tax, for example, was posted with fractions of a cent). Product formulas
 use a small, safe expression language instead of Python's `eval()`, so `Decimal(365)` becomes
 `365` and `relativedelta(months=+1)` becomes `months(1)`. The Python original takes about 1.4 s to
 solve the benchmark mortgage.
