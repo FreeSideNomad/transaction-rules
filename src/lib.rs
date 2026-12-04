@@ -85,9 +85,11 @@ pub mod guide {}
 mod calendar;
 mod engine;
 mod expressions;
+mod live;
 mod namespaces;
 mod runtime;
 mod schedule;
+mod state;
 
 pub use calendar::{BusinessDayCalculation, Calendar, HolidayDate};
 pub use engine::{
@@ -97,9 +99,11 @@ pub use engine::{
     TriggeredTransaction, group_by_date, valuation_difference,
 };
 pub use expressions::Expressions;
+pub use live::PostOutcome;
 pub use namespaces::per_account;
 pub use runtime::{AccountTypeRuntime, RuntimeBuilder};
 pub use schedule::{HORIZON_YEARS, Schedule};
+pub use state::AccountState;
 
 /// Re-exported so applications need only this crate for registrations.
 pub use safe_expr::{

@@ -63,6 +63,21 @@ pub struct Schedule {
     cached: Option<HashSet<Date>>,
 }
 
+/// Equal definitions; the cache of computed dates is ignored.
+impl PartialEq for Schedule {
+    fn eq(&self, o: &Self) -> bool {
+        self.start_date == o.start_date
+            && self.end_type == o.end_type
+            && self.frequency == o.frequency
+            && self.interval == o.interval
+            && self.adjustment == o.adjustment
+            && self.end_date == o.end_date
+            && self.number_of_repeats == o.number_of_repeats
+            && self.include_dates == o.include_dates
+            && self.exclude_dates == o.exclude_dates
+    }
+}
+
 impl Schedule {
     /// A schedule with no end date, repeats, include or exclude dates yet.
     pub fn new(start_date: Date, end_type: EndType, frequency: Frequency, interval: i64) -> Self {

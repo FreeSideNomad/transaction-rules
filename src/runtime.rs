@@ -10,15 +10,19 @@
 //! let solved = product.calculate_payment(&mut acc, true)?;
 //! ```
 use crate::engine::{
-    self, Account, AccountType, ExternalTransaction, OpenParams, RateType, Solved,
+    self, Account, AccountType, ExternalTransaction, OpenParams, Plan, RateType, Solved,
+    Transaction,
 };
 use crate::expressions::Expressions;
+use crate::live::{self, PostOutcome};
 use crate::namespaces::{RateMethods, standard_environment, standard_rate_methods};
 use crate::schedule::Schedule;
+use crate::state::{self, AccountState};
 use jiff::civil::Date;
 use rust_decimal::Decimal;
 use safe_expr::{Arity, Environment, Error, Namespace, Value};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 type Registration = Box<dyn FnOnce(&mut Environment<Account>)>;
 
@@ -29,6 +33,8 @@ type Registration = Box<dyn FnOnce(&mut Environment<Account>)>;
 pub struct AccountTypeRuntime {
     product: AccountType,
     expressions: Expressions,
+    /// Names resolved to indices; an error here is reported when an account is opened.
+    plan: Result<Arc<Plan>, Error>,
 }
 
 impl std::fmt::Debug for AccountTypeRuntime {
@@ -111,9 +117,11 @@ impl RuntimeBuilder {
             r(&mut env);
         }
         let expressions = Expressions::prepare_with(&self.product, env)?;
+        let plan = Account::build_plan(&self.product, &expressions).map(Arc::new);
         Ok(AccountTypeRuntime {
             product: self.product,
             expressions,
+            plan,
         })
     }
 }
@@ -137,6 +145,78 @@ impl AccountTypeRuntime {
         Self::builder(product).build()
     }
 
+    fn plan(&self) -> Result<Arc<Plan>, Error> {
+        self.plan.clone()
+    }
+
+    fn ctx(&self) -> live::Ctx<'_> {
+        live::Ctx {
+            p: &self.product,
+            b: &self.expressions,
+        }
+    }
+
+    /// Open a live account: its open day is its start date, and start-of-day processing for it
+    /// has run.
+    ///
+    /// # Errors
+    ///
+    /// As [`open`](Self::open); the product has an instalment (live accounts don't support them).
+    pub fn open_live(&self, params: OpenParams) -> Result<Account, Error> {
+        let acc = Account::open_base(&self.product, &self.expressions, self.plan()?, params)?;
+        live::open_live(&self.ctx(), acc)
+    }
+
+    /// Run end-of-day for the open day, then each following day, until `to` is the open day.
+    /// `advance(acc, open day + 1)` is one day-end; `to` equal to the open day does nothing.
+    ///
+    /// # Errors
+    ///
+    /// Not a live account of this product; `to` is before the open day; a formula fails (the
+    /// account is then unchanged).
+    pub fn advance(&self, acc: &mut Account, to: Date) -> Result<(), Error> {
+        acc.check_product(&self.product)?;
+        live::advance(&self.ctx(), acc, to)
+    }
+
+    /// Post one external transaction on the open day: validations, the posting, its triggers,
+    /// then the product's constraints. A rejection or an error leaves the account unchanged.
+    ///
+    /// # Errors
+    ///
+    /// Not a live account of this product; the value date isn't the open day; an unknown
+    /// transaction type; a formula fails.
+    pub fn post(&self, acc: &mut Account, tx: &ExternalTransaction) -> Result<PostOutcome, Error> {
+        acc.check_product(&self.product)?;
+        live::post(&self.ctx(), acc, tx)
+    }
+
+    /// Compact state for storage. Take the postings first: untaken postings aren't part of it.
+    ///
+    /// # Errors
+    ///
+    /// Not a live account of this product; postings not taken yet.
+    pub fn save_state(&self, acc: &Account) -> Result<AccountState, Error> {
+        acc.check_product(&self.product)?;
+        state::save(&self.product, acc)
+    }
+
+    /// A live account from saved state. Attach per-account objects again with
+    /// [`Account::insert_extension`].
+    ///
+    /// # Errors
+    ///
+    /// Another product; another version that this one doesn't declare compatible; a different
+    /// shape under the same version; lengths that don't match the product.
+    pub fn load_state(&self, state: AccountState) -> Result<Account, Error> {
+        state::load(&self.product, self.plan()?, state)
+    }
+
+    /// Remove and return the postings produced since the last call (internal types excluded).
+    pub fn take_postings(&self, acc: &mut Account) -> Vec<Transaction> {
+        std::mem::take(&mut acc.transactions)
+    }
+
     /// The account type.
     pub fn product(&self) -> &AccountType {
         &self.product
@@ -154,7 +234,7 @@ impl AccountTypeRuntime {
     /// `start_date` is missing; a property is missing or unknown; a date is unknown; a schedule
     /// expression fails or gives an interval below 1.
     pub fn open(&self, params: OpenParams) -> Result<Account, Error> {
-        Account::open(&self.product, &self.expressions, params)
+        Account::open(&self.product, &self.expressions, self.plan()?, params)
     }
 
     /// Make a loaded (deserialised) account usable again: rebuild the state that is not
@@ -165,7 +245,7 @@ impl AccountTypeRuntime {
     /// The account was opened with another product, or with a version of this product with a
     /// different number of positions, properties, dates, schedules or transaction types.
     pub fn reopen(&self, acc: Account) -> Result<Account, Error> {
-        Account::reopen(&self.product, &self.expressions, acc)
+        Account::reopen(&self.product, self.plan()?, acc)
     }
 
     /// Run the account forward day by day up to `to`, posting scheduled, triggered and

@@ -681,8 +681,17 @@ pub struct Account {
     extensions: Extensions,
     #[serde(skip)]
     due: Vec<Vec<bool>>,
+    /// The open day of a live account; `None` for an account used for forecasts.
+    #[serde(default)]
+    pub(crate) open_day: Option<Date>,
+    /// The sequence the next returned posting takes (live accounts).
+    #[serde(default)]
+    pub(crate) next_sequence: u64,
+    /// Positions before start-of-day processing, by day, oldest first (live accounts).
+    #[serde(default)]
+    pub(crate) snapshots: Vec<(Date, Vec<Decimal>)>,
     #[serde(skip)]
-    plan: Plan,
+    pub(crate) plan: Arc<Plan>,
 }
 
 /// Per-evaluation values (`value_date`, `transaction.amount`), set by the engine before each eval.
@@ -871,9 +880,23 @@ mod sparse_instalments {
 }
 
 impl Account {
+    /// Open an account for forecasts: [`open_base`](Self::open_base) plus the derived due dates.
     pub(crate) fn open(
         p: &AccountType,
         b: &Expressions,
+        plan: Arc<Plan>,
+        params: OpenParams,
+    ) -> Result<Account, Error> {
+        let mut acc = Self::open_base(p, b, plan, params)?;
+        acc.derive(p)?;
+        Ok(acc)
+    }
+
+    /// Check the parameters and evaluate the schedules; nothing derived yet.
+    pub(crate) fn open_base(
+        p: &AccountType,
+        b: &Expressions,
+        plan: Arc<Plan>,
         params: OpenParams,
     ) -> Result<Account, Error> {
         let start_date = params
@@ -900,9 +923,7 @@ impl Account {
         for (k, v) in &params.dates {
             dates[index_of(&p.dates, k, "date")?] = *v;
         }
-        let plan = Self::plan(p, b)?;
         let expr = |src: &str| expr_id(b, src);
-        let days = horizon_days(start_date)?;
         let mut acc = Account {
             product: p.name.clone(),
             start_date,
@@ -912,8 +933,11 @@ impl Account {
             dates,
             schedules: Vec::new(),
             transactions: Vec::new(),
-            instalments: vec![None; days],
+            instalments: Vec::new(),
             adjusted_last: None,
+            open_day: None,
+            next_sequence: 0,
+            snapshots: Vec::new(),
             opened: false,
             frame: Cell::new(Frame {
                 value_date: start_date,
@@ -945,14 +969,46 @@ impl Account {
             }
             acc.schedules.push(sched);
         }
-        acc.derive(p)?;
         Ok(acc)
+    }
+
+    /// A live account from saved state (checked by `state::load`).
+    pub(crate) fn live(p: &AccountType, plan: Arc<Plan>, s: crate::state::AccountState) -> Account {
+        Account {
+            product: p.name.clone(),
+            start_date: s.start_date,
+            positions: s.positions,
+            properties: s.properties,
+            dated_properties: s.dated_properties,
+            dates: s.dates,
+            schedules: s.schedules,
+            transactions: Vec::new(),
+            instalments: Vec::new(),
+            adjusted_last: None,
+            open_day: Some(s.open_day),
+            next_sequence: s.next_sequence,
+            snapshots: s.snapshots,
+            opened: false,
+            frame: Cell::new(Frame {
+                value_date: s.open_day,
+                transaction_amount: None,
+            }),
+            extensions: Extensions::default(),
+            due: Vec::new(),
+            plan,
+        }
+    }
+
+    /// The open day of a live account
+    /// ([`AccountTypeRuntime::open_live`](crate::AccountTypeRuntime::open_live)).
+    pub fn open_day(&self) -> Option<Date> {
+        self.open_day
     }
 
     /// Rebuild what `open` derives (plan, due dates, instalment slots) for a loaded account.
     pub(crate) fn reopen(
         p: &AccountType,
-        b: &Expressions,
+        plan: Arc<Plan>,
         mut acc: Account,
     ) -> Result<Account, Error> {
         acc.check_product(p)?;
@@ -981,7 +1037,7 @@ impl Account {
                 p.transaction_types.len()
             ));
         }
-        acc.plan = Self::plan(p, b)?;
+        acc.plan = plan;
         acc.derive(p)?;
         Ok(acc)
     }
@@ -989,13 +1045,18 @@ impl Account {
     /// The account belongs to `p`, and (with `opened`) has its derived state.
     pub(crate) fn check(&self, p: &AccountType, opened: bool) -> Result<(), Error> {
         self.check_product(p)?;
+        if opened && self.open_day.is_some() {
+            return err(
+                "a live account is advanced with advance, post and post_back_valued, not forecast",
+            );
+        }
         if opened && !self.opened {
             return err("account must be reopened with AccountTypeRuntime::reopen after loading");
         }
         Ok(())
     }
 
-    fn check_product(&self, p: &AccountType) -> Result<(), Error> {
+    pub(crate) fn check_product(&self, p: &AccountType) -> Result<(), Error> {
         if self.product != p.name {
             return err(format!(
                 "account was opened with product '{}', not '{}'",
@@ -1054,7 +1115,7 @@ impl Account {
         Ok(())
     }
 
-    fn plan(p: &AccountType, b: &Expressions) -> Result<Plan, Error> {
+    pub(crate) fn build_plan(p: &AccountType, b: &Expressions) -> Result<Plan, Error> {
         let expr = |src: &str| expr_id(b, src);
         let mut tx_rules = Vec::new();
         for t in &p.transaction_types {
