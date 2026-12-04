@@ -120,6 +120,10 @@ times a year; the capitalisation that moves the accrued total is then rounded on
 * [`EndType::EndDate`](crate::EndType) includes its end date; `EndRepeats` produces that many dates;
   `NoEnd` runs to the engine's horizon ([`HORIZON_YEARS`](crate::HORIZON_YEARS) after the start).
   An `EndDate` schedule without an end-date expression does not end.
+* [`Frequency::MonthEnd`](crate::Frequency) falls on the last day of every `interval` months, from
+  the first month end on or after the start: started on 10 February, it is due on 28 February,
+  31 March, 30 April, ... Start it at `end_of_month(account.start_date) + days(1)` to begin with the
+  month after the opening month.
 * Include and exclude dates add and remove single dates.
 * Business-day adjustment is recorded but not applied yet. To move dates, compute them in the
   start-date expression with a registered calendar, or pass the schedule explicitly in
@@ -204,14 +208,95 @@ assert!(runtime.position(&loaded, "principal")?.is_zero());
 # Ok::<(), transaction_rules::Error>(())
 ```
 
+## Live accounts
+
+A forecast starts over from the start date every time. A *live* account is kept open instead, one
+day at a time, for an application that posts transactions as they happen and stores the account
+between calls ([`AccountTypeRuntime::open_live`](crate::AccountTypeRuntime::open_live)).
+
+* **The open day.** A live account has an open day: start-of-day processing for it has run,
+  external transactions can still be posted on it, and end-of-day processing hasn't run.
+  `open_live` makes the start date the open day.
+* **`advance(acc, to)`** runs end-of-day for the open day, then start-of-day for the next, until
+  `to` is the open day. `advance(acc, open day + 1)` is one day-end. The result is the same as a
+  forecast to `to` with the same external transactions (end-of-day through the day before `to`).
+* **`post(acc, tx)`** posts one external transaction on the open day: the type's validations
+  (`transaction.amount`, `value_date`), the posting, its triggers, then the product's constraints.
+  A false rule is a **rejection** ([`PostOutcome::Rejected`](crate::PostOutcome)), not an error.
+  A rejection or an error leaves the account exactly as it was; postings an earlier call produced
+  and the caller hasn't taken are kept.
+* **`take_postings(acc)`** removes and returns the postings produced since the last call. Each has
+  a `sequence`, unique and increasing per account, its triggering posting's sequence as `parent`,
+  and `positions_after`, the value of each position it changed right after it. Postings of
+  *internal* transaction types, which only drive formulas (for example a "balance went below the
+  minimum this month" flag), are never returned.
+* **Back-valuation.** [`post_back_valued`](crate::AccountTypeRuntime::post_back_valued) posts a
+  transaction with a value date up to `max_back_value_days` before the open day. The account keeps
+  the positions at the start of each of those days (snapshots). The engine restores the snapshot of
+  the value date and re-runs each day to the open day with the transaction included, re-posting the
+  stored external postings, which the caller passes as `history`. Scheduled and triggered postings
+  are recomputed, except those of *frozen* types (capitalisation, tax, fees): a re-run posts exactly
+  what `history` holds for them, so a closed period stays closed. Wherever a recomputed type's
+  total for a value date differs from the stored total, the engine returns an **adjustment**
+  posting for the difference. Stored with the other postings, adjustments keep the stored totals
+  equal to the account's current view, so a later back-dated posting adjusts only by its own effect.
+* **State.** [`save_state`](crate::AccountTypeRuntime::save_state) gives an
+  [`AccountState`](crate::AccountState): positions, properties, dates, schedules, the open day, the
+  next sequence and the snapshots, with no posting history. Loading checks the product's name,
+  `version` and shape (names, order and kinds of positions, properties, dates, schedules and
+  transaction types); a product that changed shape must list the old version in
+  `compatible_versions`.
+
+```
+use transaction_rules::*;
+use rust_decimal_macros::dec;
+
+let date = |y, m, d| Date::new(y, m, d).unwrap();
+let mut product = AccountType::new("savings");
+product.max_back_value_days = 10;
+product.add_position_type("balance");
+product.add_position_type("accrued");
+product.add_rate_type("interest").add_tier(date(2026, 1, 1), dec!(1000000000), dec!(0.0365));
+product.add_transaction_type("deposit", false).credit("balance")
+    .validate("transaction.amount > 0", "invalid_amount");
+product.add_transaction_type("withdrawal", false).debit("balance");
+product.add_transaction_type("accrual", true).credit("accrued");
+product.add_constraint("covered", "account.balance >= 0", "insufficient_funds");
+product.add_schedule_type(ScheduleType::new("daily", Frequency::Daily, EndType::NoEnd, "1", "account.start_date"));
+product.add_scheduled_transaction("daily", Timing::EndOfDay, "accrual",
+    "account.balance * accountType.interest.get_rate(value_date, account.balance) / 365");
+let rt = AccountTypeRuntime::new(product)?;
+
+let mut acc = rt.open_live(OpenParams { start_date: Some(date(2027, 1, 1)), ..Default::default() })?;
+let deposit = |amount, day| ExternalTransaction { transaction_type: "deposit".into(), amount, value_date: day };
+assert_eq!(rt.post(&mut acc, &deposit(dec!(1000), date(2027, 1, 1)))?, PostOutcome::Posted);
+rt.advance(&mut acc, date(2027, 1, 4))?;                  // day-ends for 1, 2 and 3 January
+let stored = rt.take_postings(&mut acc);                  // the deposit and three accruals of 0.10
+
+let withdrawal = ExternalTransaction { transaction_type: "withdrawal".into(), amount: dec!(5000), value_date: date(2027, 1, 4) };
+assert!(matches!(rt.post(&mut acc, &withdrawal)?, PostOutcome::Rejected { .. }));
+
+// a deposit back-dated to 2 January: itself, then adjustments for 2 and 3 January
+rt.post_back_valued(&mut acc, &deposit(dec!(1000), date(2027, 1, 2)), &stored[2..])?;
+let out = rt.take_postings(&mut acc);
+assert_eq!(out.iter().filter(|t| t.adjustment).map(|t| t.amount).collect::<Vec<_>>(), vec![dec!(0.1), dec!(0.1)]);
+
+let state = rt.save_state(&acc)?;                          // store it; later:
+let acc = rt.load_state(state)?;
+assert_eq!(rt.position(&acc, "balance")?, dec!(2000));
+# Ok::<(), transaction_rules::Error>(())
+```
+
 ## When errors happen
 
 | Stage                         | Examples                                                                  |
 |-------------------------------|---------------------------------------------------------------------------|
 | building the runtime          | unknown names or wrong argument counts in a formula; a trigger cycle      |
 | opening an account            | missing `start_date` or property; unknown property or date; a schedule interval below 1 |
+| live accounts                 | a value date that isn't the open day (`post`) or is outside the back-valuation window; postings not taken before `post_back_valued` or `save_state`; a state saved under another product, version or shape |
 | forecasting                   | a formula fails on a date (`error calculating accrual on 2025-01-01: division by zero`); an external transaction of an unknown type; no rate tier for an amount |
 | solving                       | the product has no instalment; Brent's method finds no sign change        |
 | any runtime method            | the account belongs to another product, or must be reopened after loading |
 
 A failed forecast leaves the account part-way through; forecast it again after fixing the cause.
+A failed live call (`advance`, `post`, `post_back_valued`) leaves the account unchanged.

@@ -4,6 +4,8 @@
 //! types, schedules and formulas. The engine opens accounts, forecasts them day by day (scheduled,
 //! triggered, external and instalment transactions) and solves instalments such as a mortgage
 //! payment. Formulas are [`safe_expr`] expressions, compiled once when the product is loaded.
+//! It can also run an account live: post one transaction at a time, advance a day at a time,
+//! back-value within a window and save compact state ([`AccountTypeRuntime::open_live`]).
 //!
 //! The [`guide`] explains the daily processing order, rounding, schedules, payment solving, the
 //! JSON format and saving accounts.
