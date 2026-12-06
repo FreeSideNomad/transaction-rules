@@ -6,6 +6,8 @@ Live accounts.
 
 - `AccountTypeRuntime::open_live`, `advance`, `post`, `post_back_valued`, `take_postings`,
   `save_state`, `load_state`; `PostOutcome`, `AccountState`, `Account::open_day`.
+- `AccountTypeRuntime::pending` and `roll`, and `Pending`: a day-end computed in advance and
+  applied later without evaluating anything.
 - Transaction types can be `frozen` (back-valuation re-posts their stored postings) or `internal`
   (never returned, stored or adjusted), and carry `validations`; products carry `constraints`,
   `version`, `compatible_versions` and `max_back_value_days`; `Rule`.

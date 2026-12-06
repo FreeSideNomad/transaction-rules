@@ -620,3 +620,33 @@ pub(crate) fn pending(c: &Ctx, acc: &Account) -> Result<Pending, Error> {
         next_sequence: probe.next_sequence,
     })
 }
+
+pub(crate) fn roll(c: &Ctx, acc: &mut Account, p: &Pending) -> Result<(), Error> {
+    let day = open_day(acc)?;
+    if p.day != day {
+        return err(format!(
+            "the pending day-end is for {}, the open day is {day}",
+            p.day
+        ));
+    }
+    if p.base_sequence != acc.next_sequence || p.base_positions != acc.positions {
+        return err(format!(
+            "the pending day-end for {day} is stale: the account changed after it was computed"
+        ));
+    }
+    let n = acc.positions.len();
+    let counted = p.next_sequence.checked_sub(p.base_sequence);
+    if p.snapshot.len() != n || p.positions.len() != n || counted != Some(p.postings.len() as u64) {
+        return err(format!(
+            "the pending day-end for {day} doesn't match the account's product"
+        ));
+    }
+    let next = next_day(day)?;
+    acc.snapshots.push((next, p.snapshot.clone()));
+    acc.positions = p.positions.clone();
+    acc.next_sequence = p.next_sequence;
+    acc.transactions.extend(p.postings.iter().cloned());
+    acc.open_day = Some(next);
+    trim_snapshots(acc, next, c.p.max_back_value_days);
+    Ok(())
+}

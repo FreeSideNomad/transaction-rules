@@ -240,6 +240,13 @@ between calls ([`AccountTypeRuntime::open_live`](crate::AccountTypeRuntime::open
   total for a value date differs from the stored total, the engine returns an **adjustment**
   posting for the difference. Stored with the other postings, adjustments keep the stored totals
   equal to the account's current view, so a later back-dated posting adjusts only by its own effect.
+* **A day-end computed in advance.** [`pending`](crate::AccountTypeRuntime::pending) computes
+  the open day's day-end now, as if nothing else is posted that day, without changing the
+  account: its postings, the positions after them and the next day's snapshot, as a serialisable
+  [`Pending`](crate::Pending). [`roll`](crate::AccountTypeRuntime::roll) later closes the day with
+  exactly those figures and evaluates nothing: the account ends as `advance` to the next day would
+  leave it, and the next `take_postings` returns the postings. `roll` refuses a `Pending` for
+  another day, or one computed before the account last changed.
 * **State.** [`save_state`](crate::AccountTypeRuntime::save_state) gives an
   [`AccountState`](crate::AccountState): positions, properties, dates, schedules, the open day, the
   next sequence and the snapshots, with no posting history. Loading checks the product's name,

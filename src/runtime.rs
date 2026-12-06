@@ -278,6 +278,20 @@ impl AccountTypeRuntime {
         live::pending(&self.ctx(), acc)
     }
 
+    /// Close the open day with a day-end from [`pending`](Self::pending), evaluating nothing.
+    /// The account ends as [`advance`](Self::advance) to the next day would leave it, and the
+    /// day-end's postings are returned by the next [`take_postings`](Self::take_postings).
+    ///
+    /// # Errors
+    ///
+    /// Not a live account of this product; `pending` is for another day, or is stale (the
+    /// account's positions or sequence changed after it was computed), or doesn't match the
+    /// product. The account is then unchanged.
+    pub fn roll(&self, acc: &mut Account, pending: &Pending) -> Result<(), Error> {
+        self.check_live(acc)?;
+        live::roll(&self.ctx(), acc, pending)
+    }
+
     /// Remove and return the postings produced since the last call (internal types excluded).
     pub fn take_postings(&self, acc: &mut Account) -> Vec<Transaction> {
         std::mem::take(&mut acc.transactions)

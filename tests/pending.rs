@@ -1,5 +1,6 @@
 mod common;
 use common::deposit::*;
+use rust_decimal::Decimal;
 use rust_decimal_macros::dec;
 use transaction_rules::*;
 
@@ -69,4 +70,155 @@ fn a_failing_formula_makes_pending_an_error_and_leaves_the_account_unchanged() {
     let before = rt.save_state(&acc).unwrap();
     assert!(rt.pending(&acc).is_err()); // the balance is zero
     assert_eq!(rt.save_state(&acc).unwrap(), before);
+}
+
+#[test]
+fn rolling_a_pending_day_end_equals_advancing() {
+    let rt = runtime();
+    let mut a = january(&rt, dec!(800));
+    let mut b = a.clone();
+    let p = rt.pending(&b).unwrap();
+    rt.advance(&mut a, d(2027, 1, 2)).unwrap();
+    rt.roll(&mut b, &p).unwrap();
+    assert_eq!(rt.take_postings(&mut a), rt.take_postings(&mut b));
+    assert_eq!(rt.save_state(&a).unwrap(), rt.save_state(&b).unwrap());
+}
+
+/// Two accounts get the same commands for three months, with some deposits back-dated: one
+/// advances at each day-end, the other recomputes its pending day-end after every command and
+/// rolls it. Every day their postings and saved states are equal.
+#[test]
+fn rolling_after_every_command_equals_advancing_across_month_ends() {
+    let rt = runtime();
+    let mut seed: u64 = 0x2011;
+    let mut next = |n: u64| {
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (seed >> 33) % n
+    };
+    let mut rolled_month_ends = 0;
+    for _account in 0..20 {
+        let start = d(2026, 12, 31);
+        let mut a = opened(&rt, start);
+        let opening = deposit(Decimal::new(next(300_000) as i64 + 1, 2), start);
+        rt.post(&mut a, &opening).unwrap();
+        let mut b = a.clone();
+        let (mut stored_a, mut stored_b) = (rt.take_postings(&mut a), rt.take_postings(&mut b));
+        let mut pending = rt.pending(&b).unwrap();
+        let mut day = start;
+        while day < d(2027, 3, 31) {
+            let tomorrow = day.tomorrow().unwrap();
+            rt.advance(&mut a, tomorrow).unwrap();
+            rt.roll(&mut b, &pending).unwrap();
+            stored_a.extend(rt.take_postings(&mut a));
+            stored_b.extend(rt.take_postings(&mut b));
+            if day.day() == day.last_of_month().day() {
+                rolled_month_ends += 1;
+            }
+            day = tomorrow;
+            pending = rt.pending(&b).unwrap();
+            for _ in 0..next(3) {
+                let amount = Decimal::new(next(150_000) as i64 + 1, 2);
+                let back = next(4).min(u64::try_from((day - start).get_days()).unwrap());
+                let value = day
+                    .checked_sub(jiff::Span::new().days(back as i64))
+                    .unwrap();
+                let (oa, ob) = if next(2) == 0 {
+                    let tx = withdrawal(amount, day);
+                    (rt.post(&mut a, &tx).unwrap(), rt.post(&mut b, &tx).unwrap())
+                } else if value == day {
+                    let tx = deposit(amount, day);
+                    (rt.post(&mut a, &tx).unwrap(), rt.post(&mut b, &tx).unwrap())
+                } else {
+                    let tx = deposit(amount, value);
+                    let ha: Vec<_> = stored_a
+                        .iter()
+                        .filter(|t| t.value_date >= value)
+                        .cloned()
+                        .collect();
+                    let hb: Vec<_> = stored_b
+                        .iter()
+                        .filter(|t| t.value_date >= value)
+                        .cloned()
+                        .collect();
+                    (
+                        rt.post_back_valued(&mut a, &tx, &ha).unwrap(),
+                        rt.post_back_valued(&mut b, &tx, &hb).unwrap(),
+                    )
+                };
+                assert_eq!(oa, ob);
+                pending = rt.pending(&b).unwrap();
+                stored_a.extend(rt.take_postings(&mut a));
+                stored_b.extend(rt.take_postings(&mut b));
+            }
+            assert_eq!(stored_a, stored_b, "postings on {day}");
+            assert_eq!(
+                rt.save_state(&a).unwrap(),
+                rt.save_state(&b).unwrap(),
+                "state on {day}"
+            );
+        }
+    }
+    assert_eq!(rolled_month_ends, 20 * 3);
+}
+
+#[test]
+fn roll_refuses_a_stale_pending_day_end_and_leaves_the_account_unchanged() {
+    let rt = runtime();
+    let mut acc = january(&rt, dec!(1500));
+    let p = rt.pending(&acc).unwrap();
+    rt.post(&mut acc, &deposit(dec!(100), d(2027, 1, 1)))
+        .unwrap();
+    rt.take_postings(&mut acc);
+    let before = rt.save_state(&acc).unwrap();
+    let e = rt.roll(&mut acc, &p).unwrap_err();
+    assert_eq!(
+        e.message(),
+        "the pending day-end for 2027-01-01 is stale: the account changed after it was computed"
+    );
+    assert_eq!(rt.save_state(&acc).unwrap(), before);
+}
+
+#[test]
+fn roll_refuses_a_pending_day_end_for_another_day() {
+    let rt = runtime();
+    let mut acc = january(&rt, dec!(1500));
+    let p = rt.pending(&acc).unwrap();
+    rt.advance(&mut acc, d(2027, 1, 2)).unwrap();
+    rt.take_postings(&mut acc);
+    let e = rt.roll(&mut acc, &p).unwrap_err();
+    assert_eq!(
+        e.message(),
+        "the pending day-end is for 2027-01-01, the open day is 2027-01-02"
+    );
+    assert_eq!(acc.open_day(), Some(d(2027, 1, 2)));
+}
+
+#[test]
+fn roll_refuses_a_pending_day_end_whose_sequences_dont_add_up() {
+    let rt = runtime();
+    let mut acc = january(&rt, dec!(1500));
+    let mut p = rt.pending(&acc).unwrap();
+    p.postings.clear(); // the accrual is missing, but next_sequence still counts it
+    let e = rt.roll(&mut acc, &p).unwrap_err();
+    assert_eq!(
+        e.message(),
+        "the pending day-end for 2027-01-01 doesn't match the account's product"
+    );
+    assert_eq!(acc.open_day(), Some(d(2027, 1, 1)));
+}
+
+#[test]
+fn a_pending_day_end_survives_storage_as_json() {
+    let rt = runtime();
+    let mut a = january(&rt, dec!(1500));
+    let mut b = a.clone();
+    let p = rt.pending(&a).unwrap();
+    let stored: Pending = serde_json::from_slice(&serde_json::to_vec(&p).unwrap()).unwrap();
+    assert_eq!(stored, p);
+    rt.roll(&mut a, &p).unwrap();
+    rt.roll(&mut b, &stored).unwrap();
+    assert_eq!(rt.take_postings(&mut a), rt.take_postings(&mut b));
+    assert_eq!(rt.save_state(&a).unwrap(), rt.save_state(&b).unwrap());
 }
