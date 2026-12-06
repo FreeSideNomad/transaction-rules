@@ -8,6 +8,7 @@ use crate::schedule::days_from;
 use jiff::civil::Date;
 use rust_decimal::Decimal;
 use safe_expr::Error;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 
 /// The result of [`post`](crate::AccountTypeRuntime::post) and
@@ -573,4 +574,49 @@ fn rerun(
     }
     acc.transactions = returned;
     Ok(None)
+}
+
+/// The open day's day-end, computed in advance by
+/// [`pending`](crate::AccountTypeRuntime::pending) and applied by
+/// [`roll`](crate::AccountTypeRuntime::roll) without evaluating anything.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Pending {
+    /// The open day whose day-end these figures are.
+    pub day: Date,
+    /// The account's positions when the figures were computed.
+    pub base_positions: Vec<Decimal>,
+    /// The account's next sequence when the figures were computed.
+    pub base_sequence: u64,
+    /// The day-end's postings, internal types excluded, with their sequences.
+    pub postings: Vec<Transaction>,
+    /// The positions before the next day's start-of-day processing: its snapshot.
+    pub snapshot: Vec<Decimal>,
+    /// The positions after the next day's start-of-day processing.
+    pub positions: Vec<Decimal>,
+    /// The next sequence after the day-end's postings.
+    pub next_sequence: u64,
+}
+
+pub(crate) fn pending(c: &Ctx, acc: &Account) -> Result<Pending, Error> {
+    let day = open_day(acc)?;
+    let next = next_day(day)?;
+    let mut probe = acc.clone();
+    let untaken = probe.transactions.len();
+    advance_days(c, &mut probe, day, next)?;
+    let snapshot = probe
+        .snapshots
+        .iter()
+        .rev()
+        .find(|(d, _)| *d == next)
+        .map(|(_, p)| p.clone())
+        .ok_or_else(|| Error::new("no snapshot for the next day"))?;
+    Ok(Pending {
+        day,
+        base_positions: acc.positions.clone(),
+        base_sequence: acc.next_sequence,
+        postings: probe.transactions.split_off(untaken),
+        snapshot,
+        positions: probe.positions,
+        next_sequence: probe.next_sequence,
+    })
 }

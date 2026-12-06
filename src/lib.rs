@@ -101,7 +101,7 @@ pub use engine::{
     TriggeredTransaction, group_by_date, valuation_difference,
 };
 pub use expressions::Expressions;
-pub use live::PostOutcome;
+pub use live::{Pending, PostOutcome};
 pub use namespaces::per_account;
 pub use runtime::{AccountTypeRuntime, RuntimeBuilder};
 pub use schedule::{HORIZON_YEARS, Schedule};

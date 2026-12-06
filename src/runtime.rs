@@ -14,7 +14,7 @@ use crate::engine::{
     Transaction,
 };
 use crate::expressions::Expressions;
-use crate::live::{self, PostOutcome};
+use crate::live::{self, Pending, PostOutcome};
 use crate::namespaces::{RateMethods, standard_environment, standard_rate_methods};
 use crate::schedule::Schedule;
 use crate::state::{self, AccountState};
@@ -264,6 +264,18 @@ impl AccountTypeRuntime {
         self.check_live(acc)?;
         self.check_external(tx)?;
         live::post_back_valued(&self.ctx(), acc, tx, history)
+    }
+
+    /// The open day's day-end, computed now as if nothing else is posted on the open day: its
+    /// postings, the positions after them and the next day's snapshot. The account is unchanged.
+    /// Store the result with the account and close the day later with [`roll`](Self::roll).
+    ///
+    /// # Errors
+    ///
+    /// Not a live account of this product; a formula fails.
+    pub fn pending(&self, acc: &Account) -> Result<Pending, Error> {
+        self.check_live(acc)?;
+        live::pending(&self.ctx(), acc)
     }
 
     /// Remove and return the postings produced since the last call (internal types excluded).
