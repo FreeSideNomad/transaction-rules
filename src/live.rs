@@ -583,6 +583,10 @@ fn rerun(
 pub struct Pending {
     /// The open day whose day-end these figures are.
     pub day: Date,
+    /// The product's `version` when the figures were computed.
+    pub product_version: u32,
+    /// The product's [`shape_hash`](crate::AccountType::shape_hash) when the figures were computed.
+    pub product_shape: u64,
     /// The account's positions when the figures were computed.
     pub base_positions: Vec<Decimal>,
     /// The account's next sequence when the figures were computed.
@@ -612,6 +616,8 @@ pub(crate) fn pending(c: &Ctx, acc: &Account) -> Result<Pending, Error> {
         .ok_or_else(|| Error::new("no snapshot for the next day"))?;
     Ok(Pending {
         day,
+        product_version: c.p.version,
+        product_shape: c.p.shape_hash(),
         base_positions: acc.positions.clone(),
         base_sequence: acc.next_sequence,
         postings: probe.transactions.split_off(untaken),
@@ -627,6 +633,11 @@ pub(crate) fn roll(c: &Ctx, acc: &mut Account, p: &Pending) -> Result<(), Error>
         return err(format!(
             "the pending day-end is for {}, the open day is {day}",
             p.day
+        ));
+    }
+    if p.product_version != c.p.version || p.product_shape != c.p.shape_hash() {
+        return err(format!(
+            "the pending day-end for {day} was computed under another product version"
         ));
     }
     if p.base_sequence != acc.next_sequence || p.base_positions != acc.positions {

@@ -246,7 +246,8 @@ between calls ([`AccountTypeRuntime::open_live`](crate::AccountTypeRuntime::open
   [`Pending`](crate::Pending). [`roll`](crate::AccountTypeRuntime::roll) later closes the day with
   exactly those figures and evaluates nothing: the account ends as `advance` to the next day would
   leave it, and the next `take_postings` returns the postings. `roll` refuses a `Pending` for
-  another day, or one computed before the account last changed.
+  another day, one computed before the account last changed, or one computed under another
+  product version.
 * **State.** [`save_state`](crate::AccountTypeRuntime::save_state) gives an
   [`AccountState`](crate::AccountState): positions, properties, dates, schedules, the open day, the
   next sequence and the snapshots, with no posting history. Loading checks the product's name,

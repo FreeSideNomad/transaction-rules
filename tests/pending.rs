@@ -187,12 +187,14 @@ fn roll_refuses_a_pending_day_end_for_another_day() {
     let p = rt.pending(&acc).unwrap();
     rt.advance(&mut acc, d(2027, 1, 2)).unwrap();
     rt.take_postings(&mut acc);
+    let before = rt.save_state(&acc).unwrap();
     let e = rt.roll(&mut acc, &p).unwrap_err();
     assert_eq!(
         e.message(),
         "the pending day-end is for 2027-01-01, the open day is 2027-01-02"
     );
     assert_eq!(acc.open_day(), Some(d(2027, 1, 2)));
+    assert_eq!(rt.save_state(&acc).unwrap(), before);
 }
 
 #[test]
@@ -201,12 +203,61 @@ fn roll_refuses_a_pending_day_end_whose_sequences_dont_add_up() {
     let mut acc = january(&rt, dec!(1500));
     let mut p = rt.pending(&acc).unwrap();
     p.postings.clear(); // the accrual is missing, but next_sequence still counts it
+    let before = rt.save_state(&acc).unwrap();
     let e = rt.roll(&mut acc, &p).unwrap_err();
     assert_eq!(
         e.message(),
         "the pending day-end for 2027-01-01 doesn't match the account's product"
     );
     assert_eq!(acc.open_day(), Some(d(2027, 1, 1)));
+    assert_eq!(rt.save_state(&acc).unwrap(), before);
+}
+
+#[test]
+fn roll_refuses_a_pending_day_end_with_a_changed_sequence() {
+    let rt = runtime();
+    let mut acc = january(&rt, dec!(1500));
+    let mut p = rt.pending(&acc).unwrap();
+    p.base_sequence += 1; // positions unchanged
+    let before = rt.save_state(&acc).unwrap();
+    let e = rt.roll(&mut acc, &p).unwrap_err();
+    assert_eq!(
+        e.message(),
+        "the pending day-end for 2027-01-01 is stale: the account changed after it was computed"
+    );
+    assert_eq!(rt.save_state(&acc).unwrap(), before);
+}
+
+#[test]
+fn roll_refuses_a_pending_day_end_with_the_wrong_number_of_positions() {
+    let rt = runtime();
+    let mut acc = january(&rt, dec!(1500));
+    let before = rt.save_state(&acc).unwrap();
+    let msg = "the pending day-end for 2027-01-01 doesn't match the account's product";
+    let mut p = rt.pending(&acc).unwrap();
+    p.positions.pop();
+    assert_eq!(rt.roll(&mut acc, &p).unwrap_err().message(), msg);
+    assert_eq!(rt.save_state(&acc).unwrap(), before);
+    let mut p = rt.pending(&acc).unwrap();
+    p.snapshot.push(Decimal::ZERO);
+    assert_eq!(rt.roll(&mut acc, &p).unwrap_err().message(), msg);
+    assert_eq!(rt.save_state(&acc).unwrap(), before);
+}
+
+#[test]
+fn roll_refuses_a_pending_day_end_from_another_product_version() {
+    let rt = runtime();
+    let mut acc = january(&rt, dec!(1500));
+    let before = rt.save_state(&acc).unwrap();
+    let msg = "the pending day-end for 2027-01-01 was computed under another product version";
+    let mut p = rt.pending(&acc).unwrap();
+    p.product_version += 1;
+    assert_eq!(rt.roll(&mut acc, &p).unwrap_err().message(), msg);
+    assert_eq!(rt.save_state(&acc).unwrap(), before);
+    let mut p = rt.pending(&acc).unwrap();
+    p.product_shape ^= 1;
+    assert_eq!(rt.roll(&mut acc, &p).unwrap_err().message(), msg);
+    assert_eq!(rt.save_state(&acc).unwrap(), before);
 }
 
 #[test]
@@ -217,6 +268,10 @@ fn a_pending_day_end_survives_storage_as_json() {
     let p = rt.pending(&a).unwrap();
     let stored: Pending = serde_json::from_slice(&serde_json::to_vec(&p).unwrap()).unwrap();
     assert_eq!(stored, p);
+    assert_eq!(
+        serde_json::to_string(&stored).unwrap(),
+        serde_json::to_string(&p).unwrap()
+    );
     rt.roll(&mut a, &p).unwrap();
     rt.roll(&mut b, &stored).unwrap();
     assert_eq!(rt.take_postings(&mut a), rt.take_postings(&mut b));

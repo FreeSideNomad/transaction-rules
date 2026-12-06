@@ -269,6 +269,9 @@ impl AccountTypeRuntime {
     /// The open day's day-end, computed now as if nothing else is posted on the open day: its
     /// postings, the positions after them and the next day's snapshot. The account is unchanged.
     /// Store the result with the account and close the day later with [`roll`](Self::roll).
+    /// The figures are valid only while the account changes through this runtime's calls; after
+    /// any other change (the product, properties, dates, schedules or extensions), compute them
+    /// again.
     ///
     /// # Errors
     ///
@@ -285,8 +288,8 @@ impl AccountTypeRuntime {
     /// # Errors
     ///
     /// Not a live account of this product; `pending` is for another day, or is stale (the
-    /// account's positions or sequence changed after it was computed), or doesn't match the
-    /// product. The account is then unchanged.
+    /// account's positions or sequence changed after it was computed), was computed under
+    /// another product version or shape, or doesn't match the product. The account is then unchanged.
     pub fn roll(&self, acc: &mut Account, pending: &Pending) -> Result<(), Error> {
         self.check_live(acc)?;
         live::roll(&self.ctx(), acc, pending)
