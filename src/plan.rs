@@ -30,6 +30,7 @@ pub struct Period {
 
 impl Period {
     /// Whether this period includes the given date.
+    #[inline]
     pub fn contains(&self, d: Date) -> bool {
         self.from <= d && self.to.is_none_or(|to| d < to)
     }
@@ -38,15 +39,18 @@ impl Period {
 #[derive(Debug, Clone)]
 pub(crate) enum Activity {
     Always,
-    Within(Vec<Period>),
+    Within(Period),
+    ExceptOne(Period),
     Except(Vec<Period>),
 }
 
 impl Activity {
+    #[inline]
     pub(crate) fn on(&self, d: Date) -> bool {
         match self {
             Self::Always => true,
-            Self::Within(periods) => periods.iter().any(|period| period.contains(d)),
+            Self::Within(period) => period.contains(d),
+            Self::ExceptOne(period) => !period.contains(d),
             Self::Except(periods) => !periods.iter().any(|period| period.contains(d)),
         }
     }
@@ -98,6 +102,7 @@ struct Version<T> {
 type ScheduleSegment = (Date, Schedule);
 type RateVersion = Version<Arc<RateType>>;
 
+#[inline]
 fn active_version<T>(versions: &[Version<T>], d: Date) -> Option<&Version<T>> {
     versions.iter().find(|version| version.period.contains(d))
 }
@@ -110,7 +115,8 @@ pub(crate) struct Plan {
     pub(crate) tx_rules: Vec<Vec<(Op, usize)>>,
     pub(crate) tx_max_precision: Vec<bool>,
     pub(crate) tx_positions: Vec<Vec<usize>>,
-    pub(crate) scheduled: Vec<ScheduledEntry>,
+    pub(crate) scheduled_sod: Vec<ScheduledEntry>,
+    pub(crate) scheduled_eod: Vec<ScheduledEntry>,
     pub(crate) triggers: Vec<Vec<TriggerEntry>>,
     // Timing, transaction type, position and solve date index.
     pub(crate) instalment: Option<(Timing, usize, usize, usize)>,
@@ -127,9 +133,21 @@ pub(crate) struct Plan {
 }
 
 impl Plan {
+    #[inline]
+    pub(crate) fn scheduled_for(&self, timing: Timing) -> &[ScheduledEntry] {
+        match timing {
+            Timing::StartOfDay => &self.scheduled_sod,
+            Timing::EndOfDay => &self.scheduled_eod,
+        }
+    }
+
+    #[inline]
     pub(crate) fn is_due(&self, acc: &Account, sched: SchedRef, d: Date) -> bool {
         match sched {
             SchedRef::Product(i) => {
+                if !self.has_account_terms {
+                    return acc.schedules[i].is_due_on(d);
+                }
                 if let Some(replacement) = active_version(&self.schedule_overrides[i], d) {
                     return replacement.value.as_ref().is_some_and(|s| s.is_due_on(d));
                 }
@@ -145,12 +163,16 @@ impl Plan {
         }
     }
 
+    #[inline]
     pub(crate) fn rate_for<'a>(
         &'a self,
         product: &'a [Arc<RateType>],
         i: usize,
         d: Date,
     ) -> &'a RateType {
+        if !self.has_account_terms {
+            return product[i].as_ref();
+        }
         self.rate_overrides
             .get(i)
             .and_then(|versions| active_version(versions, d))
@@ -204,13 +226,11 @@ impl Plan {
         triggers.sort_unstable_by_key(|entry| entry.order);
         Resolved {
             schedules,
-            scheduled_transactions: [Timing::StartOfDay, Timing::EndOfDay]
-                .into_iter()
-                .flat_map(|timing| {
-                    self.scheduled
-                        .iter()
-                        .filter(move |entry| entry.timing == timing && entry.active.on(d))
-                })
+            scheduled_transactions: self
+                .scheduled_sod
+                .iter()
+                .chain(&self.scheduled_eod)
+                .filter(|entry| entry.active.on(d))
                 .map(|entry| (entry.name.clone(), entry.source.clone()))
                 .collect(),
             triggers: triggers
@@ -279,7 +299,7 @@ fn build_segments(
 
 /// Reuse the product plan when the account has no rules or dated dates.
 pub(crate) fn account_plan(rt: &AccountTypeRuntime, acc: &Account) -> Result<Arc<Plan>, Error> {
-    let mut plan = plan_with_rules(rt, &acc.rules, true)?;
+    let mut plan = plan_with_rules(rt, acc.rules_slice(), true)?;
     if !acc.dated_dates.iter().any(Option::is_some) {
         return Ok(plan);
     }
@@ -336,8 +356,10 @@ impl<'a> RuleSlots<'a> {
         for (name, mut original) in base {
             let versions = self.product_versions(name);
             if !versions.is_empty() {
-                *activity(&mut original) =
-                    Activity::Except(versions.iter().map(|rule| rule.period()).collect());
+                *activity(&mut original) = match versions {
+                    [only] => Activity::ExceptOne(only.period()),
+                    _ => Activity::Except(versions.iter().map(|rule| rule.period()).collect()),
+                };
             }
             entries.push(original);
             for rule in versions {
@@ -396,7 +418,7 @@ fn rate_versions(rules: &[&AccountRule]) -> Vec<RateVersion> {
 
 impl Plan {
     fn index_due_schedules(&mut self) {
-        for entry in &mut self.scheduled {
+        for entry in self.scheduled_sod.iter_mut().chain(&mut self.scheduled_eod) {
             let next = self.due_index.len();
             entry.due_slot = *self.due_index.entry(entry.sched).or_insert(next);
         }
@@ -471,11 +493,17 @@ pub(crate) fn plan_with_rules(
         .collect();
 
     let scheduled = RuleSlots::new(rules, RuleKind::ScheduledTransaction);
-    plan.scheduled = scheduled.posting_entries(
-        p.scheduled_transactions
-            .iter()
-            .map(|s| s.name.as_str())
-            .zip(std::mem::take(&mut plan.scheduled)),
+    let mut base_sod = std::mem::take(&mut plan.scheduled_sod).into_iter();
+    let mut base_eod = std::mem::take(&mut plan.scheduled_eod).into_iter();
+    let base_scheduled = p.scheduled_transactions.iter().map(|s| {
+        let entry = match s.timing {
+            Timing::StartOfDay => base_sod.next().expect("matching start-of-day entry"),
+            Timing::EndOfDay => base_eod.next().expect("matching end-of-day entry"),
+        };
+        (s.name.as_str(), entry)
+    });
+    let all_scheduled = scheduled.posting_entries(
+        base_scheduled,
         |entry| &mut entry.active,
         |rule, body| {
             let RuleBody::ScheduledTransaction(s) = body else {
@@ -499,12 +527,18 @@ pub(crate) fn plan_with_rules(
                     .transaction_type(&s.transaction_type)
                     .map_err(|e| rule.error(e))?,
                 expr: compile_account_expr(rt, &s.amount_expression).map_err(|e| rule.error(e))?,
-                active: Activity::Within(vec![rule.period()]),
+                active: Activity::Within(rule.period()),
                 name: s.name.clone(),
                 source: rule_source(rule),
             })
         },
     )?;
+    for entry in all_scheduled {
+        match entry.timing {
+            Timing::StartOfDay => plan.scheduled_sod.push(entry),
+            Timing::EndOfDay => plan.scheduled_eod.push(entry),
+        }
+    }
 
     let triggers = RuleSlots::new(rules, RuleKind::Trigger);
     let mut product_triggers: Vec<_> = plan
@@ -528,7 +562,7 @@ pub(crate) fn plan_with_rules(
                     .transaction_type(&t.generated)
                     .map_err(|e| rule.error(e))?,
                 expr: compile_account_expr(rt, &t.amount_expression).map_err(|e| rule.error(e))?,
-                active: Activity::Within(vec![rule.period()]),
+                active: Activity::Within(rule.period()),
                 name: t.name.clone(),
                 source: rule_source(rule),
                 on: p.transaction_type(&t.trigger).map_err(|e| rule.error(e))?,
@@ -555,13 +589,17 @@ pub(crate) fn evaluate_schedule_bodies(
         matches!(rule.body(), Some(RuleBody::Schedule { .. }))
             && !existing.contains(rule.id.as_str())
     };
-    if !acc.rules.iter().any(has_new_schedule) {
+    if !acc.rules_slice().iter().any(has_new_schedule) {
         return Ok(());
     }
     let mut scratch = acc.clone();
     scratch.positions.fill(Decimal::ZERO);
-    scratch.plan = plan_with_rules(rt, &acc.rules, false)?;
-    for rule in acc.rules.iter_mut().filter(|rule| has_new_schedule(rule)) {
+    scratch.plan = plan_with_rules(rt, acc.rules_slice(), false)?;
+    for rule in acc
+        .rules_mut()
+        .iter_mut()
+        .filter(|rule| has_new_schedule(rule))
+    {
         let (RuleAction::Add(RuleBody::Schedule {
             definition,
             evaluated,
@@ -583,6 +621,7 @@ pub(crate) fn evaluate_schedule_bodies(
     Ok(())
 }
 
+#[inline]
 pub(crate) fn eval_expr(b: &Expressions, expr: &Expr, acc: &Account) -> Result<Value, Error> {
     match expr {
         Expr::Product(id) => b.eval(*id, acc),
@@ -631,6 +670,25 @@ pub(crate) fn build_product_plan(
             order,
         });
     }
+    let mut scheduled_sod = Vec::new();
+    let mut scheduled_eod = Vec::new();
+    for s in &p.scheduled_transactions {
+        let schedule = p.schedule_type(&s.schedule)?;
+        let entry = ScheduledEntry {
+            sched: SchedRef::Product(schedule),
+            due_slot: schedule,
+            timing: s.timing,
+            tt: p.transaction_type(&s.transaction_type)?,
+            expr: expr(&s.amount_expression)?,
+            active: Activity::Always,
+            name: s.name.clone(),
+            source: Source::Product,
+        };
+        match s.timing {
+            Timing::StartOfDay => scheduled_sod.push(entry),
+            Timing::EndOfDay => scheduled_eod.push(entry),
+        }
+    }
     Ok(Plan {
         runtime_id,
         tx_names: p.transaction_types.iter().map(|t| t.name.clone()).collect(),
@@ -640,23 +698,8 @@ pub(crate) fn build_product_plan(
             .iter()
             .map(|t| t.maximum_precision)
             .collect(),
-        scheduled: p
-            .scheduled_transactions
-            .iter()
-            .map(|s| {
-                let schedule = p.schedule_type(&s.schedule)?;
-                Ok(ScheduledEntry {
-                    sched: SchedRef::Product(schedule),
-                    due_slot: schedule,
-                    timing: s.timing,
-                    tt: p.transaction_type(&s.transaction_type)?,
-                    expr: expr(&s.amount_expression)?,
-                    active: Activity::Always,
-                    name: s.name.clone(),
-                    source: Source::Product,
-                })
-            })
-            .collect::<Result<_, Error>>()?,
+        scheduled_sod,
+        scheduled_eod,
         triggers,
         instalment: match &p.instalment {
             None => None,

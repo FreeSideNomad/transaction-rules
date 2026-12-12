@@ -91,7 +91,32 @@ impl Fnv {
     }
 
     fn decimal(&mut self, value: Decimal) {
-        self.str(&value.normalize().to_string());
+        use std::fmt::Write as _;
+
+        struct StackBuf {
+            buf: [u8; 64],
+            len: usize,
+        }
+        impl std::fmt::Write for StackBuf {
+            fn write_str(&mut self, s: &str) -> std::fmt::Result {
+                let bytes = s.as_bytes();
+                let end = self.len + bytes.len();
+                if end > self.buf.len() {
+                    return Err(std::fmt::Error);
+                }
+                self.buf[self.len..end].copy_from_slice(bytes);
+                self.len = end;
+                Ok(())
+            }
+        }
+
+        let mut buf = StackBuf {
+            buf: [0; 64],
+            len: 0,
+        };
+        write!(&mut buf, "{}", value.normalize()).expect("formatted decimal fits in 64 bytes");
+        self.bytes(&buf.buf[..buf.len]);
+        self.byte(0xff);
     }
 
     fn dated<T: Copy>(&mut self, slots: &[Option<BTreeMap<Date, T>>], encode: fn(&mut Self, T)) {
@@ -207,12 +232,31 @@ impl Fnv {
     }
 }
 
+/// FNV-1a of four empty slices (rules, dated_dates, properties, dated_properties): 32 zero bytes.
+const EMPTY_TERMS_HASH: u64 = {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut i = 0;
+    while i < 32 {
+        h = h.wrapping_mul(0x0100_0000_01b3);
+        i += 1;
+    }
+    if h == 0 { 1 } else { h }
+};
+
 // The order and tags define the persisted encoding. Slot order encodes property and date
 // indexes; BTreeMap entries are in date order. Rule audit timestamps are excluded.
 pub(crate) fn terms_hash(acc: &Account) -> u64 {
+    let rules = acc.rules_slice();
+    if rules.is_empty()
+        && acc.dated_dates.is_empty()
+        && acc.properties.is_empty()
+        && acc.dated_properties.is_empty()
+    {
+        return EMPTY_TERMS_HASH;
+    }
     let mut h = Fnv::new();
-    h.len(acc.rules.len());
-    for rule in &acc.rules {
+    h.len(rules.len());
+    for rule in rules {
         h.rule(rule);
     }
     h.dated(&acc.dated_dates, Fnv::date);
@@ -256,7 +300,7 @@ impl AccountType {
     }
 }
 
-pub(crate) fn save(p: &AccountType, acc: &Account) -> Result<AccountState, Error> {
+pub(crate) fn save(p: &AccountType, shape_hash: u64, acc: &Account) -> Result<AccountState, Error> {
     let open_day = crate::live::open_day(acc)?;
     if !acc.transactions.is_empty() {
         return err("take the untaken postings before saving the state");
@@ -264,7 +308,7 @@ pub(crate) fn save(p: &AccountType, acc: &Account) -> Result<AccountState, Error
     Ok(AccountState {
         product: p.name.clone(),
         version: p.version,
-        shape: p.shape_hash(),
+        shape: shape_hash,
         start_date: acc.start_date,
         open_day,
         next_sequence: acc.next_sequence,
@@ -273,14 +317,23 @@ pub(crate) fn save(p: &AccountType, acc: &Account) -> Result<AccountState, Error
         dated_properties: acc.dated_properties.clone(),
         dates: acc.dates.clone(),
         dated_dates: acc.dated_dates.clone(),
-        rules: acc.rules.clone(),
+        rules: acc.rules_slice().to_vec(),
         schedules: acc.schedules.clone(),
-        supplied_schedules: acc.supplied_schedules.clone(),
+        supplied_schedules: if acc.supplied_schedules.iter().any(|&b| b) {
+            acc.supplied_schedules.clone()
+        } else {
+            Vec::new()
+        },
         snapshots: acc.snapshots.clone(),
     })
 }
 
-pub(crate) fn load(p: &AccountType, plan: Arc<Plan>, s: AccountState) -> Result<Account, Error> {
+pub(crate) fn load(
+    p: &AccountType,
+    shape_hash: u64,
+    plan: Arc<Plan>,
+    s: AccountState,
+) -> Result<Account, Error> {
     if p.instalment.is_some() {
         return err("live accounts do not support instalments");
     }
@@ -297,7 +350,7 @@ pub(crate) fn load(p: &AccountType, plan: Arc<Plan>, s: AccountState) -> Result<
                 s.version, p.name, p.version
             ));
         }
-        if s.shape != p.shape_hash() {
+        if s.shape != shape_hash {
             return err(format!(
                 "state's product shape differs from product '{}' version {}",
                 p.name, p.version
@@ -337,4 +390,126 @@ pub(crate) fn load(p: &AccountType, plan: Arc<Plan>, s: AccountState) -> Result<
         ));
     }
     Ok(Account::live(p, plan, s))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        AccountChange, AccountType, AccountTypeRuntime, EndType, Frequency, OpenParams,
+        ScheduleType, Timing,
+    };
+    use rust_decimal_macros::dec;
+
+    fn d(y: i16, m: i8, day: i8) -> Date {
+        Date::new(y, m, day).unwrap()
+    }
+
+    fn minimal_runtime() -> AccountTypeRuntime {
+        let mut p = AccountType::new("p");
+        p.add_position_type("balance");
+        p.add_transaction_type("fee", false).debit("balance");
+        p.add_schedule_type(ScheduleType::new(
+            "monthly",
+            Frequency::Monthly,
+            EndType::NoEnd,
+            "1",
+            "account.start_date",
+        ));
+        p.add_scheduled_transaction("fee", "monthly", Timing::EndOfDay, "fee", "5");
+        AccountTypeRuntime::new(p).unwrap()
+    }
+
+    #[test]
+    fn empty_terms_hash_matches_fnv_encoding() {
+        let mut h = Fnv::new();
+        for _ in 0..4 {
+            h.len(0);
+        }
+        assert_eq!(EMPTY_TERMS_HASH, h.0.max(1));
+    }
+
+    #[test]
+    fn decimal_fnv_matches_string_encoding() {
+        for value in [
+            Decimal::ZERO,
+            dec!(-0.0),
+            dec!(0.0730),
+            dec!(0.073),
+            dec!(1000000000000.00),
+            dec!(-1234567890.1234567890),
+            Decimal::MAX,
+            Decimal::MIN,
+        ] {
+            let mut a = Fnv::new();
+            a.decimal(value);
+            let mut b = Fnv::new();
+            b.str(&value.normalize().to_string());
+            assert_eq!(a.0, b.0, "mismatch for {value}");
+        }
+    }
+
+    #[test]
+    fn cached_terms_hash_stays_in_sync_and_rules_share_storage() {
+        let rt = minimal_runtime();
+        let mut acc = rt
+            .open_live(OpenParams {
+                start_date: Some(d(2027, 1, 1)),
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(acc.rules.is_none());
+        assert!(acc.supplied_schedules.is_empty());
+        assert_eq!(acc.terms_hash, EMPTY_TERMS_HASH);
+        assert_eq!(acc.terms_hash, terms_hash(&acc));
+
+        let waiver = AccountRule {
+            id: "w1".into(),
+            effective_from: d(2027, 2, 1),
+            effective_to: None,
+            recorded_on: d(2027, 1, 1),
+            action: RuleAction::Suppress {
+                kind: RuleKind::ScheduledTransaction,
+                name: "fee".into(),
+            },
+        };
+        rt.apply_changes(&mut acc, &[AccountChange::Attach(waiver)], &[])
+            .unwrap();
+        assert!(acc.rules.is_some());
+        assert_eq!(acc.terms_hash, terms_hash(&acc));
+        assert_ne!(acc.terms_hash, EMPTY_TERMS_HASH);
+
+        let mut cloned = acc.clone();
+        assert!(Arc::ptr_eq(
+            acc.rules.as_ref().unwrap(),
+            cloned.rules.as_ref().unwrap()
+        ));
+        let before_hash = acc.terms_hash;
+        rt.apply_changes(
+            &mut cloned,
+            &[AccountChange::Close {
+                id: "w1".into(),
+                effective_to: d(2027, 3, 1),
+            }],
+            &[],
+        )
+        .unwrap();
+        assert!(!Arc::ptr_eq(
+            acc.rules.as_ref().unwrap(),
+            cloned.rules.as_ref().unwrap()
+        ));
+        assert_eq!(acc.terms_hash, before_hash);
+        assert_eq!(cloned.terms_hash, terms_hash(&cloned));
+        assert_ne!(cloned.terms_hash, before_hash);
+
+        let loaded = rt.load_state(rt.save_state(&cloned).unwrap()).unwrap();
+        assert_eq!(loaded.terms_hash, cloned.terms_hash);
+        assert!(loaded.supplied_schedules.is_empty());
+
+        let json = serde_json::to_string(&cloned).unwrap();
+        let raw: Account = serde_json::from_str(&json).unwrap();
+        assert_eq!(raw.terms_hash, 0);
+        let reopened = rt.reopen(raw).unwrap();
+        assert_eq!(reopened.terms_hash, cloned.terms_hash);
+    }
 }

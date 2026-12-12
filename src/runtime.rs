@@ -44,6 +44,7 @@ pub struct Applied {
 /// [`AccountTypeRuntime::builder`] to register application functions, variables and objects.
 pub struct AccountTypeRuntime {
     product: AccountType,
+    shape_hash: u64,
     expressions: Expressions,
     pub(crate) account_expressions: AccountExpressions,
     pub(crate) rate_methods: RateMethods,
@@ -159,8 +160,10 @@ impl RuntimeBuilder {
         let expressions = Expressions::prepare_with(&self.product, product_env)?;
         let runtime_id = NEXT_RUNTIME_ID.fetch_add(1, Ordering::Relaxed);
         let plan = build_product_plan(&self.product, &expressions, runtime_id).map(Arc::new);
+        let shape_hash = self.product.shape_hash();
         Ok(AccountTypeRuntime {
             product: self.product,
+            shape_hash,
             expressions,
             account_expressions: AccountExpressions::new(
                 account_env,
@@ -212,7 +215,7 @@ impl AccountTypeRuntime {
 
     /// The account's stored rule versions, in attach order.
     pub fn rules<'a>(&self, acc: &'a Account) -> &'a [AccountRule] {
-        &acc.rules
+        acc.rules_slice()
     }
 
     /// Resolve the rules active on the given value date for an account opened by this runtime.
@@ -227,13 +230,17 @@ impl AccountTypeRuntime {
     /// A live account opened or loaded by this runtime (not one restored with serde, whose
     /// compiled plan is empty, nor one from another runtime).
     fn check_live(&self, acc: &Account) -> Result<(), Error> {
-        acc.check_product(&self.product)?;
         match &self.plan {
             Ok(plan) if plan.runtime_id != 0 && plan.runtime_id == acc.plan.runtime_id => Ok(()),
-            Ok(_) => Err(Error::new(
-                "account was not opened or loaded by this runtime: use open_live or load_state",
-            )),
-            Err(e) => Err(e.clone()),
+            _ => {
+                acc.check_product(&self.product)?;
+                match &self.plan {
+                    Ok(_) => Err(Error::new(
+                        "account was not opened or loaded by this runtime: use open_live or load_state",
+                    )),
+                    Err(e) => Err(e.clone()),
+                }
+            }
         }
     }
 
@@ -258,6 +265,7 @@ impl AccountTypeRuntime {
         live::Ctx {
             p: &self.product,
             b: &self.expressions,
+            shape_hash: self.shape_hash,
         }
     }
 
@@ -308,7 +316,7 @@ impl AccountTypeRuntime {
     /// Not a live account of this product; postings not taken yet.
     pub fn save_state(&self, acc: &Account) -> Result<AccountState, Error> {
         self.check_live(acc)?;
-        state::save(&self.product, acc)
+        state::save(&self.product, self.shape_hash, acc)
     }
 
     /// A live account from saved state. Attach per-account objects again with
@@ -320,37 +328,41 @@ impl AccountTypeRuntime {
     /// shape under the same version; lengths that don't match the product; a stored rule is
     /// invalid under this product or a schedule segment fails to evaluate.
     pub fn load_state(&self, state: AccountState) -> Result<Account, Error> {
-        let mut acc = state::load(&self.product, self.plan()?, state)?;
+        let mut acc = state::load(&self.product, self.shape_hash, self.plan()?, state)?;
         self.restore_plan(&mut acc)?;
         Ok(acc)
     }
 
     pub(crate) fn restore_plan(&self, acc: &mut Account) -> Result<(), Error> {
         let p = &self.product;
-        if acc.dated_dates.is_empty() {
+        if acc.dated_dates.is_empty() && !p.dates.is_empty() {
             acc.dated_dates.resize(p.dates.len(), None);
         }
-        if acc.supplied_schedules.is_empty() {
-            acc.supplied_schedules.resize(p.schedule_types.len(), false);
-        }
-        for (has, wants, what) in [
-            (
+        if acc.dated_dates.len() != p.dates.len() {
+            return Err(Error::new(format!(
+                "account has {} value-dated date slots but product '{}' has {}",
                 acc.dated_dates.len(),
-                p.dates.len(),
-                "value-dated date slots",
-            ),
-            (
+                p.name,
+                p.dates.len()
+            )));
+        }
+        if !acc.supplied_schedules.is_empty()
+            && acc.supplied_schedules.len() != p.schedule_types.len()
+        {
+            return Err(Error::new(format!(
+                "account has {} supplied schedule slots but product '{}' has {}",
                 acc.supplied_schedules.len(),
-                p.schedule_types.len(),
-                "supplied schedule slots",
-            ),
-        ] {
-            if has != wants {
-                return Err(Error::new(format!(
-                    "account has {has} {what} but product '{}' has {wants}",
-                    p.name
-                )));
+                p.name,
+                p.schedule_types.len()
+            )));
+        }
+        if acc.rules.is_none() && !acc.dated_dates.iter().any(Option::is_some) {
+            let plan = self.plan.as_ref().map_err(Clone::clone)?;
+            if acc.plan.runtime_id != plan.runtime_id {
+                acc.plan = plan.clone();
             }
+            acc.terms_hash = state::terms_hash(acc);
+            return Ok(());
         }
         check_load(
             &CheckCtx {
@@ -358,9 +370,10 @@ impl AccountTypeRuntime {
                 rt: self,
                 start_date: Some(acc.start_date),
             },
-            &acc.rules,
+            acc.rules_slice(),
         )?;
         acc.plan = account_plan(self, acc)?;
+        acc.terms_hash = state::terms_hash(acc);
         Ok(())
     }
 

@@ -69,3 +69,21 @@ fn a_0_2_serialised_account_reopens() {
     rt.advance(&mut acc, d(2027, 1, 6)).unwrap();
     assert_eq!(rt.position(&acc, "balance").unwrap(), dec!(1000.00));
 }
+
+#[test]
+fn a_0_2_serialised_live_account_reopens_with_valid_terms_hash() {
+    let rt = runtime();
+    let raw: Account = serde_json::from_str(include_str!("fixtures/0.2/account.json")).unwrap();
+    let mut reopened = rt.reopen(raw).unwrap();
+    let state: AccountState =
+        serde_json::from_str(include_str!("fixtures/0.2/account_state.json")).unwrap();
+    let loaded = rt.load_state(state).unwrap();
+    let old: Pending = serde_json::from_str(include_str!("fixtures/0.2/pending.json")).unwrap();
+    assert!(rt.roll(&mut reopened, &old).is_err());
+    let from_reopened = rt.pending(&reopened).unwrap();
+    let from_loaded = rt.pending(&loaded).unwrap();
+    assert_ne!(from_reopened.terms_hash, 0);
+    assert_eq!(from_reopened.terms_hash, from_loaded.terms_hash);
+    rt.roll(&mut reopened, &from_reopened).unwrap();
+    assert_eq!(reopened.open_day(), Some(d(2027, 1, 6)));
+}

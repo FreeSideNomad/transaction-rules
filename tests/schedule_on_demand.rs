@@ -10,6 +10,8 @@ fn schedules() -> Vec<Schedule> {
         (d(2025, 1, 1), Frequency::Daily, 1),
         (d(2025, 1, 3), Frequency::Daily, 3),
         (d(2025, 1, 31), Frequency::Monthly, 1),
+        (d(2024, 1, 31), Frequency::Monthly, 1),
+        (d(2024, 1, 29), Frequency::Monthly, 1),
         (d(2025, 1, 15), Frequency::Monthly, 2),
         (d(2025, 2, 10), Frequency::MonthEnd, 1),
         (d(2025, 11, 30), Frequency::MonthEnd, 1),

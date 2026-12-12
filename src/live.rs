@@ -6,7 +6,6 @@ use crate::engine::{
 use crate::expressions::Expressions;
 use crate::plan::eval_expr;
 use crate::schedule::days_from;
-use crate::state::terms_hash;
 use jiff::civil::Date;
 use rust_decimal::Decimal;
 use safe_expr::Error;
@@ -33,6 +32,7 @@ pub enum PostOutcome {
 pub(crate) struct Ctx<'a> {
     pub(crate) p: &'a AccountType,
     pub(crate) b: &'a Expressions,
+    pub(crate) shape_hash: u64,
 }
 
 /// The stored postings of a back-valuation, indexed for the re-run.
@@ -207,13 +207,16 @@ pub(crate) fn run_scheduled(
     d: Date,
     timing: Timing,
 ) -> Result<(), Error> {
-    let plan = acc.plan.clone();
+    let len = acc.plan.scheduled_for(timing).len();
+    if len == 0 {
+        return Ok(());
+    }
     let mut reposted = Vec::new();
-    for entry in &plan.scheduled {
-        if entry.timing != timing {
-            continue;
-        }
-        let tt = entry.tt;
+    for k in 0..len {
+        let (tt, sched) = {
+            let entry = &acc.plan.scheduled_for(timing)[k];
+            (entry.tt, entry.sched)
+        };
         if let Some(h) = mode
             .history
             .as_ref()
@@ -230,14 +233,14 @@ pub(crate) fn run_scheduled(
             }
             continue;
         }
-        if !entry.active.on(d) || !plan.is_due(acc, entry.sched, d) {
+        if !acc.plan.scheduled_for(timing)[k].active.on(d) || !acc.plan.is_due(acc, sched, d) {
             continue;
         }
         acc.set_frame(d, None);
-        let amount = eval_expr(c.b, &entry.expr, acc)
+        let amount = eval_expr(c.b, &acc.plan.scheduled_for(timing)[k].expr, acc)
             .and_then(|v| v.as_num())
             .map_err(|x| named(c, tt, d, x))?;
-        let amount = round_for(&plan, tt, amount);
+        let amount = round_for(&acc.plan, tt, amount);
         if !amount.is_zero() {
             post_one(c, acc, mode, tt, d, amount, true, None)?;
         }
@@ -656,24 +659,23 @@ pub struct Pending {
 pub(crate) fn pending(c: &Ctx, acc: &Account) -> Result<Pending, Error> {
     let day = open_day(acc)?;
     let next = next_day(day)?;
-    let mut probe = acc.clone();
-    let untaken = probe.transactions.len();
+    let mut probe = acc.clone_for_pending();
     advance_days(c, &mut probe, day, next)?;
     let snapshot = probe
         .snapshots
-        .iter()
+        .into_iter()
         .rev()
         .find(|(d, _)| *d == next)
-        .map(|(_, p)| p.clone())
+        .map(|(_, p)| p)
         .ok_or_else(|| Error::new("no snapshot for the next day"))?;
     Ok(Pending {
         day,
         product_version: c.p.version,
-        product_shape: c.p.shape_hash(),
-        terms_hash: terms_hash(acc),
+        product_shape: c.shape_hash,
+        terms_hash: acc.terms_hash,
         base_positions: acc.positions.clone(),
         base_sequence: acc.next_sequence,
-        postings: probe.transactions.split_off(untaken),
+        postings: probe.transactions,
         snapshot,
         positions: probe.positions,
         next_sequence: probe.next_sequence,
@@ -688,12 +690,12 @@ pub(crate) fn roll(c: &Ctx, acc: &mut Account, p: &Pending) -> Result<(), Error>
             p.day
         ));
     }
-    if p.terms_hash != terms_hash(acc) {
+    if p.terms_hash != acc.terms_hash {
         return err(format!(
             "the pending day-end for {day} was computed under other account rules"
         ));
     }
-    if p.product_version != c.p.version || p.product_shape != c.p.shape_hash() {
+    if p.product_version != c.p.version || p.product_shape != c.shape_hash {
         return err(format!(
             "the pending day-end for {day} was computed under another product version"
         ));

@@ -805,3 +805,81 @@ fn terms_hash_normalises_decimals_and_ignores_recorded_on() {
             .contains("other account rules")
     );
 }
+
+#[test]
+fn pending_is_refused_after_every_change_kind_and_kept_after_failed_batch() {
+    let mut product = fee_test_product(false);
+    product.add_property_type("margin");
+    product.add_date_type("review");
+    let rt = AccountTypeRuntime::new(product).unwrap();
+    let start = d(2027, 1, 1);
+    let mut acc = rt
+        .open_live(OpenParams {
+            start_date: Some(start),
+            properties: vec![("margin".into(), dec!(0.01).into())],
+            dates: vec![("review".into(), d(2027, 6, 1).into())],
+            ..Default::default()
+        })
+        .unwrap();
+    rt.take_postings(&mut acc);
+
+    // Failed batch must leave cached terms_hash untouched so earlier Pending still rolls.
+    let before_fail = rt.pending(&acc).unwrap();
+    assert!(
+        rt.apply_changes(
+            &mut acc,
+            &[
+                AccountChange::Attach(rule(
+                    "w1",
+                    d(2027, 2, 1),
+                    None,
+                    suppress(RuleKind::ScheduledTransaction, "monthly_fee"),
+                )),
+                AccountChange::Close {
+                    id: "missing".into(),
+                    effective_to: d(2027, 3, 1),
+                },
+            ],
+            &[],
+        )
+        .is_err()
+    );
+    let mut probe = acc.clone();
+    rt.roll(&mut probe, &before_fail).unwrap();
+
+    // Every successful change kind invalidates an earlier Pending.
+    let changes = [
+        AccountChange::Attach(rule(
+            "w1",
+            d(2027, 2, 1),
+            None,
+            suppress(RuleKind::ScheduledTransaction, "monthly_fee"),
+        )),
+        AccountChange::Close {
+            id: "w1".into(),
+            effective_to: d(2027, 3, 1),
+        },
+        AccountChange::Date {
+            name: "review".into(),
+            from: d(2027, 2, 1),
+            value: d(2027, 9, 1),
+        },
+        AccountChange::Property {
+            name: "margin".into(),
+            from: d(2027, 2, 1),
+            value: dec!(0.02),
+        },
+    ];
+    for change in changes {
+        let stale = rt.pending(&acc).unwrap();
+        rt.apply_changes(&mut acc, &[change], &[]).unwrap();
+        assert!(
+            rt.roll(&mut acc, &stale)
+                .unwrap_err()
+                .message()
+                .contains("other account rules")
+        );
+    }
+    let fresh = rt.pending(&acc).unwrap();
+    rt.roll(&mut acc, &fresh).unwrap();
+}

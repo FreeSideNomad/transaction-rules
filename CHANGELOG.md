@@ -51,23 +51,23 @@ runs against `transaction-rules = "=0.2.0"` on the Everyday Savings product from
 
 | Operation | 0.2.0 | 0.3.0 | Target |
 |---|---|---|---|
-| load_state + post + take_postings + save_state | 0.763 µs | 0.832 µs | ≤ 20 µs |
-| advance by one ordinary day | 0.469 µs | 0.453 µs | ≤ 10 µs |
-| advance over a month-end | 0.929 µs | 0.933 µs | ≤ 20 µs |
-| post_back_valued, 10 days back, 100 postings a day | 94.939 µs | 96.667 µs | ≤ 2000 µs |
-| load_state, 0 rules | 0.306 µs | 0.350 µs (+44 ns, +14.4 %) | unchanged from 0.2 *(miss)* |
-| load_state, 3 rules (cache warm) | — | 4.046 µs | < 11 µs |
-| load_state, 5 rules (cache warm) | — | 4.902 µs | < 15 µs |
-| cache miss: 3-rule load, one new expression text, less warm load | — | 1.136 µs | 5–30 µs |
-| pending, 0 rules | 0.618 µs | 0.633 µs (+2.4 %) | 0.2 comparison |
-| pending, 3 rules | — | 0.975 µs | — |
-| pending, 5 rules | — | 1.598 µs (+158.6 % vs 0.2 0-rule) | < 5 % over 0.2 *(miss)* |
-| day-end (advance one day), 0 rules, 10,000 consecutive | 0.456 µs | 0.456 µs (+0.0 ns) | rate call < 5 ns over 0.2 |
-| day-end (advance one day), 3 rules, 10,000 consecutive | — | 0.486 µs | — |
-| day-end (advance one day), 5 rules, 10,000 consecutive | — | 0.488 µs (+7.0 % vs 0.2 0-rule) | < 5 % over 0.2 *(miss)* |
-| `accountRate.<name>` over `accountType.<name>` (median of 9 × 10,000 day-ends) | — | 2.7 ns | < 50 ns |
-| roll refused on `terms_hash` (upper bound on hash), 0 / 3 / 5 rules | — | 0.037 / 0.198 / 0.512 µs | < 1 µs (5 rules) |
-| 100k accounts, 10 % with 3 rules: load + day-end + hash over 0-rule (derived) | — | 0.042 s | ≈ 0.2 s |
+| load_state + post + take_postings + save_state | 0.788 µs | 0.415 µs | ≤ 20 µs |
+| advance by one ordinary day | 0.428 µs | 0.442 µs | ≤ 10 µs |
+| advance over a month-end | 0.907 µs | 0.943 µs | ≤ 20 µs |
+| post_back_valued, 10 days back, 100 postings a day | 97.591 µs | 96.910 µs | ≤ 2000 µs |
+| load_state, 0 rules | 0.315 µs | 0.137 µs (−178 ns, −56.5 %) | unchanged from 0.2 |
+| load_state, 3 rules (cache warm) | — | 4.242 µs | < 11 µs |
+| load_state, 5 rules (cache warm) | — | 5.236 µs | < 15 µs |
+| cache miss: 3-rule load, one new expression text, less warm load | — | 1.262 µs | 5–30 µs |
+| pending, 0 rules | 0.652 µs | 0.355 µs (−45.6 %) | 0.2 comparison |
+| pending, 3 rules | — | 0.360 µs | — |
+| pending, 5 rules | — | 0.365 µs (−44.0 % vs 0.2 0-rule) | < 5 % over 0.2 |
+| day-end (advance one day), 0 rules, 10,000 consecutive | 0.476 µs | 0.461 µs (−15.0 ns) | rate call < 5 ns over 0.2 |
+| day-end (advance one day), 3 rules, 10,000 consecutive | — | 0.475 µs | — |
+| day-end (advance one day), 5 rules, 10,000 consecutive | — | 0.487 µs (+2.3 % vs 0.2 0-rule) | < 5 % over 0.2 |
+| `accountRate.<name>` over `accountType.<name>` (median of 9 × 10,000 day-ends) | — | 1.9 ns | < 50 ns |
+| roll refused on `terms_hash` (cached on `Account`), 0 / 3 / 5 rules | — | 0.030 / 0.029 / 0.029 µs | < 1 µs (5 rules) |
+| 100k accounts, 10 % with 3 rules: load + day-end + hash over 0-rule (derived) | — | 0.041 s | ≈ 0.2 s |
 
 ## 0.2.0 (2026-12-11)
 

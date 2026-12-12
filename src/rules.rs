@@ -226,11 +226,11 @@ pub(crate) fn apply_to_clone(
     for change in changes {
         let affected = match change {
             AccountChange::Attach(rule) => {
-                next.rules.push(rule.clone());
+                next.rules_mut().push(rule.clone());
                 rule.effective_from
             }
             AccountChange::Close { id, effective_to } => {
-                let rule = next.rules.iter_mut().find(|rule| rule.id == *id);
+                let rule = next.rules_mut().iter_mut().find(|rule| rule.id == *id);
                 check_close(rule.as_deref(), id, *effective_to)?;
                 rule.expect("validated close target").effective_to = Some(*effective_to);
                 *effective_to
@@ -269,11 +269,12 @@ pub(crate) fn apply_to_clone(
             rt,
             start_date: Some(start),
         },
-        &acc.rules,
-        &next.rules,
+        acc.rules_slice(),
+        next.rules_slice(),
     )?;
-    evaluate_schedule_bodies(rt, &mut next, &acc.rules)?;
+    evaluate_schedule_bodies(rt, &mut next, acc.rules_slice())?;
     next.plan = account_plan(rt, &next)?;
+    next.terms_hash = crate::state::terms_hash(&next);
     Ok((next, earliest))
 }
 
@@ -306,6 +307,9 @@ pub(crate) fn compile_account_expr(rt: &AccountTypeRuntime, src: &str) -> Result
 }
 
 pub(crate) fn check_load(c: &CheckCtx<'_>, rules: &[AccountRule]) -> Result<(), Error> {
+    if rules.is_empty() {
+        return Ok(());
+    }
     let mut ids = HashSet::new();
     let mut versions = HashMap::new();
     for rule in rules {

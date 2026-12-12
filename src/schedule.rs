@@ -155,36 +155,62 @@ impl Schedule {
     }
 
     /// Position of `d` in the repeating sequence (0 = the first date), if it is one of its dates,
-    /// ignoring the end, the repeat count and include/exclude dates.
+    /// ignoring the end, the repeat count and include/exclude dates. For a daily schedule with
+    /// interval 1 the position is computed only when the repeat count needs it (`EndRepeats`);
+    /// otherwise any due date reports 0.
+    #[inline]
     fn repeat_index(&self, d: Date) -> Option<i64> {
-        let first = self.first();
-        if d < first {
-            return None;
-        }
-        if self.interval < 1 {
-            return (d == first).then_some(0);
-        }
-        let k = match self.frequency {
-            Frequency::Daily => days_from(self.start_date, d),
-            Frequency::Monthly => {
-                let m = months_between(self.start_date, d);
-                if add_months(self.start_date, m) != Some(d) {
+        match self.frequency {
+            Frequency::Daily => {
+                if d < self.start_date {
                     return None;
                 }
-                m
+                if self.interval < 1 {
+                    return (d == self.start_date).then_some(0);
+                }
+                if self.interval == 1 {
+                    return Some(if self.end_type == EndType::EndRepeats {
+                        days_from(self.start_date, d)
+                    } else {
+                        0
+                    });
+                }
+                let k = days_from(self.start_date, d);
+                (k % self.interval == 0).then_some(k / self.interval)
+            }
+            Frequency::Monthly => {
+                if d < self.start_date {
+                    return None;
+                }
+                if self.interval < 1 {
+                    return (d == self.start_date).then_some(0);
+                }
+                if d.day() != self.start_date.day().min(d.days_in_month()) {
+                    return None;
+                }
+                let m = months_between(self.start_date, d);
+                (m % self.interval == 0).then_some(m / self.interval)
             }
             Frequency::MonthEnd => {
-                if d != d.last_of_month() {
+                if d.day() != d.days_in_month() {
                     return None;
                 }
-                months_between(first, d)
+                let first = self.start_date.last_of_month();
+                if d < first {
+                    return None;
+                }
+                if self.interval < 1 {
+                    return (d == first).then_some(0);
+                }
+                let m = months_between(first, d);
+                (m % self.interval == 0).then_some(m / self.interval)
             }
-        };
-        (k % self.interval == 0).then_some(k / self.interval)
+        }
     }
 
     /// Whether `d` is a due date, computed from the definition alone: no horizon, no cache.
     /// Inside the forecast horizon it agrees with [`get_all_dates`](Self::get_all_dates).
+    #[inline]
     pub fn is_due_on(&self, d: Date) -> bool {
         if self.exclude_dates.contains(&d) {
             return false;

@@ -668,8 +668,8 @@ pub struct Account {
     #[serde(default)]
     pub dated_dates: Vec<Option<BTreeMap<Date, Date>>>,
     /// Account rule versions, in attach order.
-    #[serde(default)]
-    pub(crate) rules: Vec<AccountRule>,
+    #[serde(default, with = "opt_arc_vec")]
+    pub(crate) rules: Option<Arc<Vec<AccountRule>>>,
     /// Schedules in effect on the start date, in [`AccountType::schedule_types`] order.
     pub schedules: Vec<Schedule>,
     /// Whether each schedule was supplied at open, by schedule index.
@@ -702,6 +702,8 @@ pub struct Account {
     pub(crate) snapshots: Vec<(Date, Vec<Decimal>)>,
     #[serde(skip)]
     pub(crate) plan: Arc<Plan>,
+    #[serde(skip)]
+    pub(crate) terms_hash: u64,
 }
 
 /// Per-evaluation values (`value_date`, `transaction.amount`), set by the engine before each eval.
@@ -769,6 +771,44 @@ impl Account {
             value_date,
             transaction_amount,
         });
+    }
+
+    #[inline]
+    pub(crate) fn rules_slice(&self) -> &[AccountRule] {
+        self.rules.as_deref().map_or(&[], Vec::as_slice)
+    }
+
+    pub(crate) fn rules_mut(&mut self) -> &mut Vec<AccountRule> {
+        Arc::make_mut(self.rules.get_or_insert_with(|| Arc::new(Vec::new())))
+    }
+
+    /// Lightweight clone for `pending`: shares rules and plan, skips snapshots and untaken
+    /// postings that day-end evaluation never reads.
+    pub(crate) fn clone_for_pending(&self) -> Self {
+        Account {
+            product: self.product.clone(),
+            start_date: self.start_date,
+            positions: self.positions.clone(),
+            properties: self.properties.clone(),
+            dated_properties: self.dated_properties.clone(),
+            dates: self.dates.clone(),
+            dated_dates: self.dated_dates.clone(),
+            rules: self.rules.clone(),
+            schedules: self.schedules.clone(),
+            supplied_schedules: Vec::new(),
+            transactions: Vec::new(),
+            instalments: Vec::new(),
+            adjusted_last: None,
+            opened: self.opened,
+            frame: self.frame.clone(),
+            extensions: self.extensions.clone(),
+            due: Vec::new(),
+            open_day: self.open_day,
+            next_sequence: self.next_sequence,
+            snapshots: Vec::new(),
+            plan: self.plan.clone(),
+            terms_hash: self.terms_hash,
+        }
     }
 }
 
@@ -963,6 +1003,29 @@ mod sparse_instalments {
     }
 }
 
+/// Serialise `Option<Arc<Vec<T>>>` as a plain JSON array, avoiding an `Arc` allocation when empty.
+mod opt_arc_vec {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use std::sync::Arc;
+
+    pub(super) fn serialize<T: Serialize, S: Serializer>(
+        v: &Option<Arc<Vec<T>>>,
+        s: S,
+    ) -> Result<S::Ok, S::Error> {
+        match v {
+            Some(items) => items.as_slice().serialize(s),
+            None => (&[] as &[T]).serialize(s),
+        }
+    }
+
+    pub(super) fn deserialize<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
+        d: D,
+    ) -> Result<Option<Arc<Vec<T>>>, D::Error> {
+        let items = Vec::<T>::deserialize(d)?;
+        Ok((!items.is_empty()).then(|| Arc::new(items)))
+    }
+}
+
 impl Account {
     /// Check the parameters and evaluate the start-date schedules.
     pub(crate) fn open_base(rt: &AccountTypeRuntime, params: OpenParams) -> Result<Account, Error> {
@@ -1028,9 +1091,9 @@ impl Account {
             dated_properties,
             dates,
             dated_dates,
-            rules: params.rules,
+            rules: (!params.rules.is_empty()).then(|| Arc::new(params.rules)),
             schedules: Vec::new(),
-            supplied_schedules: vec![false; p.schedule_types.len()],
+            supplied_schedules: Vec::new(),
             transactions: Vec::new(),
             instalments: Vec::new(),
             adjusted_last: None,
@@ -1045,6 +1108,7 @@ impl Account {
             extensions: Extensions::default(),
             due: Vec::new(),
             plan,
+            terms_hash: 0,
         };
 
         // schedules: expressions evaluated with value_date = account start
@@ -1053,6 +1117,9 @@ impl Account {
             let schedule =
                 if let Some((_, given)) = params.schedules.iter().find(|(n, _)| n == &s.name) {
                     check_interval(&s.name, given.interval)?;
+                    if acc.supplied_schedules.is_empty() {
+                        acc.supplied_schedules.resize(p.schedule_types.len(), false);
+                    }
                     acc.supplied_schedules[i] = true;
                     given.clone()
                 } else {
@@ -1062,6 +1129,7 @@ impl Account {
         }
         evaluate_schedule_bodies(rt, &mut acc, &[])?;
         acc.plan = account_plan(rt, &acc)?;
+        acc.terms_hash = crate::state::terms_hash(&acc);
         Ok(acc)
     }
 
@@ -1075,7 +1143,7 @@ impl Account {
             dated_properties: s.dated_properties,
             dates: s.dates,
             dated_dates: s.dated_dates,
-            rules: s.rules,
+            rules: (!s.rules.is_empty()).then(|| Arc::new(s.rules)),
             schedules: s.schedules,
             supplied_schedules: s.supplied_schedules,
             transactions: Vec::new(),
@@ -1092,6 +1160,7 @@ impl Account {
             extensions: Extensions::default(),
             due: Vec::new(),
             plan,
+            terms_hash: 0,
         }
     }
 
@@ -1404,9 +1473,9 @@ fn run_scheduled(
     timing: Timing,
 ) -> Result<(), Error> {
     let off = acc.offset(value_date);
-    for k in 0..acc.plan.scheduled.len() {
-        let entry = &acc.plan.scheduled[k];
-        if entry.timing != timing || !entry.active.on(value_date) {
+    for k in 0..acc.plan.scheduled_for(timing).len() {
+        let entry = &acc.plan.scheduled_for(timing)[k];
+        if !entry.active.on(value_date) {
             continue;
         }
         if !acc.due[entry.due_slot].get(off).copied().unwrap_or(false) {
