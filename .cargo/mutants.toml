@@ -12,17 +12,17 @@ exclude_re = [
     'replace < with <= in Schedule::due_flags',
     # brentq (a port of scipy's algorithm, pinned on 11 functions in solver_tests):
     # exact float ties in the convergence and step-size tests...
-    'solver\.rs:255:.*replace < with <= in brentq',
-    'solver\.rs:258:.*replace (&& with \|\||> with >=|< with <=) in brentq',
-    'solver\.rs:279:.*replace > with >= in brentq',
+    'solver\.rs:293:.*replace < with <= in brentq',
+    'solver\.rs:296:.*replace (&& with \|\||> with >=|< with <=) in brentq',
+    'solver\.rs:317:.*replace > with >= in brentq',
     # ...the interpolation safeguard: a rejected step falls back to bisection, same root...
-    'solver\.rs:266:.*replace (< with <=|- with \+|- with /) in brentq',
+    'solver\.rs:304:.*replace (< with <=|- with \+|- with /) in brentq',
     # ...and `sbis > 0` is never reached with sbis == 0 (that returns at the convergence test).
-    'solver\.rs:281:.*replace > with >= in brentq',
+    'solver\.rs:319:.*replace > with >= in brentq',
     # ExceptOne(p) is a no-alloc specialisation of Except(vec![p]); Activity::on agrees on every date.
-    "plan\\.rs:359:.*delete match arm \\[only\\] in RuleSlots<'a>::posting_entries",
+    "plan\\.rs:376:.*delete match arm \\[only\\] in RuleSlots<'a>::posting_entries",
     # covered_by early-exit on sorted periods: continuing past a match or gap cannot change the result.
-    'rules\.rs:717:.*replace \|\| with && in covered_by',
-    # StackBuf is private to Fnv::decimal; a normalised Decimal formats to at most 31 bytes (< 64).
-    'state\.rs:105:.*replace > with (==|>=) in Fnv::decimal::.*::write_str',
+    'rules\.rs:741:.*replace \|\| with && in covered_by',
+    # resize(len, None) when slots.len() == len is a no-op, so `<` and `<=` agree on every length.
+    'account\.rs:(312|320):.*replace < with <= in AccountCore::dated_(properties|dates)_mut',
 ]

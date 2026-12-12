@@ -204,12 +204,33 @@ fn r1_4_build_checks_duplicates_u16_limits_and_eager_plan() {
         Error::InvalidProduct(_)
     ));
 
+    let mut max_pos = AccountType::new("p");
+    max_pos.positions = (0..usize::from(u16::MAX))
+        .map(|i| format!("p{i}"))
+        .collect();
+    AccountTypeRuntime::new(max_pos).unwrap();
+
     let mut too_many = AccountType::new("p");
     too_many.positions = (0..=usize::from(u16::MAX))
         .map(|i| format!("p{i}"))
         .collect();
     assert!(matches!(
         AccountTypeRuntime::new(too_many).unwrap_err(),
+        Error::InvalidProduct(_)
+    ));
+
+    let mut max_tx = AccountType::new("p");
+    max_tx.transaction_types = (0..usize::from(u16::MAX))
+        .map(|i| TransactionType::new(&format!("t{i}"), false))
+        .collect();
+    AccountTypeRuntime::new(max_tx).unwrap();
+
+    let mut too_many_tx = AccountType::new("p");
+    too_many_tx.transaction_types = (0..=usize::from(u16::MAX))
+        .map(|i| TransactionType::new(&format!("t{i}"), false))
+        .collect();
+    assert!(matches!(
+        AccountTypeRuntime::new(too_many_tx).unwrap_err(),
         Error::InvalidProduct(_)
     ));
 
@@ -245,7 +266,11 @@ fn r9_4_and_r3_10a_hardening_serde_fee_snapshots_history_and_cancelled_schedules
         )
         .unwrap();
     let mut json: serde_json::Value = serde_json::to_value(&acc).unwrap();
-    json["instalments"] = serde_json::json!([[10_000_000_000u64, "1", false]]);
+    let max_offset = HORIZON_YEARS as usize * 366 + 2;
+    json["instalments"] = serde_json::json!([[max_offset, "1", false]]);
+    let ok_bound: ForecastAccount = serde_json::from_value(json.clone()).unwrap();
+    assert!(ok_bound.transactions().is_empty());
+    json["instalments"] = serde_json::json!([[max_offset + 1, "1", false]]);
     assert!(serde_json::from_value::<ForecastAccount>(json.clone()).is_err());
     json["instalments"] = serde_json::json!([[usize::MAX, "1", false]]);
     assert!(serde_json::from_value::<ForecastAccount>(json).is_err());
@@ -697,12 +722,40 @@ fn r2_6a_replaced_environment_survives_reserved_account_rate_check() {
         .unwrap_err();
     assert!(matches!(same_cb, Error::InvalidProduct(_)));
 
-    let later_cb = AccountTypeRuntime::builder(p)
+    let later_cb = AccountTypeRuntime::builder(p.clone())
         .environment(|env| *env = safe_expr::Environment::new())
         .variable("accountRate", |_| Ok(safe_expr::Value::Num(dec!(1))))
         .build()
         .unwrap_err();
     assert!(matches!(later_cb, Error::InvalidProduct(_)));
+
+    // An `accountRate` Namespace without bare identifier support must still be rejected,
+    // both directly and after replacing `*env`.
+    struct DummyRateNs;
+    impl Namespace<AccountCore> for DummyRateNs {
+        fn root(&self) -> &str {
+            "accountRate"
+        }
+        fn field(&self, rest: &[&str]) -> Option<safe_expr::Reader<AccountCore>> {
+            (rest == ["x"]).then(|| {
+                std::sync::Arc::new(|_: &AccountCore| Ok(safe_expr::Value::Num(dec!(1))))
+                    as safe_expr::Reader<AccountCore>
+            })
+        }
+    }
+
+    let ns_err = AccountTypeRuntime::builder(p.clone())
+        .namespace(DummyRateNs)
+        .build()
+        .unwrap_err();
+    assert!(matches!(ns_err, Error::InvalidProduct(_)));
+
+    let env_then_ns_err = AccountTypeRuntime::builder(p)
+        .environment(|env| *env = safe_expr::Environment::new())
+        .namespace(DummyRateNs)
+        .build()
+        .unwrap_err();
+    assert!(matches!(env_then_ns_err, Error::InvalidProduct(_)));
 }
 
 #[test]
@@ -770,6 +823,29 @@ fn r2_4a_forecast_horizon_parity_with_and_without_rules_and_schedule_mutations()
     assert!(s.is_due(extra));
     s.interval = 2;
     assert!(!s.is_due(d(2025, 2, 1)));
+
+    // Simple daily NoEnd continues past the 50-year horizon, while EndRepeats stops at last_date().
+    let mut daily_no_end = Schedule::new(d(2025, 1, 1), EndType::NoEnd, Frequency::Daily, 1);
+    assert!(daily_no_end.is_due(d(2075, 1, 2)));
+    let mut daily_repeats = Schedule::new(d(2025, 1, 1), EndType::EndRepeats, Frequency::Daily, 1);
+    daily_repeats.number_of_repeats = 1_000_000;
+    assert!(!daily_repeats.is_due(d(2075, 1, 2)));
+
+    // Loading state with [null] dated_properties / dated_dates collapses to None so terms_hash matches open.
+    let mut p_nulls = AccountType::new("collapse_nulls");
+    p_nulls.add_position_type("balance");
+    p_nulls.add_property_type("margin");
+    p_nulls.add_date_type("maturity");
+    let null_rt = AccountTypeRuntime::new(p_nulls).unwrap();
+    let fresh = null_rt
+        .open_live(OpenParams::new(d(2027, 1, 1)).with_property("margin", dec!(0.05)))
+        .unwrap();
+    let pend = null_rt.pending(&fresh).unwrap();
+    let mut state = null_rt.save_state(&fresh).unwrap();
+    state.dated_properties = vec![None];
+    state.dated_dates = vec![None];
+    let mut loaded = null_rt.load_state(state).unwrap();
+    null_rt.roll(&mut loaded, &pend).unwrap();
 }
 
 #[test]
@@ -785,8 +861,15 @@ fn partial_eq_and_eq_on_public_types() {
     };
     assert_eq!(ext, ext.clone());
 
-    let cal = Calendar::new("uk", true);
+    let mut cal = Calendar::new("uk", true);
     assert_eq!(cal, cal.clone());
+    assert_ne!(cal, Calendar::new("us", true));
+    assert_ne!(cal, Calendar::new("uk", false));
+    let mut cal_hol = cal.clone();
+    cal.add("New Year", d1);
+    assert_ne!(cal, cal_hol);
+    cal_hol.add("New Year", d1);
+    assert_eq!(cal, cal_hol);
 
     let sched = Schedule::new(d1, EndType::NoEnd, Frequency::Daily, 1);
     assert_eq!(sched, sched.clone());

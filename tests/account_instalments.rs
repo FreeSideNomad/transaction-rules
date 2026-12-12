@@ -435,8 +435,21 @@ fn r7_10_all_fixed_slots_accept_zero_balance_and_refuse_nonzero() {
     assert_eq!(all_fixed_ok.last_payment, solved.last_payment);
     assert!(all_fixed_ok.balance.abs() < dec!(0.01));
 
-    // If the fixed amounts leave >= 0.01 balance, solving fails with UnsolvablePayment naming balance.
-    rt.fix_instalment(&mut acc, last_slot, dec!(100)).unwrap();
+    // Solving leaves user-fixed earlier slots intact without disturbing adjusted_last on the last slot.
+    let mut adj_keep = open(&rt);
+    let adj_solved = rt.calculate_payment(&mut adj_keep, true).unwrap();
+    assert_ne!(adj_solved.last_payment, adj_solved.payment);
+    rt.fix_instalment(&mut adj_keep, month(1), dec!(500))
+        .unwrap();
+    rt.apply_calculated_instalment(&mut adj_keep, dec!(1234))
+        .unwrap();
+    let inst = rt.instalments(&adj_keep);
+    assert_eq!(inst.first().unwrap().1, dec!(500));
+    assert_eq!(inst.last().unwrap().1, adj_solved.last_payment);
+
+    // If the fixed amounts leave >= 0.01 balance (exact 0.01 boundary), solving fails with UnsolvablePayment naming balance.
+    rt.fix_instalment(&mut acc, last_slot, solved.last_payment - dec!(0.01))
+        .unwrap();
     let before_err = serde_json::to_string(&acc).unwrap();
     let err = rt
         .calculate_payment_from(&mut acc, before_last, false)

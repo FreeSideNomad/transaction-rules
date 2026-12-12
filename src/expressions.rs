@@ -187,6 +187,9 @@ mod tests {
                 "unexpected literal for {bad:?}"
             );
         }
+        let exact_max = format!("{}42", " ".repeat(8190));
+        assert_eq!(exact_max.len(), 8192);
+        assert_eq!(AccountExpressions::literal(&exact_max), Some(dec!(42)));
         let long = format!("{}42", " ".repeat(8191));
         assert!(long.len() > 8192);
         assert_eq!(AccountExpressions::literal(&long), None);

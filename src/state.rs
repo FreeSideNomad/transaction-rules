@@ -466,6 +466,7 @@ mod tests {
         assert!(acc.core.supplied_schedules.is_empty());
         assert_eq!(acc.terms_hash, EMPTY_TERMS_HASH);
         assert_eq!(acc.terms_hash, terms_hash(&acc));
+        assert_eq!(acc.bench_terms_hash(), acc.terms_hash);
 
         let waiver = AccountRule {
             id: "w1".into(),
