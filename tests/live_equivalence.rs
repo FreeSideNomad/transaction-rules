@@ -106,8 +106,8 @@ fn run(seed: u64, max_cents: u64, low: bool) -> (usize, usize) {
 
 #[test]
 fn live_processing_equals_a_forecast_with_the_same_external_transactions() {
-    for seed in 1..=25 {
-        run(seed * 0x9E37_79B9_7F4A_7C15, 5_000_000, false);
+    for seed in 1..=25u64 {
+        run(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15), 5_000_000, false);
     }
 }
 
@@ -115,8 +115,8 @@ fn live_processing_equals_a_forecast_with_the_same_external_transactions() {
 #[test]
 fn live_equals_forecast_with_small_balances_rejections_and_fees() {
     let (mut rejected, mut fees) = (0, 0);
-    for seed in 1..=25 {
-        let (r, f) = run(seed * 0x2545_F491_4F6C_DD1D, 100_000, true);
+    for seed in 1..=25u64 {
+        let (r, f) = run(seed.wrapping_mul(0x2545_F491_4F6C_DD1D), 100_000, true);
         rejected += r;
         fees += f;
     }
