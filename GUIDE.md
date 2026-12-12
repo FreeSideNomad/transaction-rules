@@ -22,9 +22,15 @@ A **runtime** ([`AccountTypeRuntime`](crate::AccountTypeRuntime)) is a product w
 compiled, plus whatever functions and objects the application registers. Building one checks every
 name in every formula, so a typo fails here and not in the middle of a forecast.
 
-An **account** ([`Account`](crate::Account)) holds one customer's parameters, positions, schedules
-and posted transactions behind read-only getters (`start_date()`, `positions()`, `transactions()`,
-...). Open accounts, forecast them and solve their payments through the runtime of the product that
+An **account** comes in two types over a shared [`AccountCore`](crate::AccountCore) expression
+context: a [`ForecastAccount`](crate::ForecastAccount) (opened with
+[`open`](crate::AccountTypeRuntime::open)) for forecasts and payment solving, and a
+[`LiveAccount`](crate::LiveAccount) (opened with
+[`open_live`](crate::AccountTypeRuntime::open_live) or loaded via
+[`load_state`](crate::AccountTypeRuntime::load_state)) for day-by-day live processing. Both
+dereference to `AccountCore` and expose one customer's parameters, positions, schedules and posted
+transactions behind read-only getters (`start_date()`, `positions()`, `transactions()`, ...). Open
+accounts, forecast or advance them and solve their payments through the runtime of the product that
 opened them.
 
 ## Formulas
@@ -154,7 +160,7 @@ The account keeps the solved instalments; its positions are reset, ready to fore
 instalments on or after a given date while keeping earlier slots fixed (and leaves the account
 unchanged on error); [`instalments`](crate::AccountTypeRuntime::instalments) returns the current
 payment dates and amounts. Instalments can also be set directly with
-[`Account::apply_calculated_instalment`](crate::Account::apply_calculated_instalment).
+[`AccountTypeRuntime::apply_calculated_instalment`](crate::AccountTypeRuntime::apply_calculated_instalment).
 
 ## Products as JSON
 
@@ -188,15 +194,21 @@ assert_eq!(runtime.calculate_payment(&mut account, false)?.payment, Decimal::new
 
 ## Saving and loading accounts
 
-An account serialises with serde too: parameters, positions, schedules, posted transactions and
-instalment amounts. Working state the engine derives (due dates, compiled lookups) is not saved, so
-a loaded account must go through [`reopen`](crate::AccountTypeRuntime::reopen) before it is
-forecast or solved. Per-account objects ([`Account::insert_extension`](crate::Account::insert_extension))
-are not saved either; attach them again after loading.
+A [`ForecastAccount`](crate::ForecastAccount) serialises with serde too: parameters, positions,
+schedules, posted transactions and instalment amounts. Working state the engine derives (due dates,
+compiled lookups) is not saved, so a loaded forecast account must go through
+[`reopen`](crate::AccountTypeRuntime::reopen) before it is forecast or solved. For live accounts,
+prefer [`save_state`](crate::AccountTypeRuntime::save_state) and
+[`load_state`](crate::AccountTypeRuntime::load_state); a directly deserialised
+[`LiveAccount`](crate::LiveAccount) (including a 0.2 live `Account` JSON) can be restored with
+[`reopen_live`](crate::AccountTypeRuntime::reopen_live). Per-account objects
+([`ForecastAccount::insert_extension`](crate::ForecastAccount::insert_extension) /
+[`LiveAccount::insert_extension`](crate::LiveAccount::insert_extension)) are not saved either;
+attach them again after loading.
 
 An account records the name of the product that opened it. Every runtime method rejects an account
-from another product, and `reopen` rejects one whose product has since gained or lost positions,
-properties, dates, schedules or transaction types.
+from another product, and `reopen` / `reopen_live` rejects one whose product has since gained or
+lost positions, properties, dates, schedules or transaction types.
 
 ```rust
 # use transaction_rules::*;
@@ -212,7 +224,7 @@ properties, dates, schedules or transaction types.
 runtime.calculate_payment(&mut account, true)?;
 let saved = serde_json::to_string(&account).unwrap();
 
-let mut loaded: Account = serde_json::from_str(&saved).unwrap();
+let mut loaded: ForecastAccount = serde_json::from_str(&saved).unwrap();
 assert!(runtime.forecast(&mut loaded, date(2055, 1, 15)).is_err()); // not reopened
 let mut loaded = runtime.reopen(loaded)?;
 runtime.forecast(&mut loaded, date(2055, 1, 15))?;

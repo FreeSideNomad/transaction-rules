@@ -10,7 +10,7 @@ fn rt() -> AccountTypeRuntime {
     AccountTypeRuntime::new(mortgage_test_product()).unwrap()
 }
 
-fn open(rt: &AccountTypeRuntime) -> Account {
+fn open(rt: &AccountTypeRuntime) -> ForecastAccount {
     let mut acc = rt
         .open(OpenParams {
             start_date: Some(d(2025, 1, 15)),
@@ -36,17 +36,17 @@ fn month(n: i32) -> Date {
         .unwrap()
 }
 
-fn payments(rt: &AccountTypeRuntime, acc: &Account) -> BTreeMap<Date, Decimal> {
+fn payments(rt: &AccountTypeRuntime, acc: &ForecastAccount) -> BTreeMap<Date, Decimal> {
     rt.instalments(acc).into_iter().collect()
 }
 
-fn paid_off(rt: &AccountTypeRuntime, acc: &mut Account, end: Date) {
+fn paid_off(rt: &AccountTypeRuntime, acc: &mut ForecastAccount, end: Date) {
     rt.forecast(acc, end).unwrap();
     assert!(rt.position(acc, "principal").unwrap() <= dec!(0));
 }
 
 /// The principal just before the instalment on `end` is still owed (the loan is not repaid early).
-fn owed_before(rt: &AccountTypeRuntime, acc: &mut Account, end: Date) {
+fn owed_before(rt: &AccountTypeRuntime, acc: &mut ForecastAccount, end: Date) {
     rt.forecast(acc, end.yesterday().unwrap()).unwrap();
     assert!(rt.position(acc, "principal").unwrap() > dec!(0));
 }
@@ -71,7 +71,8 @@ fn calculate_payment_from_keeps_earlier_slots() {
     let rt = rt();
     let mut acc = open(&rt);
     let level = payments(&rt, &acc)[&month(1)];
-    acc.apply_calculated_instalment(dec!(1000));
+    rt.apply_calculated_instalment(&mut acc, dec!(1000))
+        .unwrap();
     let solved = rt
         .calculate_payment_from(&mut acc, month(13), false)
         .unwrap();

@@ -9,7 +9,7 @@
 //! let mut acc = product.open(params)?;
 //! let solved = product.calculate_payment(&mut acc, true)?;
 //! ```
-use crate::account::{Account, OpenParams};
+use crate::account::{AccountCore, ForecastAccount, LiveAccount, OpenParams};
 use crate::expressions::{AccountExpressions, Expressions};
 use crate::forecast;
 use crate::live::{self, Pending, PostOutcome};
@@ -30,7 +30,52 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-type Registration = Box<dyn FnOnce(&mut Environment<Account>)>;
+type Registration = Box<dyn FnOnce(&mut Environment<AccountCore>)>;
+
+mod sealed {
+    use super::*;
+
+    pub trait Sealed {
+        fn apply_changes(
+            &mut self,
+            rt: &AccountTypeRuntime,
+            changes: &[AccountChange],
+            history: &[Transaction],
+        ) -> Result<Applied, Error>;
+    }
+}
+
+/// An account that accepts [`AccountChange`] batches via [`AccountTypeRuntime::apply_changes`].
+///
+/// Implemented for [`LiveAccount`] and [`ForecastAccount`]. Sealed: cannot be implemented outside
+/// this crate.
+pub trait ChangeableAccount: sealed::Sealed {}
+
+impl sealed::Sealed for LiveAccount {
+    fn apply_changes(
+        &mut self,
+        rt: &AccountTypeRuntime,
+        changes: &[AccountChange],
+        history: &[Transaction],
+    ) -> Result<Applied, Error> {
+        rt.apply_changes_live(self, changes, history)
+    }
+}
+
+impl ChangeableAccount for LiveAccount {}
+
+impl sealed::Sealed for ForecastAccount {
+    fn apply_changes(
+        &mut self,
+        rt: &AccountTypeRuntime,
+        changes: &[AccountChange],
+        _history: &[Transaction],
+    ) -> Result<Applied, Error> {
+        rt.apply_changes_forecast(self, changes)
+    }
+}
+
+impl ChangeableAccount for ForecastAccount {}
 
 /// The result of applying an account change batch.
 #[derive(Debug, Clone, Copy)]
@@ -89,7 +134,7 @@ impl RuntimeBuilder {
     /// A top-level variable computed from the account, e.g. `basis`.
     pub fn variable<F>(mut self, name: &str, f: F) -> Self
     where
-        F: Fn(&Account) -> Result<Value, Error> + Send + Sync + 'static,
+        F: Fn(&AccountCore) -> Result<Value, Error> + Send + Sync + 'static,
     {
         let name = name.to_string();
         self.registrations.push(Box::new(move |env| {
@@ -101,7 +146,7 @@ impl RuntimeBuilder {
     /// An object namespace, e.g. `calendar.is_business_day(d)` or a per-account `customer`.
     /// Registering a built-in root (`account`, ...) replaces it.
     /// The root `accountRate` is reserved for account rate tables.
-    pub fn namespace<N: Namespace<Account> + 'static>(mut self, ns: N) -> Self {
+    pub fn namespace<N: Namespace<AccountCore> + 'static>(mut self, ns: N) -> Self {
         if ns.root() == ACCOUNT_RATE_ROOT {
             self.reserved_account_rate = true;
             return self;
@@ -122,7 +167,7 @@ impl RuntimeBuilder {
     }
 
     /// Full control over the environment, for anything not covered above.
-    pub fn environment<F: FnOnce(&mut Environment<Account>) + 'static>(mut self, f: F) -> Self {
+    pub fn environment<F: FnOnce(&mut Environment<AccountCore>) + 'static>(mut self, f: F) -> Self {
         self.registrations.push(Box::new(f));
         self
     }
@@ -218,12 +263,12 @@ impl AccountTypeRuntime {
     }
 
     /// The account's stored rule versions, in attach order.
-    pub fn rules<'a>(&self, acc: &'a Account) -> &'a [AccountRule] {
+    pub fn rules<'a>(&self, acc: &'a AccountCore) -> &'a [AccountRule] {
         acc.rules_slice()
     }
 
     /// Resolve the rules active on the given value date for an account opened by this runtime.
-    pub fn resolved_on(&self, acc: &Account, d: Date) -> Resolved {
+    pub fn resolved_on(&self, acc: &AccountCore, d: Date) -> Resolved {
         acc.plan.resolved_on(&self.product, d)
     }
 
@@ -233,11 +278,13 @@ impl AccountTypeRuntime {
 
     /// A live account opened or loaded by this runtime (not one restored with serde, whose
     /// compiled plan is empty, nor one from another runtime).
-    fn check_live(&self, acc: &Account) -> Result<(), Error> {
+    fn check_live(&self, acc: &LiveAccount) -> Result<(), Error> {
         match &self.plan {
-            Ok(plan) if plan.runtime_id != 0 && plan.runtime_id == acc.plan.runtime_id => Ok(()),
+            Ok(plan) if plan.runtime_id != 0 && plan.runtime_id == acc.core.plan.runtime_id => {
+                Ok(())
+            }
             _ => {
-                acc.check_product(&self.product)?;
+                acc.core.check_product(&self.product)?;
                 match &self.plan {
                     Ok(_) => Err(Error::new(
                         "account was not opened or loaded by this runtime: use open_live or load_state",
@@ -273,8 +320,8 @@ impl AccountTypeRuntime {
         }
     }
 
-    fn open_base(&self, params: OpenParams) -> Result<Account, Error> {
-        Account::open_base(self, params)
+    fn open_base(&self, params: OpenParams) -> Result<AccountCore, Error> {
+        AccountCore::open_base(self, params)
     }
 
     /// Open a live account: its open day is its start date, and start-of-day processing for it
@@ -283,9 +330,9 @@ impl AccountTypeRuntime {
     /// # Errors
     ///
     /// As [`open`](Self::open); the product has an instalment (live accounts don't support them).
-    pub fn open_live(&self, params: OpenParams) -> Result<Account, Error> {
-        let acc = self.open_base(params)?;
-        live::open_live(&self.ctx(), acc)
+    pub fn open_live(&self, params: OpenParams) -> Result<LiveAccount, Error> {
+        let core = self.open_base(params)?;
+        live::open_live(&self.ctx(), core)
     }
 
     /// Run end-of-day for the open day, then each following day, until `to` is the open day.
@@ -293,9 +340,9 @@ impl AccountTypeRuntime {
     ///
     /// # Errors
     ///
-    /// Not a live account of this product; `to` is before the open day; a formula fails (the
+    /// Not a live account of this runtime; `to` is before the open day; a formula fails (the
     /// account is then unchanged).
-    pub fn advance(&self, acc: &mut Account, to: Date) -> Result<(), Error> {
+    pub fn advance(&self, acc: &mut LiveAccount, to: Date) -> Result<(), Error> {
         self.check_live(acc)?;
         live::advance(&self.ctx(), acc, to)
     }
@@ -305,9 +352,13 @@ impl AccountTypeRuntime {
     ///
     /// # Errors
     ///
-    /// Not a live account of this product; the value date isn't the open day; an unknown
+    /// Not a live account of this runtime; the value date isn't the open day; an unknown
     /// transaction type; a formula fails.
-    pub fn post(&self, acc: &mut Account, tx: &ExternalTransaction) -> Result<PostOutcome, Error> {
+    pub fn post(
+        &self,
+        acc: &mut LiveAccount,
+        tx: &ExternalTransaction,
+    ) -> Result<PostOutcome, Error> {
         self.check_live(acc)?;
         self.check_external(tx)?;
         live::post(&self.ctx(), acc, tx)
@@ -317,14 +368,14 @@ impl AccountTypeRuntime {
     ///
     /// # Errors
     ///
-    /// Not a live account of this product; postings not taken yet.
-    pub fn save_state(&self, acc: &Account) -> Result<AccountState, Error> {
+    /// Not a live account of this runtime; postings not taken yet.
+    pub fn save_state(&self, acc: &LiveAccount) -> Result<AccountState, Error> {
         self.check_live(acc)?;
         state::save(&self.product, self.shape_hash, acc)
     }
 
     /// A live account from saved state. Attach per-account objects again with
-    /// [`Account::insert_extension`].
+    /// [`LiveAccount::insert_extension`].
     ///
     /// # Errors
     ///
@@ -332,13 +383,28 @@ impl AccountTypeRuntime {
     /// shape under the same version; lengths that don't match the product; a stored schedule uses
     /// an unsupported business-day adjustment; a stored rule is invalid under this product or a
     /// schedule segment fails to evaluate.
-    pub fn load_state(&self, state: AccountState) -> Result<Account, Error> {
+    pub fn load_state(&self, state: AccountState) -> Result<LiveAccount, Error> {
         let mut acc = state::load(&self.product, self.shape_hash, self.plan()?, state)?;
-        self.restore_plan(&mut acc)?;
+        self.restore_plan(&mut acc.core)?;
+        acc.terms_hash = state::terms_hash(&acc.core);
         Ok(acc)
     }
 
-    pub(crate) fn restore_plan(&self, acc: &mut Account) -> Result<(), Error> {
+    /// Make a directly deserialised [`LiveAccount`] (including a 0.2 directly serialised live
+    /// `Account` JSON) usable again by rebuilding its runtime plan and terms hash. Prefer
+    /// [`save_state`](Self::save_state) and [`load_state`](Self::load_state) for new persistence.
+    ///
+    /// # Errors
+    ///
+    /// The product has an instalment; the account belongs to another product or a version of this
+    /// product with a different shape; a snapshot has the wrong number of positions; the open day
+    /// is before the start date; a stored schedule uses an unsupported business-day adjustment; a
+    /// stored rule is invalid; a schedule segment fails to evaluate.
+    pub fn reopen_live(&self, acc: LiveAccount) -> Result<LiveAccount, Error> {
+        LiveAccount::reopen_live(self, acc)
+    }
+
+    pub(crate) fn restore_plan(&self, acc: &mut AccountCore) -> Result<(), Error> {
         let p = &self.product;
         if acc.dated_dates().is_empty() && !p.dates.is_empty() {
             acc.dated_dates_mut().resize(p.dates.len(), None);
@@ -369,7 +435,6 @@ impl AccountTypeRuntime {
             if acc.plan.runtime_id != plan.runtime_id {
                 acc.plan = plan.clone();
             }
-            acc.terms_hash = state::terms_hash(acc);
             return Ok(());
         }
         check_load(
@@ -382,7 +447,6 @@ impl AccountTypeRuntime {
             acc.rules_slice(),
         )?;
         acc.plan = account_plan(self, acc)?;
-        acc.terms_hash = state::terms_hash(acc);
         Ok(())
     }
 
@@ -395,12 +459,12 @@ impl AccountTypeRuntime {
     ///
     /// # Errors
     ///
-    /// Not a live account of this product; postings of an earlier call not taken yet; the value
+    /// Not a live account of this runtime; postings of an earlier call not taken yet; the value
     /// date is not before the open day, is before the start date or is too far back; a `history`
     /// posting is outside the re-run or of an unknown type; a formula fails.
     pub fn post_back_valued(
         &self,
-        acc: &mut Account,
+        acc: &mut LiveAccount,
         tx: &ExternalTransaction,
         history: &[Transaction],
     ) -> Result<PostOutcome, Error> {
@@ -409,45 +473,58 @@ impl AccountTypeRuntime {
         live::post_back_valued(&self.ctx(), acc, tx, history)
     }
 
-    /// Apply a batch of changes atomically to a live or forecast account.
+    /// Apply a batch of changes atomically to a [`LiveAccount`] or [`ForecastAccount`].
     ///
-    /// On a forecast account the batch is recorded; with an instalment, the payments on or after
-    /// the batch's earliest affected date are re-solved (returned in [`Applied::solved`]), unless
-    /// that date is after the maturity and the last instalment.
+    /// On a [`ForecastAccount`] the batch is recorded (`history` is ignored); with an instalment,
+    /// the payments on or after the batch's earliest affected date are re-solved (returned in
+    /// [`Applied::solved`]), unless that date is after the maturity and the last instalment.
     ///
-    /// A batch effective before the open day recomputes from its earliest affected date
-    /// through the open day, excluding that day's end-of-day processing. Supply every stored
-    /// posting from the earliest affected date through the open day, including adjustments.
-    /// Resulting adjustments are available through [`take_postings`](Self::take_postings).
-    /// A batch effective on or after the open day applies to subsequent processing and
-    /// ignores `history`. An empty batch leaves the account as it was.
+    /// On a [`LiveAccount`], a batch effective before the open day recomputes from its earliest
+    /// affected date through the open day, excluding that day's end-of-day processing. Supply
+    /// every stored posting from the earliest affected date through the open day, including
+    /// adjustments. Resulting adjustments are available through
+    /// [`take_postings`](Self::take_postings). A batch effective on or after the open day applies
+    /// to subsequent processing and ignores `history`. An empty batch leaves the account as it
+    /// was.
     ///
     /// # Errors
     ///
-    /// The account is not live or belongs to another runtime, earlier postings have not
-    /// been taken, the batch is invalid, or recomputation fails or requires a missing
-    /// snapshot; on a forecast account, the loan cannot be repaid by its maturity with the
-    /// instalments on or after the affected date, or the re-solve fails. Any error leaves the
-    /// account unchanged.
-    pub fn apply_changes(
+    /// The account belongs to another product or runtime or must be reopened, earlier postings
+    /// have not been taken on a live account, the batch is invalid, or recomputation fails or
+    /// requires a missing snapshot; on a forecast account, the loan cannot be repaid by its
+    /// maturity with the instalments on or after the affected date, or the re-solve fails. Any
+    /// error leaves the account unchanged.
+    pub fn apply_changes<A: ChangeableAccount>(
         &self,
-        acc: &mut Account,
+        acc: &mut A,
         changes: &[AccountChange],
         history: &[Transaction],
     ) -> Result<Applied, Error> {
-        if acc.open_day().is_none() {
-            return self.apply_changes_forecast(acc, changes);
-        }
+        acc.apply_changes(self, changes, history)
+    }
+
+    fn apply_changes_live(
+        &self,
+        acc: &mut LiveAccount,
+        changes: &[AccountChange],
+        history: &[Transaction],
+    ) -> Result<Applied, Error> {
         self.check_live(acc)?;
-        let open = live::open_day(acc)?;
-        if !acc.transactions.is_empty() {
+        if !acc.core.transactions.is_empty() {
             return Err(Error::new(
                 "take the postings of earlier calls before apply_changes",
             ));
         }
         if !changes.is_empty() {
-            let (mut next, from) = apply_to_clone(self, acc, changes)?;
-            live::apply_changes_live(&self.ctx(), &mut next, from, open, history)?;
+            let (next_core, from) = apply_to_clone(self, &acc.core, changes)?;
+            let mut next = LiveAccount {
+                terms_hash: state::terms_hash(&next_core),
+                core: next_core,
+                open_day: acc.open_day,
+                next_sequence: acc.next_sequence,
+                snapshots: acc.snapshots.clone(),
+            };
+            live::apply_changes_live(&self.ctx(), &mut next, from, acc.open_day, history)?;
             *acc = next;
         }
         Ok(Applied { solved: None })
@@ -457,14 +534,21 @@ impl AccountTypeRuntime {
     /// then re-solve the instalments from the batch's earliest affected date.
     fn apply_changes_forecast(
         &self,
-        acc: &mut Account,
+        acc: &mut ForecastAccount,
         changes: &[AccountChange],
     ) -> Result<Applied, Error> {
         acc.check(&self.product, true)?;
         if changes.is_empty() {
             return Ok(Applied { solved: None });
         }
-        let (mut next, a) = apply_to_clone(self, acc, changes)?;
+        let (next_core, a) = apply_to_clone(self, &acc.core, changes)?;
+        let mut next = ForecastAccount {
+            core: next_core,
+            instalments: acc.instalments.clone(),
+            adjusted_last: acc.adjusted_last,
+            opened: acc.opened,
+            due: Vec::new(),
+        };
         next.derive(&self.product)?;
         let mut solved = None;
         if let Some(maturity) = next.maturity() {
@@ -503,8 +587,8 @@ impl AccountTypeRuntime {
     ///
     /// # Errors
     ///
-    /// Not a live account of this product; a formula fails.
-    pub fn pending(&self, acc: &Account) -> Result<Pending, Error> {
+    /// Not a live account of this runtime; a formula fails.
+    pub fn pending(&self, acc: &LiveAccount) -> Result<Pending, Error> {
         self.check_live(acc)?;
         live::pending(&self.ctx(), acc)
     }
@@ -515,17 +599,17 @@ impl AccountTypeRuntime {
     ///
     /// # Errors
     ///
-    /// Not a live account of this product; `pending` is for another day, was computed under
+    /// Not a live account of this runtime; `pending` is for another day, was computed under
     /// other account rules or another product version or shape, is stale (the account's positions
     /// or sequence changed), or doesn't match the product. The account is then unchanged.
-    pub fn roll(&self, acc: &mut Account, pending: &Pending) -> Result<(), Error> {
+    pub fn roll(&self, acc: &mut LiveAccount, pending: &Pending) -> Result<(), Error> {
         self.check_live(acc)?;
         live::roll(&self.ctx(), acc, pending)
     }
 
     /// Remove and return the postings produced since the last call (internal types excluded).
-    pub fn take_postings(&self, acc: &mut Account) -> Vec<Transaction> {
-        std::mem::take(&mut acc.transactions)
+    pub fn take_postings(&self, acc: &mut LiveAccount) -> Vec<Transaction> {
+        std::mem::take(&mut acc.core.transactions)
     }
 
     /// The account type.
@@ -538,20 +622,20 @@ impl AccountTypeRuntime {
         &self.expressions
     }
 
-    /// Open an account: check parameters, materialise schedules and instalments.
+    /// Open a forecast account: check parameters, materialise schedules and instalments.
     ///
     /// # Errors
     ///
     /// `start_date` is missing; a property is missing or unknown; a date is unknown or has no
     /// value on the start date; a supplied schedule uses an unsupported business-day adjustment;
     /// a rule is invalid; a schedule expression fails or gives an interval below 1.
-    pub fn open(&self, params: OpenParams) -> Result<Account, Error> {
-        let mut acc = self.open_base(params)?;
+    pub fn open(&self, params: OpenParams) -> Result<ForecastAccount, Error> {
+        let mut acc = ForecastAccount::from_core(self.open_base(params)?);
         acc.derive(&self.product)?;
         Ok(acc)
     }
 
-    /// Make a loaded (deserialised) account usable again: rebuild the state that is not
+    /// Make a loaded (deserialised) forecast account usable again: rebuild the state that is not
     /// serialised. Instalment amounts, including a solved payment, are kept.
     ///
     /// # Errors
@@ -560,8 +644,8 @@ impl AccountTypeRuntime {
     /// different number of positions, properties, dates, schedules or transaction types; a stored
     /// schedule uses an unsupported business-day adjustment; a stored rule is invalid; a schedule
     /// expression fails or gives an interval below 1 when rebuilding a segment.
-    pub fn reopen(&self, acc: Account) -> Result<Account, Error> {
-        Account::reopen(self, acc)
+    pub fn reopen(&self, acc: ForecastAccount) -> Result<ForecastAccount, Error> {
+        ForecastAccount::reopen(self, acc)
     }
 
     /// Run the account forward day by day up to `to`, posting scheduled, triggered and
@@ -571,7 +655,7 @@ impl AccountTypeRuntime {
     ///
     /// The account belongs to another product or must be reopened; a formula fails on some date
     /// (the message names the transaction type and date). The account is then left part-way.
-    pub fn forecast(&self, acc: &mut Account, to: Date) -> Result<(), Error> {
+    pub fn forecast(&self, acc: &mut ForecastAccount, to: Date) -> Result<(), Error> {
         acc.check(&self.product, true)?;
         forecast::forecast(&self.product, &self.expressions, acc, to)
     }
@@ -584,7 +668,7 @@ impl AccountTypeRuntime {
     /// As [`forecast`](Self::forecast), and an external transaction names an unknown type.
     pub fn forecast_with_external(
         &self,
-        acc: &mut Account,
+        acc: &mut ForecastAccount,
         to: Date,
         external: &BTreeMap<Date, Vec<ExternalTransaction>>,
     ) -> Result<(), Error> {
@@ -606,7 +690,7 @@ impl AccountTypeRuntime {
     /// 100,000,000 that changes the sign of the position.
     pub fn calculate_payment(
         &self,
-        acc: &mut Account,
+        acc: &mut ForecastAccount,
         adjust_last_payment: bool,
     ) -> Result<Solved, Error> {
         acc.check(&self.product, true)?;
@@ -625,7 +709,7 @@ impl AccountTypeRuntime {
     /// on or after `from` and on or before the maturity.
     pub fn calculate_payment_from(
         &self,
-        acc: &mut Account,
+        acc: &mut ForecastAccount,
         from: Date,
         adjust_last_payment: bool,
     ) -> Result<Solved, Error> {
@@ -639,9 +723,24 @@ impl AccountTypeRuntime {
         )
     }
 
+    /// Set the amount of every calculated (not fixed) instalment, e.g. a known payment.
+    ///
+    /// # Errors
+    ///
+    /// The account belongs to another product or must be reopened.
+    pub fn apply_calculated_instalment(
+        &self,
+        acc: &mut ForecastAccount,
+        amount: Decimal,
+    ) -> Result<(), Error> {
+        acc.check(&self.product, true)?;
+        acc.apply_calculated_instalment_from(0, amount);
+        Ok(())
+    }
+
     /// The account's instalment slots: each date and amount, in date order. Empty for a product
     /// without an instalment or an account that was not opened or reopened.
-    pub fn instalments(&self, acc: &Account) -> Vec<(Date, Decimal)> {
+    pub fn instalments(&self, acc: &ForecastAccount) -> Vec<(Date, Decimal)> {
         acc.instalment_list()
     }
 
@@ -650,8 +749,8 @@ impl AccountTypeRuntime {
     /// # Errors
     ///
     /// The account belongs to another product; the expression does not compile or fails.
-    pub fn evaluate(&self, acc: &Account, src: &str, value_date: Date) -> Result<Value, Error> {
-        acc.check(&self.product, false)?;
+    pub fn evaluate(&self, acc: &AccountCore, src: &str, value_date: Date) -> Result<Value, Error> {
+        acc.check_product(&self.product)?;
         acc.set_frame(value_date, None);
         self.expressions.evaluate(src, acc)
     }
@@ -661,8 +760,8 @@ impl AccountTypeRuntime {
     /// # Errors
     ///
     /// The account belongs to another product; the product has no such position.
-    pub fn position(&self, acc: &Account, name: &str) -> Result<Decimal, Error> {
-        acc.check(&self.product, false)?;
+    pub fn position(&self, acc: &AccountCore, name: &str) -> Result<Decimal, Error> {
+        acc.check_product(&self.product)?;
         acc.position(&self.product, name)
     }
 
@@ -672,8 +771,8 @@ impl AccountTypeRuntime {
     /// # Errors
     ///
     /// The account belongs to another product; the product has no such schedule.
-    pub fn schedule<'a>(&self, acc: &'a Account, name: &str) -> Result<&'a Schedule, Error> {
-        acc.check(&self.product, false)?;
+    pub fn schedule<'a>(&self, acc: &'a AccountCore, name: &str) -> Result<&'a Schedule, Error> {
+        acc.check_product(&self.product)?;
         acc.schedule(&self.product, name)
     }
 
@@ -683,7 +782,7 @@ impl AccountTypeRuntime {
     ///
     /// The account belongs to another product or must be reopened; the product has no such
     /// schedule.
-    pub fn schedule_dates(&self, acc: &Account, name: &str) -> Result<Vec<Date>, Error> {
+    pub fn schedule_dates(&self, acc: &ForecastAccount, name: &str) -> Result<Vec<Date>, Error> {
         acc.check(&self.product, true)?;
         acc.schedule_dates(&self.product, name)
     }

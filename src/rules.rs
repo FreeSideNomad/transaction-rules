@@ -1,5 +1,5 @@
 //! Account terms supplied independently of the product.
-use crate::account::Account;
+use crate::account::AccountCore;
 use crate::expressions::AccountExpressions;
 use crate::model::{
     AccountType, RateTier, ScheduleType, ScheduledTransaction, TriggeredTransaction,
@@ -216,12 +216,12 @@ pub enum AccountChange {
     },
 }
 
-/// Apply a nonempty batch to a clone and return its earliest affected date.
+/// Apply a nonempty batch to a clone of the account core and return its earliest affected date.
 pub(crate) fn apply_to_clone(
     rt: &AccountTypeRuntime,
-    acc: &Account,
+    acc: &AccountCore,
     changes: &[AccountChange],
-) -> Result<(Account, Date), Error> {
+) -> Result<(AccountCore, Date), Error> {
     let p = rt.product();
     let mut next = acc.clone();
     let start = acc.start_date;
@@ -280,7 +280,6 @@ pub(crate) fn apply_to_clone(
     )?;
     evaluate_schedule_bodies(rt, &mut next, acc.rules_slice())?;
     next.plan = account_plan(rt, &next)?;
-    next.terms_hash = crate::state::terms_hash(&next);
     Ok((next, earliest))
 }
 

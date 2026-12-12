@@ -1,5 +1,5 @@
 //! Compiled product rules and the activity periods used to resolve plan entries.
-use crate::account::{Account, evaluate_schedule, evaluate_schedule_with, expr_id};
+use crate::account::{AccountCore, evaluate_schedule, evaluate_schedule_with, expr_id};
 use crate::expressions::Expressions;
 use crate::model::{AccountType, Op, RateType, Timing, index_of};
 use crate::rules::{
@@ -57,7 +57,7 @@ impl Activity {
 #[derive(Debug, Clone)]
 pub(crate) enum Expr {
     Product(usize),
-    Program(Arc<Program<Account>>),
+    Program(Arc<Program<AccountCore>>),
     Const(Decimal),
 }
 
@@ -140,7 +140,7 @@ impl Plan {
     }
 
     #[inline]
-    pub(crate) fn is_due(&self, acc: &Account, sched: SchedRef, d: Date) -> bool {
+    pub(crate) fn is_due(&self, acc: &AccountCore, sched: SchedRef, d: Date) -> bool {
         match sched {
             SchedRef::Product(i) => {
                 if !self.has_account_terms {
@@ -251,7 +251,7 @@ fn resolved_adds<T>(
 }
 
 /// Schedule boundaries are the start date and the effective dates of all dated account dates.
-pub(crate) fn boundary_dates(acc: &Account) -> Vec<Date> {
+pub(crate) fn boundary_dates(acc: &AccountCore) -> Vec<Date> {
     let mut dates = vec![acc.start_date];
     dates.extend(
         acc.dated_dates()
@@ -268,7 +268,7 @@ pub(crate) fn boundary_dates(acc: &Account) -> Vec<Date> {
 fn build_segments(
     p: &AccountType,
     b: &Expressions,
-    acc: &Account,
+    acc: &AccountCore,
     plan: &Arc<Plan>,
 ) -> Result<Vec<Vec<ScheduleSegment>>, Error> {
     let mut segments = vec![Vec::new(); p.schedule_types.len()];
@@ -296,7 +296,7 @@ fn build_segments(
 }
 
 /// Reuse the product plan when the account has no rules or dated dates.
-pub(crate) fn account_plan(rt: &AccountTypeRuntime, acc: &Account) -> Result<Arc<Plan>, Error> {
+pub(crate) fn account_plan(rt: &AccountTypeRuntime, acc: &AccountCore) -> Result<Arc<Plan>, Error> {
     let mut plan = plan_with_rules(rt, acc.rules_slice(), true)?;
     if !acc.dated_dates().iter().any(Option::is_some) {
         return Ok(plan);
@@ -579,7 +579,7 @@ pub(crate) fn plan_with_rules(
 /// Evaluate only newly attached schedule bodies against the final rule set.
 pub(crate) fn evaluate_schedule_bodies(
     rt: &AccountTypeRuntime,
-    acc: &mut Account,
+    acc: &mut AccountCore,
     before: &[AccountRule],
 ) -> Result<(), Error> {
     let existing: HashSet<_> = before.iter().map(|rule| rule.id.as_str()).collect();
@@ -620,7 +620,7 @@ pub(crate) fn evaluate_schedule_bodies(
 }
 
 #[inline]
-pub(crate) fn eval_expr(b: &Expressions, expr: &Expr, acc: &Account) -> Result<Value, Error> {
+pub(crate) fn eval_expr(b: &Expressions, expr: &Expr, acc: &AccountCore) -> Result<Value, Error> {
     match expr {
         Expr::Product(id) => b.eval(*id, acc),
         Expr::Program(program) => program.eval(acc),

@@ -7,7 +7,7 @@ use transaction_rules::*;
 fn open_live_sets_the_open_day_to_the_start_date() {
     let rt = runtime();
     let acc = opened(&rt, d(2027, 1, 1));
-    assert_eq!(acc.open_day(), Some(d(2027, 1, 1)));
+    assert_eq!(acc.open_day(), d(2027, 1, 1));
 }
 
 #[test]
@@ -50,7 +50,7 @@ fn advance_runs_day_ends_and_internal_postings_are_not_returned() {
     rt.post(&mut acc, &deposit(dec!(500), d(2027, 1, 1)))
         .unwrap();
     rt.advance(&mut acc, d(2027, 1, 4)).unwrap();
-    assert_eq!(acc.open_day(), Some(d(2027, 1, 4)));
+    assert_eq!(acc.open_day(), d(2027, 1, 4));
     let ts = rt.take_postings(&mut acc);
     // deposit, then accruals for 1, 2, 3 January; track_breach (internal) is not returned
     assert_eq!(
@@ -173,16 +173,6 @@ fn an_error_during_advance_leaves_the_account_unchanged() {
     );
     assert_eq!((acc.positions().to_vec(), acc.open_day()), before);
     assert_eq!(rt.take_postings(&mut acc).len(), 1); // only the deposit
-}
-
-#[test]
-fn forecasts_refuse_live_accounts() {
-    let rt = runtime();
-    let mut acc = opened(&rt, d(2027, 1, 1));
-    assert_eq!(
-        rt.forecast(&mut acc, d(2027, 2, 1)).unwrap_err().message(),
-        "a live account is advanced with advance, post and post_back_valued, not forecast"
-    );
 }
 
 #[test]

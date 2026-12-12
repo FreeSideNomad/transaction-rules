@@ -6,7 +6,7 @@ use common::mortgage;
 use rust_decimal_macros::dec;
 use transaction_rules::*;
 
-fn round_trip(acc: &Account) -> Account {
+fn round_trip(acc: &ForecastAccount) -> ForecastAccount {
     serde_json::from_str(&serde_json::to_string(acc).unwrap()).unwrap()
 }
 
@@ -29,6 +29,12 @@ fn a_loaded_account_must_be_reopened_before_it_is_forecast_or_solved() {
     );
     assert_eq!(
         rt.schedule_dates(&loaded, "redemption")
+            .unwrap_err()
+            .message(),
+        msg
+    );
+    assert_eq!(
+        rt.apply_calculated_instalment(&mut loaded, dec!(2761.69))
             .unwrap_err()
             .message(),
         msg
@@ -59,7 +65,8 @@ fn a_reopened_account_keeps_its_solved_payment_and_forecasts_identically() {
 fn reopening_an_open_account_is_harmless() {
     let rt = AccountTypeRuntime::new(mortgage::product()).unwrap();
     let mut acc = rt.open(mortgage::params()).unwrap();
-    acc.apply_calculated_instalment(dec!(2761.69));
+    rt.apply_calculated_instalment(&mut acc, dec!(2761.69))
+        .unwrap();
     let mut acc = rt.reopen(acc).unwrap();
     rt.forecast(&mut acc, mortgage::END).unwrap();
     assert!(rt.position(&acc, "principal").unwrap() <= dec!(0));
@@ -94,6 +101,13 @@ fn an_account_cannot_be_used_with_another_products_runtime() {
     assert_eq!(
         loan_rt
             .evaluate(&acc, "1", mortgage::END)
+            .unwrap_err()
+            .message(),
+        msg
+    );
+    assert_eq!(
+        loan_rt
+            .apply_calculated_instalment(&mut acc, dec!(2761.69))
             .unwrap_err()
             .message(),
         msg

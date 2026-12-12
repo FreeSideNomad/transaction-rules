@@ -10,7 +10,7 @@ fn rt() -> AccountTypeRuntime {
     AccountTypeRuntime::new(fee_test_product(false)).unwrap()
 }
 
-fn open(rt: &AccountTypeRuntime) -> Account {
+fn open(rt: &AccountTypeRuntime) -> LiveAccount {
     let start = d(2027, 2, 1);
     let mut acc = rt
         .open_live(OpenParams {

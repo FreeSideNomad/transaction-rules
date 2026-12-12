@@ -6,7 +6,7 @@ use rust_decimal::Decimal;
 use rust_decimal_macros::dec;
 use transaction_rules::*;
 
-fn pos(rt: &AccountTypeRuntime, acc: &Account, name: &str) -> Decimal {
+fn pos(rt: &AccountTypeRuntime, acc: &AccountCore, name: &str) -> Decimal {
     rt.position(acc, name).unwrap()
 }
 

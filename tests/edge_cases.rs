@@ -222,7 +222,7 @@ fn reopen_rejects_transactions_of_types_the_product_lacks() {
         })
         .unwrap(),
     );
-    let acc: Account = serde_json::from_value(json).unwrap();
+    let acc: ForecastAccount = serde_json::from_value(json).unwrap();
     assert_eq!(
         rt.reopen(acc).unwrap_err().message(),
         "account has a transaction of type 9 but product 'small' has 4 transaction types; it was opened with a different version of the product"

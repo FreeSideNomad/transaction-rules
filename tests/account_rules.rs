@@ -321,7 +321,7 @@ fn custom_environment_cannot_supply_the_reserved_root() {
     );
 }
 
-fn open_fee(rt: &AccountTypeRuntime, start: Date, rules: Vec<AccountRule>) -> Account {
+fn open_fee(rt: &AccountTypeRuntime, start: Date, rules: Vec<AccountRule>) -> LiveAccount {
     let mut acc = rt
         .open_live(OpenParams {
             start_date: Some(start),
@@ -457,7 +457,7 @@ fn an_account_with_no_rules_shares_the_product_plan() {
     let rt = rt();
     let a = open_fee(&rt, d(2027, 1, 1), vec![]);
     let b = open_fee(&rt, d(2027, 1, 1), vec![]);
-    assert!(Account::shares_plan_with(&a, &b));
+    assert!(AccountCore::shares_plan_with(&a, &b));
 }
 
 #[test]
@@ -758,7 +758,8 @@ fn instalments_follow_a_suppressed_and_replaced_schedule() {
         &rt.schedule_dates(&acc, "redemption").unwrap()[..2],
         &[d(2025, 3, 20), april]
     );
-    acc.apply_calculated_instalment(dec!(2500));
+    rt.apply_calculated_instalment(&mut acc, dec!(2500))
+        .unwrap();
     rt.forecast(&mut acc, april).unwrap();
     let payments = acc
         .transactions()

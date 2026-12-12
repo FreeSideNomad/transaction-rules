@@ -66,7 +66,7 @@ fn deposit(amount: Decimal) -> std::collections::BTreeMap<Date, Vec<ExternalTran
     }])
 }
 
-fn position(rt: &AccountTypeRuntime, acc: &Account, name: &str) -> Decimal {
+fn position(rt: &AccountTypeRuntime, acc: &AccountCore, name: &str) -> Decimal {
     rt.position(acc, name).unwrap()
 }
 

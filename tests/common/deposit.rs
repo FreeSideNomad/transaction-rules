@@ -174,7 +174,7 @@ fn of<'a>(
         .filter(move |t| rt.product().transaction_type_name(t.transaction_type) == Some(name))
 }
 
-pub fn opened(rt: &AccountTypeRuntime, start: Date) -> Account {
+pub fn opened(rt: &AccountTypeRuntime, start: Date) -> LiveAccount {
     rt.open_live(OpenParams {
         start_date: Some(start),
         ..Default::default()
@@ -184,7 +184,7 @@ pub fn opened(rt: &AccountTypeRuntime, start: Date) -> Account {
 
 /// The worked examples' starting point: opened in December, open day 1 January 2027, `balance`
 /// and nothing else.
-pub fn january(rt: &AccountTypeRuntime, balance: Decimal) -> Account {
+pub fn january(rt: &AccountTypeRuntime, balance: Decimal) -> LiveAccount {
     let acc = opened(rt, d(2026, 12, 1));
     let mut s = rt.save_state(&acc).unwrap();
     s.open_day = d(2027, 1, 1);

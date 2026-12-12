@@ -243,17 +243,28 @@ fn unsupported_business_day_adjustment_rejected_at_load_state_reopen_and_rules()
         );
     }
 
-    // Reject on reopen when a deserialised Account carries a non-NoAdjustment schedule.
+    // Reject on reopen when a deserialised ForecastAccount carries a non-NoAdjustment schedule.
     let forecast_acc = rt
         .open(OpenParams::new(start).with_property("fee", dec!(5)))
         .unwrap();
     let mut acc_json = serde_json::to_value(&forecast_acc).unwrap();
     acc_json["schedules"][0]["adjustment"] = serde_json::json!("NextWorkingDay");
-    let bad_acc: Account = serde_json::from_value(acc_json).unwrap();
+    let bad_acc: ForecastAccount = serde_json::from_value(acc_json).unwrap();
     let err = rt.reopen(bad_acc).unwrap_err();
     assert!(
         err.message().contains("monthly") && err.message().contains("NoAdjustment"),
         "unexpected reopen error: {}",
+        err.message()
+    );
+
+    // Reject on reopen_live when a deserialised LiveAccount carries a non-NoAdjustment schedule.
+    let mut live_json = serde_json::to_value(&acc).unwrap();
+    live_json["schedules"][0]["adjustment"] = serde_json::json!("NextWorkingDay");
+    let bad_live: LiveAccount = serde_json::from_value(live_json).unwrap();
+    let err = rt.reopen_live(bad_live).unwrap_err();
+    assert!(
+        err.message().contains("monthly") && err.message().contains("NoAdjustment"),
+        "unexpected reopen_live error: {}",
         err.message()
     );
 

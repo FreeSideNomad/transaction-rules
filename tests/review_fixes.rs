@@ -32,7 +32,8 @@ fn m4_an_account_restored_with_serde_is_refused_not_a_panic() {
     let mut acc = opened(&rt, start);
     rt.post(&mut acc, &deposit(dec!(100), start)).unwrap();
     rt.take_postings(&mut acc);
-    let mut back: Account = serde_json::from_str(&serde_json::to_string(&acc).unwrap()).unwrap();
+    let mut back: LiveAccount =
+        serde_json::from_str(&serde_json::to_string(&acc).unwrap()).unwrap();
     assert!(rt.post(&mut back, &deposit(dec!(1), start)).is_err());
     assert!(rt.advance(&mut back, d(2027, 1, 5)).is_err());
     assert!(rt.save_state(&back).is_err());

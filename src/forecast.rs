@@ -1,5 +1,5 @@
 //! Daily forecast loop and transaction posting helpers.
-use crate::account::Account;
+use crate::account::{AccountCore, ForecastAccount};
 use crate::expressions::Expressions;
 use crate::model::{AccountType, ExternalTransaction, Op, Timing, Transaction, err};
 use crate::plan::{Plan, eval_expr};
@@ -32,7 +32,7 @@ pub(crate) fn round_for(plan: &Plan, tt: usize, amount: Decimal) -> Decimal {
 
 /// Apply transaction type `tt`'s rules to the positions, with checked arithmetic.
 pub(crate) fn apply_rules(
-    acc: &mut Account,
+    acc: &mut AccountCore,
     tt: usize,
     value_date: Date,
     amount: Decimal,
@@ -59,29 +59,29 @@ pub(crate) fn apply_rules(
 
 fn create_transaction(
     b: &Expressions,
-    acc: &mut Account,
+    acc: &mut ForecastAccount,
     tt: usize,
     value_date: Date,
     amount: Decimal,
     system: bool,
 ) -> Result<(), Error> {
     // every posting is rounded as its transaction type says; triggers see the posted amount
-    let amount = round_for(&acc.plan, tt, amount);
-    apply_rules(acc, tt, value_date, amount)?;
-    acc.transactions.push(Transaction {
+    let amount = round_for(&acc.core.plan, tt, amount);
+    apply_rules(&mut acc.core, tt, value_date, amount)?;
+    acc.core.transactions.push(Transaction {
         value_date,
         transaction_type: tt as u16,
         amount,
         system_generated: system,
         ..Default::default()
     });
-    for k in 0..acc.plan.triggers[tt].len() {
-        let entry = &acc.plan.triggers[tt][k];
+    for k in 0..acc.core.plan.triggers[tt].len() {
+        let entry = &acc.core.plan.triggers[tt][k];
         if !entry.active.on(value_date) {
             continue;
         }
-        acc.set_frame(value_date, Some(amount));
-        let amount = eval_expr(b, &entry.expr, acc)?.as_num()?;
+        acc.core.set_frame(value_date, Some(amount));
+        let amount = eval_expr(b, &entry.expr, &acc.core)?.as_num()?;
         create_transaction(b, acc, entry.generated, value_date, amount, true)?;
     }
     Ok(())
@@ -90,13 +90,13 @@ fn create_transaction(
 fn run_scheduled(
     p: &AccountType,
     b: &Expressions,
-    acc: &mut Account,
+    acc: &mut ForecastAccount,
     value_date: Date,
     timing: Timing,
 ) -> Result<(), Error> {
-    let off = acc.offset(value_date);
-    for k in 0..acc.plan.scheduled_for(timing).len() {
-        let entry = &acc.plan.scheduled_for(timing)[k];
+    let off = acc.core.offset(value_date);
+    for k in 0..acc.core.plan.scheduled_for(timing).len() {
+        let entry = &acc.core.plan.scheduled_for(timing)[k];
         if !entry.active.on(value_date) {
             continue;
         }
@@ -104,8 +104,8 @@ fn run_scheduled(
             continue;
         }
         let tt = entry.tt;
-        acc.set_frame(value_date, None);
-        let mut amount = eval_expr(b, &entry.expr, acc)
+        acc.core.set_frame(value_date, None);
+        let mut amount = eval_expr(b, &entry.expr, &acc.core)
             .and_then(|v| v.as_num())
             .map_err(|x| {
                 Error::new(format!(
@@ -113,12 +113,12 @@ fn run_scheduled(
                     p.transaction_types[tt].name
                 ))
             })?;
-        amount = round_for(&acc.plan, tt, amount); // here too, so an amount that rounds to zero is not posted
+        amount = round_for(&acc.core.plan, tt, amount); // here too, so an amount that rounds to zero is not posted
         if !amount.is_zero() {
             create_transaction(b, acc, tt, value_date, amount, true)?;
         }
     }
-    if let Some((it, tt, _, _)) = acc.plan.instalment {
+    if let Some((it, tt, _, _)) = acc.core.plan.instalment {
         if it == timing {
             if let Some(Some(inst)) = acc.instalments.get(off).copied() {
                 create_transaction(b, acc, tt, value_date, inst.amount, true)?;
@@ -131,7 +131,7 @@ fn run_scheduled(
 fn run_external(
     p: &AccountType,
     b: &Expressions,
-    acc: &mut Account,
+    acc: &mut ForecastAccount,
     value_date: Date,
     external: &BTreeMap<Date, Vec<ExternalTransaction>>,
 ) -> Result<(), Error> {
@@ -148,18 +148,22 @@ fn run_external(
 pub(crate) fn forecast_with_external(
     p: &AccountType,
     b: &Expressions,
-    acc: &mut Account,
+    acc: &mut ForecastAccount,
     to: Date,
     external: &BTreeMap<Date, Vec<ExternalTransaction>>,
 ) -> Result<(), Error> {
-    if let Some(early) = external.range(..acc.start_date).next().map(|(d, _)| *d) {
+    if let Some(early) = external
+        .range(..acc.core.start_date)
+        .next()
+        .map(|(d, _)| *d)
+    {
         return err(format!(
             "external transaction value date {early} is before the start date {}",
-            acc.start_date
+            acc.core.start_date
         ));
     }
     acc.reset();
-    let mut d = acc.start_date;
+    let mut d = acc.core.start_date;
     run_scheduled(p, b, acc, d, Timing::StartOfDay)?;
     run_external(p, b, acc, d, external)?;
     while d < to {
@@ -175,7 +179,7 @@ pub(crate) fn forecast_with_external(
 pub(crate) fn forecast(
     p: &AccountType,
     b: &Expressions,
-    acc: &mut Account,
+    acc: &mut ForecastAccount,
     to: Date,
 ) -> Result<(), Error> {
     forecast_with_external(p, b, acc, to, &BTreeMap::new())

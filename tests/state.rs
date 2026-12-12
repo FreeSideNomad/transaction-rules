@@ -55,16 +55,6 @@ fn saving_needs_a_live_account_with_nothing_untaken() {
         rt.save_state(&acc).unwrap_err().message(),
         "take the untaken postings before saving the state"
     );
-    let forecast = rt
-        .open(OpenParams {
-            start_date: Some(d(2027, 1, 1)),
-            ..Default::default()
-        })
-        .unwrap();
-    assert_eq!(
-        rt.save_state(&forecast).unwrap_err().message(),
-        "not a live account: open it with open_live or load_state"
-    );
 }
 
 #[test]

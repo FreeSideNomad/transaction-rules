@@ -7,7 +7,7 @@
 //! | `transaction` | `transaction.amount` in triggered transactions                    |
 //! | `account`     | positions, properties (`[date]` for value-dated), dates, `start_date` |
 //! | `accountType` | rate tables, with methods from a [`RateMethods`] registry         |
-use crate::account::Account;
+use crate::account::AccountCore;
 use crate::model::{AccountType, RateType, err};
 use safe_expr::{
     Arity, Environment, Error, IndexReader, MethodCall, MethodRegistry, Namespace, ObjectNamespace,
@@ -45,33 +45,37 @@ pub(crate) fn standard_rate_methods() -> RateMethods {
 pub(crate) fn standard_environment(
     product: &AccountType,
     rate_methods: RateMethods,
-) -> Environment<Account> {
+) -> Environment<AccountCore> {
     let mut env = Environment::new();
-    env.variable("value_date", |a: &Account| Ok(Value::Date(a.value_date())));
+    env.variable("value_date", |a: &AccountCore| {
+        Ok(Value::Date(a.value_date()))
+    });
     env.namespace(TransactionNamespace);
     env.namespace(AccountNamespace::new(product));
     env.namespace(AccountTypeNamespace::new(product, rate_methods));
     env
 }
 
-/// Expose a per-account application object `T`, attached with [`Account::insert_extension`],
-/// under `root`. Add fields and methods with [`ObjectNamespace::field`] and
-/// [`ObjectNamespace::method`]; evaluating against an account without a `T` is an error.
-pub fn per_account<T: Send + Sync + 'static>(root: &str) -> ObjectNamespace<Account, T> {
-    ObjectNamespace::from_context(root, |a: &Account| a.extension::<T>())
+/// Expose a per-account application object `T`, attached with
+/// [`LiveAccount::insert_extension`](crate::LiveAccount::insert_extension) or
+/// [`ForecastAccount::insert_extension`](crate::ForecastAccount::insert_extension), under `root`.
+/// Add fields and methods with [`ObjectNamespace::field`] and [`ObjectNamespace::method`];
+/// evaluating against an account without a `T` is an error.
+pub fn per_account<T: Send + Sync + 'static>(root: &str) -> ObjectNamespace<AccountCore, T> {
+    ObjectNamespace::from_context(root, |a: &AccountCore| a.extension::<T>())
 }
 
 // ---- transaction ---------------------------------------------------------------------
 
 struct TransactionNamespace;
 
-impl Namespace<Account> for TransactionNamespace {
+impl Namespace<AccountCore> for TransactionNamespace {
     fn root(&self) -> &str {
         "transaction"
     }
-    fn field(&self, rest: &[&str]) -> Option<Reader<Account>> {
+    fn field(&self, rest: &[&str]) -> Option<Reader<AccountCore>> {
         match rest {
-            ["amount"] => Some(Arc::new(|a: &Account| match a.transaction_amount() {
+            ["amount"] => Some(Arc::new(|a: &AccountCore| match a.transaction_amount() {
                 Some(x) => Ok(Value::Num(x)),
                 None => err("transaction.amount is only available in triggered transactions"),
             })),
@@ -112,32 +116,32 @@ impl AccountNamespace {
     }
 }
 
-impl Namespace<Account> for AccountNamespace {
+impl Namespace<AccountCore> for AccountNamespace {
     fn root(&self) -> &str {
         "account"
     }
 
-    fn field(&self, rest: &[&str]) -> Option<Reader<Account>> {
+    fn field(&self, rest: &[&str]) -> Option<Reader<AccountCore>> {
         let [name] = rest else { return None };
         Some(match *self.fields.get(*name)? {
-            Field::Position(i) => Arc::new(move |a: &Account| Ok(Value::Num(a.positions[i]))),
+            Field::Position(i) => Arc::new(move |a: &AccountCore| Ok(Value::Num(a.positions[i]))),
             Field::Date(i) => {
-                Arc::new(move |a: &Account| Ok(Value::Date(a.date_at(i, a.value_date()))))
+                Arc::new(move |a: &AccountCore| Ok(Value::Date(a.date_at(i, a.value_date()))))
             }
-            Field::StartDate => Arc::new(|a: &Account| Ok(Value::Date(a.start_date))),
+            Field::StartDate => Arc::new(|a: &AccountCore| Ok(Value::Date(a.start_date))),
             Field::Property(i) => {
-                Arc::new(move |a: &Account| Ok(Value::Num(a.property_at(i, a.value_date())?)))
+                Arc::new(move |a: &AccountCore| Ok(Value::Num(a.property_at(i, a.value_date())?)))
             }
         })
     }
 
-    fn indexed(&self, rest: &[&str]) -> Option<IndexReader<Account>> {
+    fn indexed(&self, rest: &[&str]) -> Option<IndexReader<AccountCore>> {
         let [name] = rest else { return None };
         match *self.fields.get(*name)? {
-            Field::Property(i) => Some(Arc::new(move |a: &Account, key: &Value| {
+            Field::Property(i) => Some(Arc::new(move |a: &AccountCore, key: &Value| {
                 Ok(Value::Num(a.property_at(i, key.as_date()?)?))
             })),
-            Field::Date(i) => Some(Arc::new(move |a: &Account, key: &Value| {
+            Field::Date(i) => Some(Arc::new(move |a: &AccountCore, key: &Value| {
                 Ok(Value::Date(a.date_at(i, key.as_date()?)))
             })),
             _ => None,
@@ -168,19 +172,19 @@ impl AccountTypeNamespace {
     }
 }
 
-impl Namespace<Account> for AccountTypeNamespace {
+impl Namespace<AccountCore> for AccountTypeNamespace {
     fn root(&self) -> &str {
         "accountType"
     }
 
-    fn method(&self, rest: &[&str], name: &str) -> Option<(Arity, MethodCall<Account>)> {
+    fn method(&self, rest: &[&str], name: &str) -> Option<(Arity, MethodCall<AccountCore>)> {
         let [rate] = rest else { return None };
         let i = *self.index.get(*rate)?;
         let product = self.rates.clone();
         let (arity, f) = self.methods.get(name)?;
         Some((
             arity,
-            Arc::new(move |acc: &Account, args: &[Value]| {
+            Arc::new(move |acc: &AccountCore, args: &[Value]| {
                 f(acc.plan.rate_for(&product, i, acc.value_date()), args)
             }),
         ))
@@ -234,12 +238,12 @@ impl AccountRateNamespace {
     }
 }
 
-impl Namespace<Account> for AccountRateNamespace {
+impl Namespace<AccountCore> for AccountRateNamespace {
     fn root(&self) -> &str {
         ACCOUNT_RATE_ROOT
     }
 
-    fn method(&self, rest: &[&str], name: &str) -> Option<(Arity, MethodCall<Account>)> {
+    fn method(&self, rest: &[&str], name: &str) -> Option<(Arity, MethodCall<AccountCore>)> {
         let [rate] = rest else { return None };
         let (arity, f) = self.methods.get(name)?;
         if let Some(strict) = &self.strict {
@@ -251,7 +255,7 @@ impl Namespace<Account> for AccountRateNamespace {
         let rate = (*rate).to_owned();
         Some((
             arity,
-            Arc::new(move |acc: &Account, args: &[Value]| {
+            Arc::new(move |acc: &AccountCore, args: &[Value]| {
                 let date = acc.value_date();
                 let table = acc.plan.added_rate(&rate, date).ok_or_else(|| {
                     Error::new(format!("no account rate table '{rate}' on {date}"))
@@ -270,13 +274,13 @@ impl ReservedRateRoot {
     const PROBING: u8 = 1;
     const FOUND: u8 = 2;
 
-    pub(crate) fn register(env: &mut Environment<Account>) -> Self {
+    pub(crate) fn register(env: &mut Environment<AccountCore>) -> Self {
         let root = Self(Arc::new(AtomicU8::new(Self::INACTIVE)));
         env.namespace(Self(root.0.clone()));
         root
     }
 
-    pub(crate) fn check(&self, env: &Environment<Account>) -> Result<(), Error> {
+    pub(crate) fn check(&self, env: &Environment<AccountCore>) -> Result<(), Error> {
         // safe-expr resolves the last registration for a root and has no public root lookup.
         // Our probe retires on lookup. If it is shadowed, the application registered the root.
         self.0.store(Self::PROBING, Ordering::Relaxed);
@@ -293,7 +297,7 @@ impl ReservedRateRoot {
     }
 }
 
-impl Namespace<Account> for ReservedRateRoot {
+impl Namespace<AccountCore> for ReservedRateRoot {
     fn root(&self) -> &str {
         if self.0.load(Ordering::Relaxed) == Self::PROBING {
             ACCOUNT_RATE_ROOT
@@ -302,7 +306,7 @@ impl Namespace<Account> for ReservedRateRoot {
         }
     }
 
-    fn field(&self, _: &[&str]) -> Option<Reader<Account>> {
+    fn field(&self, _: &[&str]) -> Option<Reader<AccountCore>> {
         self.0.store(Self::FOUND, Ordering::Relaxed);
         None
     }

@@ -20,7 +20,7 @@ fn ledger(
     start: Date,
     balance: Decimal,
     to: Date,
-) -> (Account, Vec<Transaction>) {
+) -> (LiveAccount, Vec<Transaction>) {
     let mut acc = opened(rt, start);
     rt.post(&mut acc, &deposit(balance, start)).unwrap();
     rt.advance(&mut acc, to).unwrap();
@@ -36,7 +36,7 @@ fn since(ts: &[Transaction], v: Date) -> Vec<Transaction> {
 fn the_window_is_checked() {
     let rt = runtime();
     let (mut acc, ts) = ledger(&rt, d(2027, 1, 1), dec!(1000), d(2027, 1, 20));
-    let msg = |acc: &mut Account, v: Date| {
+    let msg = |acc: &mut LiveAccount, v: Date| {
         rt.post_back_valued(acc, &deposit(dec!(1), v), &since(&ts, v))
             .unwrap_err()
             .message()
@@ -184,7 +184,7 @@ fn repeated_back_dating_never_double_counts() {
     let start = d(2027, 1, 1);
     let mut acc = opened(&rt, start);
     let mut stored: Vec<Transaction> = Vec::new();
-    let post = |acc: &mut Account, stored: &mut Vec<Transaction>, tx: ExternalTransaction| {
+    let post = |acc: &mut LiveAccount, stored: &mut Vec<Transaction>, tx: ExternalTransaction| {
         assert_eq!(rt.post(acc, &tx).unwrap(), PostOutcome::Posted);
         stored.extend(rt.take_postings(acc));
     };

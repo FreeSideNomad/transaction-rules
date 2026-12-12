@@ -1,5 +1,5 @@
 //! A product's expressions, compiled once with safe-expr.
-use crate::account::Account;
+use crate::account::AccountCore;
 use crate::model::AccountType;
 use crate::plan::Expr;
 use rust_decimal::Decimal;
@@ -8,16 +8,16 @@ use std::collections::HashMap;
 use std::str::FromStr;
 use std::sync::{Arc, RwLock};
 
-/// Every expression of a product, compiled once against an [`Environment<Account>`].
+/// Every expression of a product, compiled once against an [`Environment<AccountCore>`].
 ///
 /// Obtained from [`AccountTypeRuntime::expressions`](crate::AccountTypeRuntime::expressions).
 /// Evaluation reads the value date and triggering amount from the account's frame
-/// ([`Account::set_frame`]).
+/// ([`AccountCore::set_frame`]).
 pub struct Expressions {
     ids: HashMap<String, usize>,
-    programs: Vec<Program<Account>>,
-    env: Environment<Account>,
-    adhoc: ProgramCache<Account>,
+    programs: Vec<Program<AccountCore>>,
+    env: Environment<AccountCore>,
+    adhoc: ProgramCache<AccountCore>,
 }
 
 impl std::fmt::Debug for Expressions {
@@ -30,7 +30,7 @@ impl Expressions {
     /// Compile every product expression against `env` (built-ins plus application registrations).
     pub(crate) fn prepare_with(
         product: &AccountType,
-        env: Environment<Account>,
+        env: Environment<AccountCore>,
     ) -> Result<Self, Error> {
         let mut ids = HashMap::new();
         let mut programs = Vec::new();
@@ -52,7 +52,7 @@ impl Expressions {
         })
     }
 
-    pub(crate) fn environment(&self) -> &Environment<Account> {
+    pub(crate) fn environment(&self) -> &Environment<AccountCore> {
         &self.env
     }
 
@@ -63,21 +63,21 @@ impl Expressions {
 
     /// Evaluate the product expression `id` against `account`.
     #[inline]
-    pub fn eval(&self, id: usize, account: &Account) -> Result<Value, Error> {
+    pub fn eval(&self, id: usize, account: &AccountCore) -> Result<Value, Error> {
         self.programs[id].eval(account)
     }
 
     /// Evaluate an ad-hoc expression against the account's current frame (compiled once, cached).
-    pub fn evaluate(&self, src: &str, account: &Account) -> Result<Value, Error> {
+    pub fn evaluate(&self, src: &str, account: &AccountCore) -> Result<Value, Error> {
         self.adhoc.get_or_compile(src, &self.env)?.eval(account)
     }
 }
 
-type AccountPrograms = HashMap<Arc<str>, Arc<Program<Account>>>;
+type AccountPrograms = HashMap<Arc<str>, Arc<Program<AccountCore>>>;
 
 /// Account-rule programs shared by every account on a runtime.
 pub(crate) struct AccountExpressions {
-    env: Environment<Account>,
+    env: Environment<AccountCore>,
     map: RwLock<AccountPrograms>,
     capacity: usize,
 }
@@ -85,7 +85,7 @@ pub(crate) struct AccountExpressions {
 impl AccountExpressions {
     pub(crate) const DEFAULT_CAPACITY: usize = 100_000;
 
-    pub(crate) fn new(env: Environment<Account>, capacity: usize) -> Self {
+    pub(crate) fn new(env: Environment<AccountCore>, capacity: usize) -> Self {
         Self {
             env,
             map: RwLock::new(HashMap::new()),
@@ -120,9 +120,9 @@ impl AccountExpressions {
     }
 
     pub(crate) fn compile(
-        env: &Environment<Account>,
+        env: &Environment<AccountCore>,
         src: &str,
-    ) -> Result<Program<Account>, Error> {
+    ) -> Result<Program<AccountCore>, Error> {
         env.compile(src)
             .map_err(|e| Error::new(format!("in expression `{src}`: {e}")))
     }

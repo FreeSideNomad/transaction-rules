@@ -18,7 +18,7 @@ fn deposit(amount: Decimal, day: Date) -> ExternalTransaction {
     }
 }
 /// Opened 1 Jan 2027 with 1,000.00; advanced to `to`; returns the account and every posting so far.
-fn setup(rt: &AccountTypeRuntime, to: Date) -> (Account, Vec<Transaction>) {
+fn setup(rt: &AccountTypeRuntime, to: Date) -> (LiveAccount, Vec<Transaction>) {
     let mut acc = rt
         .open_live(OpenParams {
             start_date: Some(d(2027, 1, 1)),

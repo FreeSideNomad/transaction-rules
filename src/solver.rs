@@ -1,5 +1,5 @@
 //! Instalment payment solver: Brent's root finder, whole-cent search and last-payment adjustment.
-use crate::account::{Account, Instalment};
+use crate::account::{ForecastAccount, Instalment};
 use crate::expressions::Expressions;
 use crate::forecast::forecast;
 use crate::model::{AccountType, err};
@@ -33,10 +33,10 @@ pub struct Solved {
 pub(crate) fn calculate_payment(
     p: &AccountType,
     b: &Expressions,
-    acc: &mut Account,
+    acc: &mut ForecastAccount,
     adjust_last_payment: bool,
 ) -> Result<Solved, Error> {
-    let from = acc.start_date;
+    let from = acc.core.start_date;
     calculate_payment_from(p, b, acc, from, adjust_last_payment)
 }
 
@@ -46,7 +46,7 @@ pub(crate) fn calculate_payment(
 pub(crate) fn calculate_payment_from(
     p: &AccountType,
     b: &Expressions,
-    acc: &mut Account,
+    acc: &mut ForecastAccount,
     from: Date,
     adjust_last_payment: bool,
 ) -> Result<Solved, Error> {
@@ -59,21 +59,22 @@ pub(crate) fn calculate_payment_from(
 fn solve_from(
     p: &AccountType,
     b: &Expressions,
-    acc: &mut Account,
+    acc: &mut ForecastAccount,
     from: Date,
     adjust_last_payment: bool,
 ) -> Result<Solved, Error> {
     let (_, _, pos, date_idx) = acc
+        .core
         .plan
         .instalment
         .ok_or_else(|| Error::new("account type has no instalment"))?;
     let to = acc
         .maturity()
         .expect("an account with an instalment has a maturity");
-    let from_off = if from <= acc.start_date {
+    let from_off = if from <= acc.core.start_date {
         0
     } else {
-        acc.offset(from)
+        acc.core.offset(from)
     };
     if let Some(off) = acc.adjusted_last {
         if off >= from_off {
@@ -83,8 +84,8 @@ fn solve_from(
             }
         }
     }
-    let has_slot = to >= acc.start_date
-        && (from_off..=acc.offset(to))
+    let has_slot = to >= acc.core.start_date
+        && (from_off..=acc.core.offset(to))
             .any(|o| matches!(acc.instalments.get(o), Some(Some(i)) if !i.is_fixed));
     if !has_slot {
         return err(format!(
@@ -93,10 +94,10 @@ fn solve_from(
         ));
     }
     let mut forecasts = 0;
-    let mut run = |acc: &mut Account| -> Result<Decimal, Error> {
+    let mut run = |acc: &mut ForecastAccount| -> Result<Decimal, Error> {
         forecasts += 1;
         forecast(p, b, acc, to)?;
-        Ok(acc.positions[pos])
+        Ok(acc.core.positions[pos])
     };
 
     let mut failure = None;
@@ -134,7 +135,7 @@ fn solve_from(
 
     let mut last_payment = payment;
     if adjust_last_payment && !balance.is_zero() {
-        let to_off = acc.offset(to);
+        let to_off = acc.core.offset(to);
         let off = (from_off..=to_off)
             .rev()
             .find(|&o| matches!(acc.instalments[o], Some(i) if !i.is_fixed))

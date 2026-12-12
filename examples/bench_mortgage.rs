@@ -47,7 +47,8 @@ fn main() {
     let mut ftimes = Vec::new();
     for _ in 0..runs {
         let mut acc = rt.open(mortgage::params()).unwrap();
-        acc.apply_calculated_instalment(dec!(2761.02));
+        rt.apply_calculated_instalment(&mut acc, dec!(2761.02))
+            .unwrap();
         let t = Instant::now();
         rt.forecast(&mut acc, mortgage::END).unwrap();
         ftimes.push(t.elapsed());

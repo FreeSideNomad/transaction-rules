@@ -33,13 +33,27 @@ Account-level rules, value-dated account dates, atomic change batches and instal
 - Clean constructors and `Default` on configuration/input types: `OpenParams::new` with
   `with_property`, `with_date`, `with_schedule` and `with_rule`, `TransactionType::new`, and
   `Default` for `ScheduleType`.
-- Compatibility: a 0.2 `AccountState` and a 0.2-serialised `Account` deserialise and load with no
-  rules; a 0.2 `Pending` deserialises with `terms_hash = 0` and is refused once by `roll`.
+- Compatibility: a 0.2 `AccountState` loads into `LiveAccount` via `load_state` with no rules; a
+  0.2-serialised forecast `Account` deserialises into `ForecastAccount` and reopens via `reopen`; a
+  0.2 directly serialised live `Account` deserialises into `LiveAccount` and reopens via
+  `reopen_live`; a 0.2 `Pending` deserialises with `terms_hash = 0` and is refused once by `roll`.
 
 Breaking:
 
-- `Account` fields (`start_date`, `positions`, `properties`, `dated_properties`, `dates`,
-  `dated_dates`, `schedules`, `transactions`) are now private behind read-only getters
+- `Account` is split into `ForecastAccount` (`open`, `reopen`, `forecast`,
+  `forecast_with_external`, `calculate_payment`, `calculate_payment_from`, `instalments`,
+  `apply_calculated_instalment`, `schedule_dates`, `apply_changes`) and `LiveAccount` (`open_live`,
+  `load_state`, `reopen_live`, `post`, `post_back_valued`, `advance`, `pending`, `roll`,
+  `take_postings`, `save_state`, `apply_changes`, `open_day() -> Date`) over a shared `AccountCore`
+  expression context (both dereference to `AccountCore`). `Environment<AccountCore>`,
+  `Namespace<AccountCore>`, `RuntimeBuilder::variable`, `per_account::<T>`, `position`, `rules`,
+  `resolved_on`, `evaluate`, `schedule` and `Expressions` work uniformly for both;
+  `insert_extension` is available on both `LiveAccount` and `ForecastAccount`.
+- `Account::apply_calculated_instalment(&mut self, amount)` moved to
+  `AccountTypeRuntime::apply_calculated_instalment(&self, acc: &mut ForecastAccount, amount: Decimal) -> Result<(), Error>`,
+  enforcing the same product and reopen ownership checks as every other forecast runtime method.
+- Account fields on `AccountCore` (`start_date`, `positions`, `properties`, `dated_properties`,
+  `dates`, `dated_dates`, `schedules`, `transactions`) are now private behind read-only getters
   (`start_date()`, `positions()`, `properties()`, `dated_properties()`, `dates()`, `dated_dates()`,
   `schedules()`, `transactions()`). `dated_properties` and `dated_dates` share `Option<Arc<...>>`
   storage across clones; the JSON wire format is unchanged.
@@ -47,8 +61,9 @@ Breaking:
   `#[non_exhaustive]` (alongside `Solved`, `PostOutcome` and the other public enums).
 - `BusinessDayAdjustment` values other than `NoAdjustment` are now rejected when building a
   runtime (`RuntimeBuilder::build` / `AccountTypeRuntime::new`), opening, loading or reopening an
-  account (`open`, `open_live`, `load_state`, `reopen`), or attaching/checking account schedule
-  rules (`apply_changes`, `check_rules`). `"NoAdjustment"` in 0.2 JSON keeps working.
+  account (`open`, `open_live`, `load_state`, `reopen`, `reopen_live`), or attaching/checking
+  account schedule rules (`apply_changes`, `check_rules`). `"NoAdjustment"` in 0.2 JSON keeps
+  working.
 - `ScheduledTransaction` and `TriggeredTransaction` have a required `name`.
   `add_scheduled_transaction` and `add_trigger_transaction` take it first. Building a runtime
   refuses duplicate names within each of schedules, scheduled transactions, triggers and rate tables,

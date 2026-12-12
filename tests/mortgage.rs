@@ -12,9 +12,10 @@ fn d(y: i16, m: i8, day: i8) -> Date {
     Date::new(y, m, day).unwrap()
 }
 
-fn fixed_payment_forecast(rt: &AccountTypeRuntime) -> Account {
+fn fixed_payment_forecast(rt: &AccountTypeRuntime) -> ForecastAccount {
     let mut acc = rt.open(mortgage::params()).unwrap();
-    acc.apply_calculated_instalment(dec!(2761.02));
+    rt.apply_calculated_instalment(&mut acc, dec!(2761.02))
+        .unwrap();
     rt.forecast(&mut acc, mortgage::END).unwrap();
     acc
 }
@@ -35,7 +36,7 @@ fn forecast_matches_python_baseline() {
 
 fn principal_at_maturity(rt: &AccountTypeRuntime, payment: Decimal) -> Decimal {
     let mut acc = rt.open(mortgage::params()).unwrap();
-    acc.apply_calculated_instalment(payment);
+    rt.apply_calculated_instalment(&mut acc, payment).unwrap();
     rt.forecast(&mut acc, mortgage::END).unwrap();
     rt.position(&acc, "principal").unwrap()
 }

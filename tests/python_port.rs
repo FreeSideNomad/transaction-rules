@@ -124,7 +124,7 @@ mod test_loan_given {
 
     /// `create_loan_account`: interest and redemption schedules start on 31 March and
     /// additionally include the end date.
-    fn create_loan_account(rt: &AccountTypeRuntime, start: Date) -> (Account, Date) {
+    fn create_loan_account(rt: &AccountTypeRuntime, start: Date) -> (ForecastAccount, Date) {
         let end = start + 25.years();
         let acc = rt.open(loan_params(start, end)).unwrap();
         let mut schedules = Vec::new();
@@ -279,7 +279,7 @@ mod test_runtime {
         monthly_fee: Decimal,
         deposit: Decimal,
         withholding: &[(Date, Decimal)],
-    ) -> Account {
+    ) -> ForecastAccount {
         let start = d(2019, 1, 1);
         let params = OpenParams {
             start_date: Some(start),
@@ -314,7 +314,7 @@ mod test_runtime {
         let acc = rt.open(scalar_params(d(2026, 12, 3))).unwrap();
         assert_eq!(3, acc.positions().len());
         let json = serde_json::to_string(&acc).unwrap();
-        let acc2: Account = serde_json::from_str(&json).unwrap();
+        let acc2: ForecastAccount = serde_json::from_str(&json).unwrap();
         assert_eq!(acc.start_date(), acc2.start_date());
     }
 

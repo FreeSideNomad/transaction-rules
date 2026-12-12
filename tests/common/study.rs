@@ -71,7 +71,7 @@ pub fn params(c: &Case) -> OpenParams {
 
 pub fn balance(rt: &AccountTypeRuntime, c: &Case, payment: Decimal) -> Decimal {
     let mut acc = rt.open(params(c)).unwrap();
-    acc.apply_calculated_instalment(payment);
+    rt.apply_calculated_instalment(&mut acc, payment).unwrap();
     rt.forecast(&mut acc, c.start + i64::from(c.years).years())
         .unwrap();
     rt.position(&acc, "principal").unwrap()

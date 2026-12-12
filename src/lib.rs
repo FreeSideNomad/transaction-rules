@@ -75,10 +75,13 @@
 //! shared objects (e.g. a holiday [`Calendar`]), per-account objects ([`per_account`]) and extra
 //! rate-table methods. `AccountType` itself stays serialisable data.
 //!
-//! An [`Account`] exposes its state through read-only getters (`start_date()`, `positions()`,
-//! `transactions()`, ...) and is serialisable too. After loading one, pass it to
-//! [`AccountTypeRuntime::reopen`] to rebuild its working state; every runtime method checks that
-//! the account was opened with the runtime's product.
+//! Accounts come in two distinct types over a shared [`AccountCore`] expression context:
+//! [`ForecastAccount`] (opened with [`AccountTypeRuntime::open`], serialisable and reopened with
+//! [`AccountTypeRuntime::reopen`]) for forecasts and payment solving, and [`LiveAccount`] (opened
+//! with [`AccountTypeRuntime::open_live`] or loaded via [`AccountTypeRuntime::load_state`]) for
+//! day-by-day live processing. Both dereference to [`AccountCore`] for read-only getters
+//! (`start_date()`, `positions()`, `transactions()`, ...) and shared runtime queries (`position`,
+//! `rules`, `resolved_on`, `evaluate`, `schedule`); every runtime method checks account ownership.
 #![warn(missing_docs)]
 
 #[doc = include_str!("../GUIDE.md")]
@@ -99,7 +102,7 @@ mod schedule;
 mod solver;
 mod state;
 
-pub use account::{Account, OpenParams, PropertyValue};
+pub use account::{AccountCore, ForecastAccount, LiveAccount, OpenParams, PropertyValue};
 pub use calendar::{BusinessDayCalculation, Calendar, HolidayDate};
 pub use diff::{TransactionDifference, valuation_difference};
 pub use expressions::Expressions;
@@ -115,7 +118,7 @@ pub use plan::Period;
 pub use rules::{
     AccountChange, AccountRule, DateValue, Resolved, RuleAction, RuleBody, RuleKind, Source,
 };
-pub use runtime::{AccountTypeRuntime, Applied, RuntimeBuilder};
+pub use runtime::{AccountTypeRuntime, Applied, ChangeableAccount, RuntimeBuilder};
 pub use schedule::{HORIZON_YEARS, Schedule};
 pub use solver::Solved;
 pub use state::AccountState;

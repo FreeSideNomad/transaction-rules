@@ -19,7 +19,7 @@ fn a_deserialised_live_account_is_refused_until_loaded() {
     let rt = runtime();
     let acc = opened(&rt, d(2027, 1, 1));
     let json = serde_json::to_string(&acc).unwrap();
-    let mut back: Account = serde_json::from_str(&json).unwrap();
+    let mut back: LiveAccount = serde_json::from_str(&json).unwrap();
     assert!(rt.advance(&mut back, d(2027, 1, 2)).is_err());
 }
 

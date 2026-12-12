@@ -199,7 +199,7 @@ fn roll_refuses_a_pending_day_end_for_another_day() {
         e.message(),
         "the pending day-end is for 2027-01-01, the open day is 2027-01-02"
     );
-    assert_eq!(acc.open_day(), Some(d(2027, 1, 2)));
+    assert_eq!(acc.open_day(), d(2027, 1, 2));
     assert_eq!(rt.save_state(&acc).unwrap(), before);
 }
 
@@ -215,7 +215,7 @@ fn roll_refuses_a_pending_day_end_whose_sequences_dont_add_up() {
         e.message(),
         "the pending day-end for 2027-01-01 doesn't match the account's product"
     );
-    assert_eq!(acc.open_day(), Some(d(2027, 1, 1)));
+    assert_eq!(acc.open_day(), d(2027, 1, 1));
     assert_eq!(rt.save_state(&acc).unwrap(), before);
 }
 

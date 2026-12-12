@@ -13,11 +13,11 @@ struct Customer {
     discount: Decimal,
 }
 
-fn customer() -> ObjectNamespace<Account, Customer> {
+fn customer() -> ObjectNamespace<AccountCore, Customer> {
     per_account::<Customer>("customer").field("discount", |c: &Customer| Ok(Value::Num(c.discount)))
 }
 
-fn calendar() -> ObjectNamespace<Account, Calendar> {
+fn calendar() -> ObjectNamespace<AccountCore, Calendar> {
     ObjectNamespace::shared("calendar", Arc::new(get_euro_calendar()))
         .field("name", |c: &Calendar| {
             Ok(Value::Str(c.name.as_str().into()))
@@ -30,8 +30,8 @@ fn calendar() -> ObjectNamespace<Account, Calendar> {
         })
 }
 
-fn forecast_principal(rt: &AccountTypeRuntime, acc: &mut Account) -> Decimal {
-    acc.apply_calculated_instalment(dec!(2761.02));
+fn forecast_principal(rt: &AccountTypeRuntime, acc: &mut ForecastAccount) -> Decimal {
+    rt.apply_calculated_instalment(acc, dec!(2761.02)).unwrap();
     rt.forecast(acc, mortgage::END).unwrap();
     rt.position(acc, "principal").unwrap()
 }
@@ -160,7 +160,9 @@ fn registered_namespace_can_replace_a_built_in() {
     // e.g. an application exposing `account` differently: later registration wins
     let rt = AccountTypeRuntime::builder(mortgage::product())
         .environment(|env| {
-            env.variable("value_date", |_: &Account| Ok(Value::Date(d(2000, 1, 1))));
+            env.variable("value_date", |_: &AccountCore| {
+                Ok(Value::Date(d(2000, 1, 1)))
+            });
         })
         .build()
         .unwrap();
@@ -168,5 +170,61 @@ fn registered_namespace_can_replace_a_built_in() {
     assert_eq!(
         rt.evaluate(&acc, "value_date", mortgage::START).unwrap(),
         Value::Date(d(2000, 1, 1))
+    );
+}
+
+#[test]
+fn shared_expression_context_and_queries_work_for_both_live_and_forecast_accounts() {
+    let mut product = deposit::deposit_product();
+    product.add_property_type("margin");
+    let rt = AccountTypeRuntime::builder(product)
+        .variable("account_start", |a: &AccountCore| {
+            Ok(Value::Date(a.start_date()))
+        })
+        .namespace(customer())
+        .namespace(calendar())
+        .build()
+        .unwrap();
+
+    let start = d(2027, 1, 1);
+    let params = OpenParams::new(start).with_property("margin", dec!(0.005));
+    let mut forecast = rt.open(params.clone()).unwrap();
+    let mut live = rt.open_live(params).unwrap();
+
+    forecast.insert_extension(Customer {
+        discount: dec!(0.001),
+    });
+    live.insert_extension(Customer {
+        discount: dec!(0.002),
+    });
+
+    // Shared runtime queries and expression evaluation work on both types via AccountCore.
+    assert_eq!(
+        rt.evaluate(&forecast, "customer.discount", start).unwrap(),
+        Value::Num(dec!(0.001))
+    );
+    assert_eq!(
+        rt.evaluate(&live, "customer.discount", start).unwrap(),
+        Value::Num(dec!(0.002))
+    );
+    assert_eq!(
+        rt.evaluate(&forecast, "account_start", start).unwrap(),
+        Value::Date(start)
+    );
+    assert_eq!(
+        rt.evaluate(&live, "account_start", start).unwrap(),
+        Value::Date(start)
+    );
+    assert_eq!(rt.position(&forecast, "balance").unwrap(), dec!(0));
+    assert_eq!(rt.position(&live, "balance").unwrap(), dec!(0));
+    assert!(rt.rules(&forecast).is_empty());
+    assert!(rt.rules(&live).is_empty());
+    assert_eq!(
+        rt.resolved_on(&forecast, start),
+        rt.resolved_on(&live, start)
+    );
+    assert_eq!(
+        rt.schedule(&forecast, "daily").unwrap(),
+        rt.schedule(&live, "daily").unwrap()
     );
 }

@@ -1,5 +1,5 @@
 //! Compact account state for storage (E16).
-use crate::account::Account;
+use crate::account::{AccountCore, LiveAccount};
 use crate::model::{AccountType, BusinessDayAdjustment, EndType, Frequency, Timing, err};
 use crate::plan::Plan;
 use crate::rules::{AccountRule, RuleAction, RuleBody, RuleKind};
@@ -246,7 +246,7 @@ const EMPTY_TERMS_HASH: u64 = {
 
 // The order and tags define the persisted encoding. Slot order encodes property and date
 // indexes; BTreeMap entries are in date order. Rule audit timestamps are excluded.
-pub(crate) fn terms_hash(acc: &Account) -> u64 {
+pub(crate) fn terms_hash(acc: &AccountCore) -> u64 {
     let rules = acc.rules_slice();
     let dated_dates = acc.dated_dates();
     let dated_properties = acc.dated_properties();
@@ -303,27 +303,30 @@ impl AccountType {
     }
 }
 
-pub(crate) fn save(p: &AccountType, shape_hash: u64, acc: &Account) -> Result<AccountState, Error> {
-    let open_day = crate::live::open_day(acc)?;
-    if !acc.transactions.is_empty() {
+pub(crate) fn save(
+    p: &AccountType,
+    shape_hash: u64,
+    acc: &LiveAccount,
+) -> Result<AccountState, Error> {
+    if !acc.core.transactions.is_empty() {
         return err("take the untaken postings before saving the state");
     }
     Ok(AccountState {
         product: p.name.clone(),
         version: p.version,
         shape: shape_hash,
-        start_date: acc.start_date,
-        open_day,
+        start_date: acc.core.start_date,
+        open_day: acc.open_day,
         next_sequence: acc.next_sequence,
-        positions: acc.positions.clone(),
-        properties: acc.properties.clone(),
-        dated_properties: acc.dated_properties().to_vec(),
-        dates: acc.dates.clone(),
-        dated_dates: acc.dated_dates().to_vec(),
-        rules: acc.rules_slice().to_vec(),
-        schedules: acc.schedules.clone(),
-        supplied_schedules: if acc.supplied_schedules.iter().any(|&b| b) {
-            acc.supplied_schedules.clone()
+        positions: acc.core.positions.clone(),
+        properties: acc.core.properties.clone(),
+        dated_properties: acc.core.dated_properties().to_vec(),
+        dates: acc.core.dates.clone(),
+        dated_dates: acc.core.dated_dates().to_vec(),
+        rules: acc.core.rules_slice().to_vec(),
+        schedules: acc.core.schedules.clone(),
+        supplied_schedules: if acc.core.supplied_schedules.iter().any(|&b| b) {
+            acc.core.supplied_schedules.clone()
         } else {
             Vec::new()
         },
@@ -336,7 +339,7 @@ pub(crate) fn load(
     shape_hash: u64,
     plan: Arc<Plan>,
     s: AccountState,
-) -> Result<Account, Error> {
+) -> Result<LiveAccount, Error> {
     if p.instalment.is_some() {
         return err("live accounts do not support instalments");
     }
@@ -392,7 +395,7 @@ pub(crate) fn load(
             s.open_day, s.start_date
         ));
     }
-    Ok(Account::live(p, plan, s))
+    Ok(LiveAccount::from_state(p, plan, s))
 }
 
 #[cfg(test)]
@@ -461,8 +464,8 @@ mod tests {
                 ..Default::default()
             })
             .unwrap();
-        assert!(acc.rules.is_none());
-        assert!(acc.supplied_schedules.is_empty());
+        assert!(acc.core.rules.is_none());
+        assert!(acc.core.supplied_schedules.is_empty());
         assert_eq!(acc.terms_hash, EMPTY_TERMS_HASH);
         assert_eq!(acc.terms_hash, terms_hash(&acc));
 
@@ -478,14 +481,14 @@ mod tests {
         };
         rt.apply_changes(&mut acc, &[AccountChange::Attach(waiver)], &[])
             .unwrap();
-        assert!(acc.rules.is_some());
+        assert!(acc.core.rules.is_some());
         assert_eq!(acc.terms_hash, terms_hash(&acc));
         assert_ne!(acc.terms_hash, EMPTY_TERMS_HASH);
 
         let mut cloned = acc.clone();
         assert!(Arc::ptr_eq(
-            acc.rules.as_ref().unwrap(),
-            cloned.rules.as_ref().unwrap()
+            acc.core.rules.as_ref().unwrap(),
+            cloned.core.rules.as_ref().unwrap()
         ));
         let before_hash = acc.terms_hash;
         rt.apply_changes(
@@ -498,8 +501,8 @@ mod tests {
         )
         .unwrap();
         assert!(!Arc::ptr_eq(
-            acc.rules.as_ref().unwrap(),
-            cloned.rules.as_ref().unwrap()
+            acc.core.rules.as_ref().unwrap(),
+            cloned.core.rules.as_ref().unwrap()
         ));
         assert_eq!(acc.terms_hash, before_hash);
         assert_eq!(cloned.terms_hash, terms_hash(&cloned));
@@ -507,12 +510,12 @@ mod tests {
 
         let loaded = rt.load_state(rt.save_state(&cloned).unwrap()).unwrap();
         assert_eq!(loaded.terms_hash, cloned.terms_hash);
-        assert!(loaded.supplied_schedules.is_empty());
+        assert!(loaded.core.supplied_schedules.is_empty());
 
         let json = serde_json::to_string(&cloned).unwrap();
-        let raw: Account = serde_json::from_str(&json).unwrap();
+        let raw: LiveAccount = serde_json::from_str(&json).unwrap();
         assert_eq!(raw.terms_hash, 0);
-        let reopened = rt.reopen(raw).unwrap();
+        let reopened = rt.reopen_live(raw).unwrap();
         assert_eq!(reopened.terms_hash, cloned.terms_hash);
     }
 
@@ -539,12 +542,12 @@ mod tests {
             .unwrap();
         let mut cloned = acc.clone();
         assert!(Arc::ptr_eq(
-            acc.dated_properties.as_ref().unwrap(),
-            cloned.dated_properties.as_ref().unwrap()
+            acc.core.dated_properties.as_ref().unwrap(),
+            cloned.core.dated_properties.as_ref().unwrap()
         ));
         assert!(Arc::ptr_eq(
-            acc.dated_dates.as_ref().unwrap(),
-            cloned.dated_dates.as_ref().unwrap()
+            acc.core.dated_dates.as_ref().unwrap(),
+            cloned.core.dated_dates.as_ref().unwrap()
         ));
 
         // Copy-on-write on property change leaves dated_dates shared and acc unchanged.
@@ -559,12 +562,12 @@ mod tests {
         )
         .unwrap();
         assert!(!Arc::ptr_eq(
-            acc.dated_properties.as_ref().unwrap(),
-            cloned.dated_properties.as_ref().unwrap()
+            acc.core.dated_properties.as_ref().unwrap(),
+            cloned.core.dated_properties.as_ref().unwrap()
         ));
         assert!(Arc::ptr_eq(
-            acc.dated_dates.as_ref().unwrap(),
-            cloned.dated_dates.as_ref().unwrap()
+            acc.core.dated_dates.as_ref().unwrap(),
+            cloned.core.dated_dates.as_ref().unwrap()
         ));
         assert_eq!(acc.dated_properties()[0].as_ref().unwrap().len(), 1);
         assert_eq!(cloned.dated_properties()[0].as_ref().unwrap().len(), 2);
@@ -581,8 +584,8 @@ mod tests {
         )
         .unwrap();
         assert!(!Arc::ptr_eq(
-            acc.dated_dates.as_ref().unwrap(),
-            cloned.dated_dates.as_ref().unwrap()
+            acc.core.dated_dates.as_ref().unwrap(),
+            cloned.core.dated_dates.as_ref().unwrap()
         ));
         assert_eq!(acc.dated_dates()[0].as_ref().unwrap().len(), 1);
         assert_eq!(cloned.dated_dates()[0].as_ref().unwrap().len(), 2);
@@ -597,8 +600,8 @@ mod tests {
         // Empty properties/dates stay None (no Arc allocation) and serialise as [].
         let empty_rt = minimal_runtime();
         let empty = empty_rt.open_live(OpenParams::new(d(2027, 1, 1))).unwrap();
-        assert!(empty.dated_properties.is_none());
-        assert!(empty.dated_dates.is_none());
+        assert!(empty.core.dated_properties.is_none());
+        assert!(empty.core.dated_dates.is_none());
         let empty_json = serde_json::to_value(&empty).unwrap();
         assert_eq!(empty_json["dated_properties"], serde_json::json!([]));
         assert_eq!(empty_json["dated_dates"], serde_json::json!([]));

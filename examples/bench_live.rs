@@ -103,7 +103,7 @@ fn rules(k: usize) -> Vec<AccountRule> {
 
 /// As `january`, with account rules attached at open: opened 1 December 2026, open day
 /// 1 January 2027, `balance` and nothing else.
-fn january_with(rt: &AccountTypeRuntime, rules: Vec<AccountRule>, balance: Decimal) -> Account {
+fn january_with(rt: &AccountTypeRuntime, rules: Vec<AccountRule>, balance: Decimal) -> LiveAccount {
     let acc = rt
         .open_live(OpenParams {
             start_date: Some(d(2026, 12, 1)),
@@ -121,7 +121,7 @@ fn january_with(rt: &AccountTypeRuntime, rules: Vec<AccountRule>, balance: Decim
 
 /// Mean µs per day-end over `days` consecutive day-ends, after `days / 10` warm-up day-ends,
 /// taking the postings after each.
-fn day_ends(rt: &AccountTypeRuntime, base: &Account, days: i32) -> f64 {
+fn day_ends(rt: &AccountTypeRuntime, base: &LiveAccount, days: i32) -> f64 {
     let mut warm = base.clone();
     let mut day = d(2027, 1, 1);
     for _ in 0..days / 10 {
@@ -206,7 +206,7 @@ fn main() {
     println!(
         "\nEngine 0.3 account rules (R10.5)\n\n| Operation | Measured | Target |\n|---|---|---|"
     );
-    let accounts: Vec<(usize, Account)> = [0, 3, 5]
+    let accounts: Vec<(usize, LiveAccount)> = [0, 3, 5]
         .into_iter()
         .map(|k| (k, january_with(&rt, rules(k), dec!(25000))))
         .collect();

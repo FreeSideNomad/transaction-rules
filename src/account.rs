@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use std::any::{Any, TypeId};
 use std::cell::Cell;
 use std::collections::BTreeMap;
+use std::ops::Deref;
 use std::sync::Arc;
 
 type DatedSlots<T> = Vec<Option<BTreeMap<Date, T>>>;
@@ -100,13 +101,14 @@ impl OpenParams {
     }
 }
 
-/// An open account: its parameters, positions and posted transactions.
+/// Shared account state and expression context behind [`ForecastAccount`] and [`LiveAccount`].
 ///
-/// Created by [`AccountTypeRuntime::open`](crate::AccountTypeRuntime::open). Serialisable; a
-/// deserialised account must be reopened with
-/// [`AccountTypeRuntime::reopen`](crate::AccountTypeRuntime::reopen) before it can be forecast.
+/// Both account types dereference to `AccountCore`, so read-only getters (`start_date()`,
+/// `positions()`, `transactions()`, ...), shared runtime queries (`position`, `rules`,
+/// `resolved_on`, `evaluate`, `schedule`), [`Environment<AccountCore>`](crate::Environment) and
+/// [`per_account`](crate::per_account) work uniformly for both.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Account {
+pub struct AccountCore {
     /// Name of the product that opened the account.
     product: String,
     /// Start date.
@@ -131,35 +133,96 @@ pub struct Account {
     /// Whether each schedule was supplied at open, by schedule index.
     #[serde(default)]
     pub(crate) supplied_schedules: Vec<bool>,
-    /// Posted transactions, in posting order.
+    /// Posted transactions, in posting order (all forecast postings, or untaken live postings).
     pub(crate) transactions: Vec<Transaction>,
-    /// Instalment amounts, by day offset from the start date.
-    #[serde(with = "sparse_instalments")]
-    pub(crate) instalments: Vec<Option<Instalment>>,
-    /// Offset of a last instalment fixed by `calculate_payment(.., adjust_last_payment = true)`.
-    pub(crate) adjusted_last: Option<usize>,
-    // ---- derived at open (not serialised; reopen an account to rebuild) ----
-    #[serde(skip)]
-    opened: bool,
+    // ---- derived at open (not serialised; reopen or load to rebuild) ----
     #[serde(skip)]
     frame: Cell<Frame>,
     #[serde(skip)]
     extensions: Extensions,
     #[serde(skip)]
-    pub(crate) due: Vec<Vec<bool>>,
-    /// The open day of a live account; `None` for an account used for forecasts.
+    pub(crate) plan: Arc<Plan>,
+}
+
+/// An account used for forecasting and payment solving.
+///
+/// Created by [`AccountTypeRuntime::open`](crate::AccountTypeRuntime::open). Dereferences to
+/// [`AccountCore`] for read-only getters and shared runtime operations. Serialisable; a
+/// deserialised account must be reopened with
+/// [`AccountTypeRuntime::reopen`](crate::AccountTypeRuntime::reopen) before it can be forecast or
+/// solved.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ForecastAccount {
+    #[serde(flatten)]
+    pub(crate) core: AccountCore,
+    /// Instalment amounts, by day offset from the start date.
+    #[serde(default, with = "sparse_instalments")]
+    pub(crate) instalments: Vec<Option<Instalment>>,
+    /// Offset of a last instalment fixed by `calculate_payment(.., adjust_last_payment = true)`.
     #[serde(default)]
-    pub(crate) open_day: Option<Date>,
-    /// The sequence the next returned posting takes (live accounts).
+    pub(crate) adjusted_last: Option<usize>,
+    // ---- derived at open (not serialised; reopen an account to rebuild) ----
+    #[serde(skip)]
+    pub(crate) opened: bool,
+    #[serde(skip)]
+    pub(crate) due: Vec<Vec<bool>>,
+}
+
+/// A live account kept open on one day at a time.
+///
+/// Created by [`AccountTypeRuntime::open_live`](crate::AccountTypeRuntime::open_live) or
+/// [`AccountTypeRuntime::load_state`](crate::AccountTypeRuntime::load_state). Dereferences to
+/// [`AccountCore`] for read-only getters and shared runtime operations. Prefer
+/// [`AccountTypeRuntime::save_state`](crate::AccountTypeRuntime::save_state) and
+/// [`AccountTypeRuntime::load_state`](crate::AccountTypeRuntime::load_state) for persistence; a
+/// directly deserialised `LiveAccount` (including a 0.2 live `Account` JSON) must be passed to
+/// [`AccountTypeRuntime::reopen_live`](crate::AccountTypeRuntime::reopen_live) before use.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LiveAccount {
+    #[serde(flatten)]
+    pub(crate) core: AccountCore,
+    /// The open day of this live account.
+    pub(crate) open_day: Date,
+    /// The sequence the next returned posting takes.
     #[serde(default)]
     pub(crate) next_sequence: u64,
-    /// Positions before start-of-day processing, by day, oldest first (live accounts).
+    /// Positions before start-of-day processing, by day, oldest first.
     #[serde(default)]
     pub(crate) snapshots: Vec<(Date, Vec<Decimal>)>,
     #[serde(skip)]
-    pub(crate) plan: Arc<Plan>,
-    #[serde(skip)]
     pub(crate) terms_hash: u64,
+}
+
+impl Deref for ForecastAccount {
+    type Target = AccountCore;
+
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        &self.core
+    }
+}
+
+impl AsRef<AccountCore> for ForecastAccount {
+    #[inline]
+    fn as_ref(&self) -> &AccountCore {
+        &self.core
+    }
+}
+
+impl Deref for LiveAccount {
+    type Target = AccountCore;
+
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        &self.core
+    }
+}
+
+impl AsRef<AccountCore> for LiveAccount {
+    #[inline]
+    fn as_ref(&self) -> &AccountCore {
+        &self.core
+    }
 }
 
 /// Per-evaluation values (`value_date`, `transaction.amount`), set by the engine before each eval.
@@ -179,16 +242,14 @@ impl std::fmt::Debug for Extensions {
     }
 }
 
-impl Account {
+impl AccountCore {
     /// Whether two accounts use the same compiled plan allocation.
     #[doc(hidden)]
     pub fn shares_plan_with(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.plan, &other.plan)
     }
 
-    /// Attach an application object of type `T` (one per type; replaces an earlier one).
-    /// Expose it to expressions with [`per_account`](crate::per_account).
-    pub fn insert_extension<T: Any + Send + Sync>(&mut self, value: T) {
+    pub(crate) fn insert_extension<T: Any + Send + Sync>(&mut self, value: T) {
         self.extensions.0.retain(|(t, _)| *t != TypeId::of::<T>());
         self.extensions.0.push((TypeId::of::<T>(), Arc::new(value)));
     }
@@ -290,10 +351,10 @@ impl Account {
         Arc::make_mut(self.rules.get_or_insert_with(|| Arc::new(Vec::new())))
     }
 
-    /// Lightweight clone for `pending`: shares rules and plan, skips snapshots and untaken
-    /// postings that day-end evaluation never reads.
+    /// Lightweight clone for `pending`: shares rules and plan, skips untaken postings that
+    /// day-end evaluation never reads.
     pub(crate) fn clone_for_pending(&self) -> Self {
-        Account {
+        AccountCore {
             product: self.product.clone(),
             start_date: self.start_date,
             positions: self.positions.clone(),
@@ -305,22 +366,17 @@ impl Account {
             schedules: self.schedules.clone(),
             supplied_schedules: Vec::new(),
             transactions: Vec::new(),
-            instalments: Vec::new(),
-            adjusted_last: None,
-            opened: self.opened,
             frame: self.frame.clone(),
             extensions: self.extensions.clone(),
-            due: Vec::new(),
-            open_day: self.open_day,
-            next_sequence: self.next_sequence,
-            snapshots: Vec::new(),
             plan: self.plan.clone(),
-            terms_hash: self.terms_hash,
         }
     }
 
     /// Check the parameters and evaluate the start-date schedules.
-    pub(crate) fn open_base(rt: &AccountTypeRuntime, params: OpenParams) -> Result<Account, Error> {
+    pub(crate) fn open_base(
+        rt: &AccountTypeRuntime,
+        params: OpenParams,
+    ) -> Result<AccountCore, Error> {
         let p = rt.product();
         let b = rt.expressions();
         let start_date = params
@@ -379,7 +435,7 @@ impl Account {
             check_business_day_adjustment(name, given.adjustment)?;
         }
         let plan = plan_with_rules(rt, &params.rules, false)?;
-        let mut acc = Account {
+        let mut core = AccountCore {
             product: p.name.clone(),
             start_date,
             positions: vec![Decimal::ZERO; p.positions.len()],
@@ -391,132 +447,34 @@ impl Account {
             schedules: Vec::new(),
             supplied_schedules: Vec::new(),
             transactions: Vec::new(),
-            instalments: Vec::new(),
-            adjusted_last: None,
-            open_day: None,
-            next_sequence: 0,
-            snapshots: Vec::new(),
-            opened: false,
             frame: Cell::new(Frame {
                 value_date: start_date,
                 transaction_amount: None,
             }),
             extensions: Extensions::default(),
-            due: Vec::new(),
             plan,
-            terms_hash: 0,
         };
 
         // schedules: expressions evaluated with value_date = account start
         for (i, s) in p.schedule_types.iter().enumerate() {
-            acc.set_frame(start_date, None);
+            core.set_frame(start_date, None);
             let schedule =
                 if let Some((_, given)) = params.schedules.iter().find(|(n, _)| n == &s.name) {
                     check_interval(&s.name, given.interval)?;
-                    if acc.supplied_schedules.is_empty() {
-                        acc.supplied_schedules.resize(p.schedule_types.len(), false);
+                    if core.supplied_schedules.is_empty() {
+                        core.supplied_schedules
+                            .resize(p.schedule_types.len(), false);
                     }
-                    acc.supplied_schedules[i] = true;
+                    core.supplied_schedules[i] = true;
                     given.clone()
                 } else {
-                    evaluate_schedule(s, b, &acc)?
+                    evaluate_schedule(s, b, &core)?
                 };
-            acc.schedules.push(schedule);
+            core.schedules.push(schedule);
         }
-        evaluate_schedule_bodies(rt, &mut acc, &[])?;
-        acc.plan = account_plan(rt, &acc)?;
-        acc.terms_hash = crate::state::terms_hash(&acc);
-        Ok(acc)
-    }
-
-    /// A live account from saved state (checked by `state::load`).
-    pub(crate) fn live(p: &AccountType, plan: Arc<Plan>, s: crate::state::AccountState) -> Account {
-        Account {
-            product: p.name.clone(),
-            start_date: s.start_date,
-            positions: s.positions,
-            properties: s.properties,
-            dated_properties: (!s.dated_properties.is_empty())
-                .then(|| Arc::new(s.dated_properties)),
-            dates: s.dates,
-            dated_dates: (!s.dated_dates.is_empty()).then(|| Arc::new(s.dated_dates)),
-            rules: (!s.rules.is_empty()).then(|| Arc::new(s.rules)),
-            schedules: s.schedules,
-            supplied_schedules: s.supplied_schedules,
-            transactions: Vec::new(),
-            instalments: Vec::new(),
-            adjusted_last: None,
-            open_day: Some(s.open_day),
-            next_sequence: s.next_sequence,
-            snapshots: s.snapshots,
-            opened: false,
-            frame: Cell::new(Frame {
-                value_date: s.open_day,
-                transaction_amount: None,
-            }),
-            extensions: Extensions::default(),
-            due: Vec::new(),
-            plan,
-            terms_hash: 0,
-        }
-    }
-
-    /// The open day of a live account
-    /// ([`AccountTypeRuntime::open_live`](crate::AccountTypeRuntime::open_live)).
-    pub fn open_day(&self) -> Option<Date> {
-        self.open_day
-    }
-
-    /// Rebuild what `open` derives (plan, due dates, instalment slots) for a loaded account.
-    pub(crate) fn reopen(rt: &AccountTypeRuntime, mut acc: Account) -> Result<Account, Error> {
-        let p = rt.product();
-        acc.check_product(p)?;
-        let shape = [
-            (acc.positions.len(), p.positions.len(), "positions"),
-            (acc.properties.len(), p.properties.len(), "properties"),
-            (
-                acc.dated_properties().len(),
-                p.properties.len(),
-                "properties",
-            ),
-            (acc.dates.len(), p.dates.len(), "dates"),
-            (acc.schedules.len(), p.schedule_types.len(), "schedules"),
-        ];
-        if let Some((has, wants, what)) = shape.into_iter().find(|(a, b, _)| a != b) {
-            return err(format!(
-                "account has {has} {what} but product '{}' has {wants}; it was opened with a different version of the product",
-                p.name
-            ));
-        }
-        if let Some(t) = acc
-            .transactions
-            .iter()
-            .find(|t| usize::from(t.transaction_type) >= p.transaction_types.len())
-        {
-            return err(format!(
-                "account has a transaction of type {} but product '{}' has {} transaction types; it was opened with a different version of the product",
-                t.transaction_type,
-                p.name,
-                p.transaction_types.len()
-            ));
-        }
-        rt.restore_plan(&mut acc)?;
-        acc.derive(p)?;
-        Ok(acc)
-    }
-
-    /// The account belongs to `p`, and (with `opened`) has its derived state.
-    pub(crate) fn check(&self, p: &AccountType, opened: bool) -> Result<(), Error> {
-        self.check_product(p)?;
-        if opened && self.open_day.is_some() {
-            return err(
-                "a live account is advanced with advance, post and post_back_valued, not forecast",
-            );
-        }
-        if opened && !self.opened {
-            return err("account must be reopened with AccountTypeRuntime::reopen after loading");
-        }
-        Ok(())
+        evaluate_schedule_bodies(rt, &mut core, &[])?;
+        core.plan = account_plan(rt, &core)?;
+        Ok(core)
     }
 
     pub(crate) fn check_product(&self, p: &AccountType) -> Result<(), Error> {
@@ -529,105 +487,38 @@ impl Account {
         Ok(())
     }
 
-    /// Due flags from the schedules, and an instalment slot on every instalment date (keeping
-    /// amounts already set, e.g. by a loaded account).
-    pub(crate) fn derive(&mut self, p: &AccountType) -> Result<(), Error> {
-        let days = horizon_days(self.start_date)?;
-        let start_date = self.start_date;
-        self.due = if self.plan.has_account_terms {
-            let mut flags = vec![Vec::new(); self.plan.due_index.len()];
-            for (&schedule, &index) in &self.plan.due_index {
-                flags[index] = self.resolved_due_flags(schedule, days);
-            }
-            flags
-        } else {
-            self.schedules
-                .iter_mut()
-                .map(|s| s.due_flags(start_date, days))
-                .collect()
-        };
-        let mut instalments = vec![None; days];
-        if let Some(i) = &p.instalment {
-            let sched = self
-                .plan
-                .instalment_sched
-                .map_or_else(|| p.schedule_type(&i.schedule), Ok)?;
-            let slot = self
-                .plan
-                .due_slot(SchedRef::Product(sched))
-                .expect("the instalment schedule has due flags");
-            for (off, due) in self.due[slot].iter().enumerate() {
-                if *due {
-                    instalments[off] = Some(
-                        self.instalments
-                            .get(off)
-                            .copied()
-                            .flatten()
-                            .unwrap_or(Instalment {
-                                amount: Decimal::ZERO,
-                                is_fixed: false,
-                            }),
-                    );
-                }
-            }
+    pub(crate) fn check_reopen_shape(&self, p: &AccountType) -> Result<(), Error> {
+        self.check_product(p)?;
+        let shape = [
+            (self.positions.len(), p.positions.len(), "positions"),
+            (self.properties.len(), p.properties.len(), "properties"),
+            (
+                self.dated_properties().len(),
+                p.properties.len(),
+                "properties",
+            ),
+            (self.dates.len(), p.dates.len(), "dates"),
+            (self.schedules.len(), p.schedule_types.len(), "schedules"),
+        ];
+        if let Some((has, wants, what)) = shape.into_iter().find(|(a, b, _)| a != b) {
+            return err(format!(
+                "account has {has} {what} but product '{}' has {wants}; it was opened with a different version of the product",
+                p.name
+            ));
         }
-        self.instalments = instalments;
-        if self
-            .adjusted_last
-            .is_some_and(|o| self.instalments.get(o).copied().flatten().is_none())
-        {
-            self.adjusted_last = None;
-        }
-        if let (Some(solve), Some(i)) = (self.maturity(), &p.instalment) {
-            let last = add_days(self.start_date, days as i64 - 1).unwrap_or(Date::MAX);
-            if solve < self.start_date || solve > last {
-                return err(format!(
-                    "{} {solve} must be between the start date {} and the account horizon {last}",
-                    i.solve_for_date, self.start_date
-                ));
-            }
-        }
-        self.opened = true;
-        Ok(())
-    }
-
-    /// Set the amount of every calculated (not fixed) instalment, e.g. a known payment.
-    pub fn apply_calculated_instalment(&mut self, amount: Decimal) {
-        self.apply_calculated_instalment_from(0, amount);
-    }
-
-    /// Set the amount of every calculated (not fixed) instalment at offset `from_off` or later.
-    pub(crate) fn apply_calculated_instalment_from(&mut self, from_off: usize, amount: Decimal) {
-        for i in self.instalments.iter_mut().skip(from_off).flatten() {
-            if !i.is_fixed {
-                i.amount = amount;
-            }
-        }
-    }
-
-    /// Every instalment slot: its date and amount (R7.7).
-    pub(crate) fn instalment_list(&self) -> Vec<(Date, Decimal)> {
-        self.instalments
+        if let Some(t) = self
+            .transactions
             .iter()
-            .enumerate()
-            .filter_map(|(off, i)| {
-                Some((add_days(self.start_date, off as i64)?, i.as_ref()?.amount))
-            })
-            .collect()
-    }
-
-    /// The instalment's maturity: the latest value of its solve date (R7.1).
-    pub(crate) fn maturity(&self) -> Option<Date> {
-        let (_, _, _, date) = self.plan.instalment?;
-        Some(self.date_at(date, Date::MAX))
-    }
-
-    /// Whether an instalment slot falls on `from` or later, up to `to`.
-    pub(crate) fn has_instalment_between(&self, from: Date, to: Date) -> bool {
-        self.instalments.iter().enumerate().any(|(off, i)| {
-            i.is_some()
-                && add_days(self.start_date, off as i64).is_some_and(|d| from <= d && d <= to)
-        })
+            .find(|t| usize::from(t.transaction_type) >= p.transaction_types.len())
+        {
+            return err(format!(
+                "account has a transaction of type {} but product '{}' has {} transaction types; it was opened with a different version of the product",
+                t.transaction_type,
+                p.name,
+                p.transaction_types.len()
+            ));
+        }
+        Ok(())
     }
 
     pub(crate) fn position(&self, p: &AccountType, name: &str) -> Result<Decimal, Error> {
@@ -636,23 +527,6 @@ impl Account {
 
     pub(crate) fn schedule(&self, p: &AccountType, name: &str) -> Result<&Schedule, Error> {
         Ok(&self.schedules[p.schedule_type(name)?])
-    }
-
-    pub(crate) fn schedule_dates(&self, p: &AccountType, name: &str) -> Result<Vec<Date>, Error> {
-        let schedule = SchedRef::Product(p.schedule_type(name)?);
-        let uncached;
-        let flags = if let Some(slot) = self.plan.due_slot(schedule) {
-            &self.due[slot]
-        } else {
-            uncached = self.resolved_due_flags(schedule, horizon_days(self.start_date)?);
-            &uncached
-        };
-        Ok(flags
-            .iter()
-            .enumerate()
-            .filter(|(_, due)| **due)
-            .filter_map(|(off, _)| add_days(self.start_date, off as i64))
-            .collect())
     }
 
     fn resolved_due_flags(&self, schedule: SchedRef, days: usize) -> Vec<bool> {
@@ -685,14 +559,269 @@ impl Account {
             .map_or(self.dates[i], |(_, date)| *date)
     }
 
-    pub(crate) fn reset(&mut self) {
-        self.positions.iter_mut().for_each(|p| *p = Decimal::ZERO);
-        self.transactions.clear();
-    }
-
     #[inline]
     pub(crate) fn offset(&self, d: Date) -> usize {
         days_from(self.start_date, d) as usize
+    }
+}
+
+impl ForecastAccount {
+    pub(crate) fn from_core(core: AccountCore) -> Self {
+        Self {
+            core,
+            instalments: Vec::new(),
+            adjusted_last: None,
+            opened: false,
+            due: Vec::new(),
+        }
+    }
+
+    /// Attach an application object of type `T` (one per type; replaces an earlier one).
+    /// Expose it to expressions with [`per_account`](crate::per_account).
+    pub fn insert_extension<T: Any + Send + Sync>(&mut self, value: T) {
+        self.core.insert_extension(value);
+    }
+
+    /// Rebuild what `open` derives (plan, due dates, instalment slots) for a loaded forecast
+    /// account.
+    pub(crate) fn reopen(
+        rt: &AccountTypeRuntime,
+        mut acc: ForecastAccount,
+    ) -> Result<ForecastAccount, Error> {
+        let p = rt.product();
+        acc.core.check_reopen_shape(p)?;
+        rt.restore_plan(&mut acc.core)?;
+        acc.derive(p)?;
+        Ok(acc)
+    }
+
+    /// The account belongs to `p`, and (with `opened`) has its derived state.
+    pub(crate) fn check(&self, p: &AccountType, opened: bool) -> Result<(), Error> {
+        self.core.check_product(p)?;
+        if opened && !self.opened {
+            return err("account must be reopened with AccountTypeRuntime::reopen after loading");
+        }
+        Ok(())
+    }
+
+    /// Due flags from the schedules, and an instalment slot on every instalment date (keeping
+    /// amounts already set, e.g. by a loaded account).
+    pub(crate) fn derive(&mut self, p: &AccountType) -> Result<(), Error> {
+        let days = horizon_days(self.core.start_date)?;
+        let start_date = self.core.start_date;
+        self.due = if self.core.plan.has_account_terms {
+            let mut flags = vec![Vec::new(); self.core.plan.due_index.len()];
+            for (&schedule, &index) in &self.core.plan.due_index {
+                flags[index] = self.core.resolved_due_flags(schedule, days);
+            }
+            flags
+        } else {
+            self.core
+                .schedules
+                .iter_mut()
+                .map(|s| s.due_flags(start_date, days))
+                .collect()
+        };
+        let mut instalments = vec![None; days];
+        if let Some(i) = &p.instalment {
+            let sched = self
+                .core
+                .plan
+                .instalment_sched
+                .map_or_else(|| p.schedule_type(&i.schedule), Ok)?;
+            let slot = self
+                .core
+                .plan
+                .due_slot(SchedRef::Product(sched))
+                .expect("the instalment schedule has due flags");
+            for (off, due) in self.due[slot].iter().enumerate() {
+                if *due {
+                    instalments[off] = Some(
+                        self.instalments
+                            .get(off)
+                            .copied()
+                            .flatten()
+                            .unwrap_or(Instalment {
+                                amount: Decimal::ZERO,
+                                is_fixed: false,
+                            }),
+                    );
+                }
+            }
+        }
+        self.instalments = instalments;
+        if self
+            .adjusted_last
+            .is_some_and(|o| self.instalments.get(o).copied().flatten().is_none())
+        {
+            self.adjusted_last = None;
+        }
+        if let (Some(solve), Some(i)) = (self.maturity(), &p.instalment) {
+            let last = add_days(self.core.start_date, days as i64 - 1).unwrap_or(Date::MAX);
+            if solve < self.core.start_date || solve > last {
+                return err(format!(
+                    "{} {solve} must be between the start date {} and the account horizon {last}",
+                    i.solve_for_date, self.core.start_date
+                ));
+            }
+        }
+        self.opened = true;
+        Ok(())
+    }
+
+    /// Set the amount of every calculated (not fixed) instalment at offset `from_off` or later.
+    pub(crate) fn apply_calculated_instalment_from(&mut self, from_off: usize, amount: Decimal) {
+        for i in self.instalments.iter_mut().skip(from_off).flatten() {
+            if !i.is_fixed {
+                i.amount = amount;
+            }
+        }
+    }
+
+    /// Every instalment slot: its date and amount (R7.7).
+    pub(crate) fn instalment_list(&self) -> Vec<(Date, Decimal)> {
+        self.instalments
+            .iter()
+            .enumerate()
+            .filter_map(|(off, i)| {
+                Some((
+                    add_days(self.core.start_date, off as i64)?,
+                    i.as_ref()?.amount,
+                ))
+            })
+            .collect()
+    }
+
+    /// The instalment's maturity: the latest value of its solve date (R7.1).
+    pub(crate) fn maturity(&self) -> Option<Date> {
+        let (_, _, _, date) = self.core.plan.instalment?;
+        Some(self.core.date_at(date, Date::MAX))
+    }
+
+    /// Whether an instalment slot falls on `from` or later, up to `to`.
+    pub(crate) fn has_instalment_between(&self, from: Date, to: Date) -> bool {
+        self.instalments.iter().enumerate().any(|(off, i)| {
+            i.is_some()
+                && add_days(self.core.start_date, off as i64).is_some_and(|d| from <= d && d <= to)
+        })
+    }
+
+    pub(crate) fn schedule_dates(&self, p: &AccountType, name: &str) -> Result<Vec<Date>, Error> {
+        let schedule = SchedRef::Product(p.schedule_type(name)?);
+        let uncached;
+        let flags = if let Some(slot) = self.core.plan.due_slot(schedule) {
+            &self.due[slot]
+        } else {
+            uncached = self
+                .core
+                .resolved_due_flags(schedule, horizon_days(self.core.start_date)?);
+            &uncached
+        };
+        Ok(flags
+            .iter()
+            .enumerate()
+            .filter(|(_, due)| **due)
+            .filter_map(|(off, _)| add_days(self.core.start_date, off as i64))
+            .collect())
+    }
+
+    pub(crate) fn reset(&mut self) {
+        self.core
+            .positions
+            .iter_mut()
+            .for_each(|p| *p = Decimal::ZERO);
+        self.core.transactions.clear();
+    }
+}
+
+impl LiveAccount {
+    /// Attach an application object of type `T` (one per type; replaces an earlier one).
+    /// Expose it to expressions with [`per_account`](crate::per_account).
+    pub fn insert_extension<T: Any + Send + Sync>(&mut self, value: T) {
+        self.core.insert_extension(value);
+    }
+
+    /// The open day of this live account.
+    pub fn open_day(&self) -> Date {
+        self.open_day
+    }
+
+    /// Lightweight clone for `pending`: shares rules and plan, skips snapshots and untaken
+    /// postings that day-end evaluation never reads.
+    pub(crate) fn clone_for_pending(&self) -> Self {
+        LiveAccount {
+            core: self.core.clone_for_pending(),
+            open_day: self.open_day,
+            next_sequence: self.next_sequence,
+            snapshots: Vec::new(),
+            terms_hash: self.terms_hash,
+        }
+    }
+
+    /// A live account from saved state (checked by `state::load`).
+    pub(crate) fn from_state(
+        p: &AccountType,
+        plan: Arc<Plan>,
+        s: crate::state::AccountState,
+    ) -> LiveAccount {
+        LiveAccount {
+            core: AccountCore {
+                product: p.name.clone(),
+                start_date: s.start_date,
+                positions: s.positions,
+                properties: s.properties,
+                dated_properties: (!s.dated_properties.is_empty())
+                    .then(|| Arc::new(s.dated_properties)),
+                dates: s.dates,
+                dated_dates: (!s.dated_dates.is_empty()).then(|| Arc::new(s.dated_dates)),
+                rules: (!s.rules.is_empty()).then(|| Arc::new(s.rules)),
+                schedules: s.schedules,
+                supplied_schedules: s.supplied_schedules,
+                transactions: Vec::new(),
+                frame: Cell::new(Frame {
+                    value_date: s.open_day,
+                    transaction_amount: None,
+                }),
+                extensions: Extensions::default(),
+                plan,
+            },
+            open_day: s.open_day,
+            next_sequence: s.next_sequence,
+            snapshots: s.snapshots,
+            terms_hash: 0,
+        }
+    }
+
+    /// Rebuild runtime state for a directly deserialised live account (including 0.2 live
+    /// `Account` JSON).
+    pub(crate) fn reopen_live(
+        rt: &AccountTypeRuntime,
+        mut acc: LiveAccount,
+    ) -> Result<LiveAccount, Error> {
+        let p = rt.product();
+        if p.instalment.is_some() {
+            return err("live accounts do not support instalments");
+        }
+        acc.core.check_reopen_shape(p)?;
+        if let Some((d, _)) = acc
+            .snapshots
+            .iter()
+            .find(|(_, v)| v.len() != p.positions.len())
+        {
+            return err(format!(
+                "account's snapshot for {d} has the wrong number of positions"
+            ));
+        }
+        if acc.open_day < acc.core.start_date {
+            return err(format!(
+                "account's open day {} is before its start date {}",
+                acc.open_day, acc.core.start_date
+            ));
+        }
+        rt.restore_plan(&mut acc.core)?;
+        acc.core.set_frame(acc.open_day, None);
+        acc.terms_hash = crate::state::terms_hash(&acc.core);
+        Ok(acc)
     }
 }
 
@@ -721,7 +850,7 @@ fn check_interval(schedule: &str, interval: i64) -> Result<(), Error> {
 pub(crate) fn evaluate_schedule(
     s: &ScheduleType,
     b: &Expressions,
-    acc: &Account,
+    acc: &AccountCore,
 ) -> Result<Schedule, Error> {
     evaluate_schedule_with(s, |src| b.eval(expr_id(b, src)?, acc))
 }
