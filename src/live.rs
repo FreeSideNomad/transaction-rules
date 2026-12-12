@@ -740,3 +740,19 @@ pub(crate) fn roll(c: &Ctx, acc: &mut LiveAccount, p: &Pending) -> Result<(), Er
     trim_snapshots(acc, next, c.p.max_back_value_days);
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::next_day;
+    use crate::Error;
+    use jiff::civil::Date;
+
+    #[test]
+    fn next_day_advances_and_rejects_overflow() {
+        assert_eq!(
+            next_day(Date::new(2027, 1, 1).unwrap()),
+            Ok(Date::new(2027, 1, 2).unwrap())
+        );
+        assert!(matches!(next_day(Date::MAX), Err(Error::Arithmetic(_))));
+    }
+}

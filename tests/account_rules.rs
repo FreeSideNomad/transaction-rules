@@ -767,3 +767,161 @@ fn instalments_follow_a_suppressed_and_replaced_schedule() {
         vec![(d(2025, 3, 20), dec!(2500)), (april, dec!(2500))]
     );
 }
+
+#[test]
+fn an_account_with_rules_does_not_share_the_product_plan() {
+    let rt = rt();
+    let plain = open_fee(&rt, d(2027, 1, 1), vec![]);
+    let with_rule = open_fee(
+        &rt,
+        d(2027, 1, 1),
+        vec![rule(
+            "w",
+            d(2027, 2, 1),
+            None,
+            suppress(RuleKind::ScheduledTransaction, "monthly_fee"),
+        )],
+    );
+    assert!(!AccountCore::shares_plan_with(&plain, &with_rule));
+}
+
+#[test]
+fn multiple_suppressions_on_one_rule_apply_only_within_their_periods() {
+    let rt = rt();
+    let mut acc = open_fee(
+        &rt,
+        d(2027, 1, 1),
+        vec![
+            rule(
+                "w1",
+                d(2027, 2, 1),
+                Some(d(2027, 3, 1)),
+                suppress(RuleKind::ScheduledTransaction, "monthly_fee"),
+            ),
+            rule(
+                "w2",
+                d(2027, 4, 1),
+                Some(d(2027, 5, 1)),
+                suppress(RuleKind::ScheduledTransaction, "monthly_fee"),
+            ),
+        ],
+    );
+    assert_eq!(
+        rt.resolved_on(&acc, d(2027, 1, 31)).scheduled_transactions,
+        vec![
+            ("accrual".into(), Source::Product),
+            ("monthly_fee".into(), Source::Product),
+        ]
+    );
+    assert_eq!(
+        rt.resolved_on(&acc, d(2027, 2, 28)).scheduled_transactions,
+        vec![("accrual".into(), Source::Product)]
+    );
+    assert_eq!(
+        rt.resolved_on(&acc, d(2027, 3, 31)).scheduled_transactions,
+        vec![
+            ("accrual".into(), Source::Product),
+            ("monthly_fee".into(), Source::Product),
+        ]
+    );
+    assert_eq!(
+        rt.resolved_on(&acc, d(2027, 4, 30)).scheduled_transactions,
+        vec![("accrual".into(), Source::Product)]
+    );
+    rt.advance(&mut acc, d(2027, 6, 1)).unwrap();
+    let fees: Vec<Date> = rt
+        .take_postings(&mut acc)
+        .into_iter()
+        .filter(|t| rt.product().transaction_type_name(t.transaction_type) == Some("monthly_fee"))
+        .map(|t| t.value_date)
+        .collect();
+    assert_eq!(fees, vec![d(2027, 1, 31), d(2027, 3, 31), d(2027, 5, 31)]);
+}
+
+#[test]
+fn resolved_on_reports_replaced_and_omits_suppressed_product_schedules() {
+    let rt = rt();
+    let acc = open_fee(
+        &rt,
+        d(2027, 1, 1),
+        vec![
+            rule(
+                "s",
+                d(2027, 2, 1),
+                Some(d(2027, 3, 1)),
+                suppress(RuleKind::Schedule, "month_end"),
+            ),
+            rule(
+                "r",
+                d(2027, 3, 1),
+                Some(d(2027, 4, 1)),
+                RuleAction::Replace(RuleBody::Schedule {
+                    definition: ScheduleType::new(
+                        "month_end",
+                        Frequency::Monthly,
+                        EndType::NoEnd,
+                        "1",
+                        "date(2027, 3, 15)",
+                    ),
+                    evaluated: None,
+                }),
+            ),
+        ],
+    );
+    assert_eq!(
+        rt.resolved_on(&acc, d(2027, 1, 15)).schedules,
+        vec![
+            ("daily".into(), Source::Product),
+            ("month_end".into(), Source::Product),
+        ]
+    );
+    assert_eq!(
+        rt.resolved_on(&acc, d(2027, 2, 15)).schedules,
+        vec![("daily".into(), Source::Product)]
+    );
+    assert_eq!(
+        rt.resolved_on(&acc, d(2027, 3, 15)).schedules,
+        vec![
+            ("daily".into(), Source::Product),
+            ("month_end".into(), Source::Replaced { id: "r".into() }),
+        ]
+    );
+}
+
+#[test]
+fn added_trigger_versions_must_share_trigger_and_generated_types() {
+    let rt = rt();
+    let v1 = rule(
+        "t1",
+        d(2027, 1, 1),
+        Some(d(2027, 2, 1)),
+        RuleAction::Add(trigger("sweep", "deposit", "sweep_out", "1")),
+    );
+    let diff_trigger = rule(
+        "t2",
+        d(2027, 2, 1),
+        None,
+        RuleAction::Add(trigger("sweep", "withdrawal", "sweep_out", "1")),
+    );
+    let err = rt.check_rules(&[v1.clone(), diff_trigger]).unwrap_err();
+    assert!(matches!(err, Error::InvalidRule(_)));
+    assert!(
+        err.message().contains("versions of an added rule share"),
+        "{}",
+        err.message()
+    );
+
+    let diff_generated = rule(
+        "t3",
+        d(2027, 2, 1),
+        None,
+        RuleAction::Add(trigger("sweep", "deposit", "standing_order_out", "1")),
+    );
+    let err = rt.check_rules(&[v1, diff_generated]).unwrap_err();
+    assert!(matches!(err, Error::InvalidRule(_)));
+    assert!(
+        err.message().contains("versions of an added rule share"),
+        "{}",
+        err.message()
+    );
+}

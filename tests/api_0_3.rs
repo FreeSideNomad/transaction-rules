@@ -80,6 +80,20 @@ fn account_getters_and_open_params_constructors() {
 }
 
 #[test]
+fn account_properties_returns_scalar_values() {
+    let rt = AccountTypeRuntime::new(simple_product()).unwrap();
+    let start = d(2027, 1, 1);
+    let acc = rt
+        .open(
+            OpenParams::new(start)
+                .with_property("fee", dec!(7.50))
+                .with_date("maturity", d(2028, 1, 1)),
+        )
+        .unwrap();
+    assert_eq!(acc.properties(), &[dec!(7.50)]);
+}
+
+#[test]
 fn non_exhaustive_return_types_and_config_defaults() {
     // Config structs support Default and clean constructors.
     let _ = AccountType::default();

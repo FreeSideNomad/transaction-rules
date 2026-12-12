@@ -19,4 +19,10 @@ exclude_re = [
     'solver\.rs:266:.*replace (< with <=|- with \+|- with /) in brentq',
     # ...and `sbis > 0` is never reached with sbis == 0 (that returns at the convergence test).
     'solver\.rs:281:.*replace > with >= in brentq',
+    # ExceptOne(p) is a no-alloc specialisation of Except(vec![p]); Activity::on agrees on every date.
+    "plan\\.rs:359:.*delete match arm \\[only\\] in RuleSlots<'a>::posting_entries",
+    # covered_by early-exit on sorted periods: continuing past a match or gap cannot change the result.
+    'rules\.rs:717:.*replace \|\| with && in covered_by',
+    # StackBuf is private to Fnv::decimal; a normalised Decimal formats to at most 31 bytes (< 64).
+    'state\.rs:105:.*replace > with (==|>=) in Fnv::decimal::.*::write_str',
 ]

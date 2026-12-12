@@ -168,3 +168,89 @@ fn a_supplied_schedule_keeps_its_single_segment_on_reopen() {
     let reopened = rt.reopen(restored).unwrap();
     assert_eq!(rt.schedule_dates(&reopened, "monthly").unwrap(), expected);
 }
+
+#[test]
+fn date_and_property_changes_enforce_start_date_and_keep_start_date_slot() {
+    let mut p = AccountType::new("dated_bounds");
+    p.add_position_type("balance");
+    p.add_property_type("margin");
+    p.add_date_type("end_date");
+    let rt = AccountTypeRuntime::new(p).unwrap();
+    let start = d(2025, 1, 15);
+    let initial_end = d(2055, 1, 15);
+    let mut acc = rt
+        .open(
+            OpenParams::new(start)
+                .with_property("margin", dec!(0.01))
+                .with_date("end_date", initial_end),
+        )
+        .unwrap();
+
+    // Changes before start_date are refused (R4.3, R4.5).
+    assert!(matches!(
+        rt.apply_changes(
+            &mut acc,
+            &[AccountChange::Date {
+                name: "end_date".into(),
+                from: d(2025, 1, 14),
+                value: d(2060, 1, 15),
+            }],
+            &[],
+        ),
+        Err(Error::InvalidParams(_))
+    ));
+    assert!(matches!(
+        rt.apply_changes(
+            &mut acc,
+            &[AccountChange::Property {
+                name: "margin".into(),
+                from: d(2025, 1, 14),
+                value: dec!(0.02),
+            }],
+            &[],
+        ),
+        Err(Error::InvalidParams(_))
+    ));
+
+    // A later date change leaves acc.dates()[0] at the start-date value.
+    rt.apply_changes(
+        &mut acc,
+        &[AccountChange::Date {
+            name: "end_date".into(),
+            from: d(2026, 1, 15),
+            value: d(2060, 1, 15),
+        }],
+        &[],
+    )
+    .unwrap();
+    assert_eq!(acc.dates(), &[initial_end]);
+
+    // Changes effective on start_date itself succeed and update the start-date slot.
+    let updated_end = d(2050, 1, 15);
+    rt.apply_changes(
+        &mut acc,
+        &[
+            AccountChange::Date {
+                name: "end_date".into(),
+                from: start,
+                value: updated_end,
+            },
+            AccountChange::Property {
+                name: "margin".into(),
+                from: start,
+                value: dec!(0.03),
+            },
+        ],
+        &[],
+    )
+    .unwrap();
+    assert_eq!(acc.dates(), &[updated_end]);
+    assert_eq!(
+        rt.evaluate(&acc, "account.end_date", start).unwrap(),
+        Value::Date(updated_end)
+    );
+    assert_eq!(
+        rt.evaluate(&acc, "account.margin", start).unwrap(),
+        Value::Num(dec!(0.03))
+    );
+}

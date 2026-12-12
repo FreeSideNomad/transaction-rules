@@ -186,3 +186,33 @@ pub(crate) fn forecast(
 ) -> Result<(), Error> {
     forecast_with_external(p, b, acc, to, &BTreeMap::new())
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        AccountType, AccountTypeRuntime, EndType, Frequency, OpenParams, ScheduleType, Timing,
+    };
+    use jiff::civil::Date;
+    use rust_decimal_macros::dec;
+
+    #[test]
+    fn forecast_creates_scheduled_transactions_and_updates_positions() {
+        let mut p = AccountType::new("f");
+        p.add_position_type("balance");
+        p.add_transaction_type("fee", false).debit("balance");
+        p.add_schedule_type(ScheduleType::new(
+            "daily",
+            Frequency::Daily,
+            EndType::NoEnd,
+            "1",
+            "account.start_date",
+        ));
+        p.add_scheduled_transaction("fee", "daily", Timing::StartOfDay, "fee", "5");
+        let rt = AccountTypeRuntime::new(p).unwrap();
+        let start = Date::new(2027, 1, 1).unwrap();
+        let mut acc = rt.open(OpenParams::new(start)).unwrap();
+        rt.forecast(&mut acc, start).unwrap();
+        assert_eq!(acc.transactions().len(), 1);
+        assert_eq!(acc.positions(), &[dec!(-5)]);
+    }
+}

@@ -305,3 +305,42 @@ fn a_forecast_account_without_an_instalment_records_the_batch() {
     // fees on 31 Jan and 31 May only
     assert_eq!(rt.position(&acc, "balance").unwrap(), dec!(-10));
 }
+
+#[test]
+fn a_change_on_the_maturity_date_itself_resolves_the_final_instalment() {
+    let rt = rt();
+    let mut acc = open(&rt);
+    let maturity = d(2055, 1, 15);
+    let applied = rt
+        .apply_changes(
+            &mut acc,
+            &[AccountChange::Property {
+                name: "margin".into(),
+                from: maturity,
+                value: dec!(0.01),
+            }],
+            &[],
+        )
+        .unwrap();
+    assert!(applied.solved.is_some());
+    paid_off(&rt, &mut acc, maturity);
+}
+
+#[test]
+fn calculate_payment_from_after_maturity_names_range_and_maturity() {
+    let rt = rt();
+    let mut acc = open(&rt);
+    let before = serde_json::to_string(&acc).unwrap();
+    let err = rt
+        .calculate_payment_from(&mut acc, d(2055, 2, 1), false)
+        .unwrap_err();
+    assert!(matches!(err, Error::UnsolvablePayment(_)));
+    assert!(
+        err.message().contains(
+            "no instalment to solve on or after 2055-02-01 and on or before the maturity 2055-01-15"
+        ),
+        "{}",
+        err.message()
+    );
+    assert_eq!(serde_json::to_string(&acc).unwrap(), before);
+}

@@ -116,3 +116,22 @@ fn loading_checks_product_version_and_shape() {
         "state has 7 positions but product 'everyday_savings' has 8"
     );
 }
+
+#[test]
+fn loading_rejects_mismatched_non_empty_dated_dates_slots() {
+    let mut p = AccountType::new("dated_slots");
+    p.add_position_type("balance");
+    p.add_date_type("maturity");
+    let rt = AccountTypeRuntime::new(p).unwrap();
+    let acc = rt
+        .open_live(OpenParams::new(d(2027, 1, 1)).with_date("maturity", d(2028, 1, 1)))
+        .unwrap();
+    let mut state = rt.save_state(&acc).unwrap();
+    state.dated_dates = vec![None, None];
+    let err = rt.load_state(state).unwrap_err();
+    assert!(matches!(err, Error::AccountMismatch(_)));
+    assert_eq!(
+        err.message(),
+        "account has 2 value-dated date slots but product 'dated_slots' has 1"
+    );
+}

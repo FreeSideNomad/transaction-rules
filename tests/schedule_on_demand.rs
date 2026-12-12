@@ -83,3 +83,33 @@ fn a_month_end_schedule_drives_a_forecast() {
         &[d(2027, 3, 31), d(2027, 4, 30), d(2027, 5, 31)]
     );
 }
+
+#[test]
+fn zero_interval_schedules_are_due_only_on_their_first_date() {
+    let cases = [
+        (
+            Frequency::Daily,
+            d(2027, 2, 10),
+            d(2027, 2, 10),
+            d(2027, 2, 11),
+        ),
+        (
+            Frequency::Monthly,
+            d(2027, 2, 10),
+            d(2027, 2, 10),
+            d(2027, 3, 10),
+        ),
+        (
+            Frequency::MonthEnd,
+            d(2027, 2, 10),
+            d(2027, 2, 28),
+            d(2027, 3, 31),
+        ),
+    ];
+    for (freq, start, first, later) in cases {
+        let mut s = Schedule::new(start, EndType::NoEnd, freq, 0);
+        assert_eq!(s.get_all_dates(d(2027, 12, 31)), vec![first]);
+        assert!(s.is_due_on(first), "{freq:?} should be due on {first}");
+        assert!(!s.is_due_on(later), "{freq:?} should not be due on {later}");
+    }
+}

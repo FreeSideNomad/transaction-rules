@@ -906,3 +906,211 @@ fn pending_is_refused_after_every_change_kind_and_kept_after_failed_batch() {
     let fresh = rt.pending(&acc).unwrap();
     rt.roll(&mut acc, &fresh).unwrap();
 }
+
+#[test]
+fn a_change_on_the_open_day_does_not_recompute_earlier_postings() {
+    // R5.3: A == open_day ignores history and keeps postings already made today
+    let rt = AccountTypeRuntime::new(fee_test_product(false)).unwrap();
+    let (mut acc, _) = setup(&rt, d(2027, 3, 10));
+    let sched = ScheduleType::new(
+        "so-1",
+        Frequency::Monthly,
+        EndType::NoEnd,
+        "1",
+        "date(2027, 3, 15)",
+    );
+    rt.apply_changes(
+        &mut acc,
+        &[
+            AccountChange::Attach(rule(
+                "s",
+                d(2027, 3, 15),
+                None,
+                RuleAction::Add(RuleBody::Schedule {
+                    definition: sched,
+                    evaluated: None,
+                }),
+            )),
+            AccountChange::Attach(rule(
+                "v1",
+                d(2027, 3, 15),
+                None,
+                RuleAction::Add(scheduled(
+                    "so-1",
+                    "account:so-1",
+                    Timing::StartOfDay,
+                    "standing_order_out",
+                    "250",
+                )),
+            )),
+        ],
+        &[],
+    )
+    .unwrap();
+    rt.advance(&mut acc, d(2027, 3, 15)).unwrap();
+    rt.take_postings(&mut acc);
+    assert_eq!(rt.position(&acc, "balance").unwrap(), dec!(740));
+
+    // Close effective on the open day itself with empty history: balance stays 740.
+    rt.apply_changes(
+        &mut acc,
+        &[AccountChange::Close {
+            id: "v1".into(),
+            effective_to: d(2027, 3, 15),
+        }],
+        &[],
+    )
+    .unwrap();
+    assert!(rt.take_postings(&mut acc).is_empty());
+    assert_eq!(rt.position(&acc, "balance").unwrap(), dec!(740));
+}
+
+#[test]
+fn back_dated_recompute_keeps_unique_snapshots() {
+    let rt = AccountTypeRuntime::new(fee_test_product(false)).unwrap();
+    let (mut acc, history) = setup(&rt, d(2027, 2, 3));
+    let from = d(2027, 1, 25);
+    let waiver = rule(
+        "w",
+        from,
+        None,
+        suppress(RuleKind::ScheduledTransaction, "monthly_fee"),
+    );
+    rt.apply_changes(
+        &mut acc,
+        &[AccountChange::Attach(waiver)],
+        &since(&history, from),
+    )
+    .unwrap();
+    rt.take_postings(&mut acc);
+    let state = rt.save_state(&acc).unwrap();
+    let dates: Vec<Date> = state.snapshots.iter().map(|(d, _)| *d).collect();
+    assert!(
+        dates.windows(2).all(|w| w[0] < w[1]),
+        "snapshots must have strictly increasing unique dates: {dates:?}"
+    );
+    assert_eq!(dates.iter().filter(|&&d| d == from).count(), 1);
+}
+
+#[test]
+fn pending_is_refused_when_dated_dates_or_account_schedules_change() {
+    // R8.3: terms_hash includes date values, schedule kind, and evaluated schedules.
+    let mut product = fee_test_product(false);
+    product.add_date_type("review");
+    let rt = AccountTypeRuntime::new(product).unwrap();
+    let start = d(2027, 1, 1);
+    let mut acc = rt
+        .open_live(OpenParams {
+            start_date: Some(start),
+            dates: vec![(
+                "review".into(),
+                DateValue::Dated([(start, d(2027, 6, 1)), (d(2027, 2, 1), d(2027, 9, 1))].into()),
+            )],
+            rules: vec![
+                rule(
+                    "w1",
+                    d(2027, 2, 1),
+                    Some(d(2027, 5, 1)),
+                    suppress(RuleKind::ScheduledTransaction, "monthly_fee"),
+                ),
+                rule(
+                    "s1",
+                    d(2027, 2, 1),
+                    None,
+                    RuleAction::Add(RuleBody::Schedule {
+                        definition: ScheduleType::new(
+                            "custom",
+                            Frequency::Monthly,
+                            EndType::NoEnd,
+                            "1",
+                            "account.start_date",
+                        ),
+                        evaluated: None,
+                    }),
+                ),
+            ],
+            ..Default::default()
+        })
+        .unwrap();
+    rt.take_postings(&mut acc);
+
+    // 1. Overwriting an existing dated-date entry (same key count, different date value)
+    //    invalidates an earlier Pending.
+    let pending = rt.pending(&acc).unwrap();
+    rt.apply_changes(
+        &mut acc,
+        &[AccountChange::Date {
+            name: "review".into(),
+            from: d(2027, 2, 1),
+            value: d(2027, 10, 1),
+        }],
+        &[],
+    )
+    .unwrap();
+    assert_eq!(
+        rt.roll(&mut acc, &pending).unwrap_err(),
+        Error::StalePending {
+            day: start,
+            reason: PendingStaleReason::TermsChanged,
+        }
+    );
+
+    // 2. Shortening an already-closed rule's effective_to (Some -> Some with different date)
+    //    invalidates an earlier Pending.
+    let pending = rt.pending(&acc).unwrap();
+    rt.apply_changes(
+        &mut acc,
+        &[AccountChange::Close {
+            id: "w1".into(),
+            effective_to: d(2027, 4, 1),
+        }],
+        &[],
+    )
+    .unwrap();
+    assert_eq!(
+        rt.roll(&mut acc, &pending).unwrap_err(),
+        Error::StalePending {
+            day: start,
+            reason: PendingStaleReason::TermsChanged,
+        }
+    );
+
+    // 3. Changing an account schedule rule's frequency (same expressions, dates, interval)
+    //    invalidates an earlier Pending.
+    let pending = rt.pending(&acc).unwrap();
+    let mut state = rt.save_state(&acc).unwrap();
+    if let RuleAction::Add(RuleBody::Schedule {
+        definition,
+        evaluated,
+    }) = &mut state.rules[1].action
+    {
+        definition.frequency = Frequency::Daily;
+        evaluated.as_mut().unwrap().frequency = Frequency::Daily;
+    } else {
+        panic!("expected added schedule rule");
+    }
+    let mut loaded = rt.load_state(state).unwrap();
+    assert_eq!(
+        rt.roll(&mut loaded, &pending).unwrap_err(),
+        Error::StalePending {
+            day: start,
+            reason: PendingStaleReason::TermsChanged,
+        }
+    );
+
+    // 4. Changing only the evaluated schedule of an account schedule rule invalidates Pending.
+    let mut state = rt.save_state(&acc).unwrap();
+    if let RuleAction::Add(RuleBody::Schedule { evaluated, .. }) = &mut state.rules[1].action {
+        evaluated.as_mut().unwrap().interval = 2;
+    } else {
+        panic!("expected added schedule rule");
+    }
+    let mut loaded = rt.load_state(state).unwrap();
+    assert_eq!(
+        rt.roll(&mut loaded, &pending).unwrap_err(),
+        Error::StalePending {
+            day: start,
+            reason: PendingStaleReason::TermsChanged,
+        }
+    );
+}

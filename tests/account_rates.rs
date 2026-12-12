@@ -288,3 +288,42 @@ fn bonus_rate() {
         (d(2027, 6, 1), dec!(0.1), false),
     ]));
 }
+
+#[test]
+fn added_rate_starting_before_its_reader_covers_the_reader() {
+    let rt = rt();
+    let mut acc = open(&rt);
+    let feb1 = d(2027, 2, 1);
+    let earlier_bonus = AccountRule {
+        recorded_on: feb1,
+        ..rule(
+            "t",
+            feb1,
+            Some(d(2027, 6, 1)),
+            RuleAction::Add(rate("bonus", &[(dec!(0), TOP, dec!(0.01825))])),
+        )
+    };
+    // Reader starts on 2027-03-01, strictly after the rate table's 2027-02-01 start.
+    let reader = bonus_reader("b", d(2027, 6, 1), feb1);
+    rt.apply_changes(
+        &mut acc,
+        &[
+            AccountChange::Attach(earlier_bonus),
+            AccountChange::Attach(reader),
+        ],
+        &[],
+    )
+    .unwrap();
+    rt.advance(&mut acc, d(2027, 3, 2)).unwrap();
+    let march1: Vec<_> = accruals(&rt, &rt.take_postings(&mut acc))
+        .into_iter()
+        .filter(|&(date, _, _)| date == d(2027, 3, 1))
+        .collect();
+    assert_eq!(
+        march1,
+        vec![
+            (d(2027, 3, 1), dec!(0.1), false),
+            (d(2027, 3, 1), dec!(0.05), false),
+        ]
+    );
+}
