@@ -52,12 +52,7 @@ impl Activity {
 #[derive(Debug, Clone)]
 pub(crate) enum Expr {
     Product(usize),
-    #[allow(
-        dead_code,
-        reason = "constructed when account expressions are compiled"
-    )]
     Program(Arc<Program<Account>>),
-    #[allow(dead_code, reason = "constructed for account expression literals")]
     Const(Decimal),
 }
 
@@ -107,7 +102,6 @@ pub(crate) struct Plan {
     pub(crate) schedule_segments: Vec<Vec<ScheduleSegment>>,
     pub(crate) account_schedules: Vec<(String, Vec<ScheduleVersion>)>,
     pub(crate) rate_overrides: Vec<Vec<RateVersion>>,
-    #[allow(dead_code, reason = "read by the account rate namespace")]
     pub(crate) added_rates: Vec<(String, Vec<RateVersion>)>,
     pub(crate) has_account_terms: bool,
 }
@@ -149,7 +143,6 @@ impl Plan {
             .map_or(product[i].as_ref(), |(_, rate)| rate.as_ref())
     }
 
-    #[allow(dead_code, reason = "called by the account rate namespace")]
     pub(crate) fn added_rate(&self, name: &str, d: Date) -> Option<&RateType> {
         let (_, versions) = self.added_rates.iter().find(|(key, _)| key == name)?;
         versions

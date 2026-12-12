@@ -12,10 +12,14 @@
 use crate::engine::{
     self, Account, AccountType, ExternalTransaction, OpenParams, RateType, Solved, Transaction,
 };
-use crate::expressions::Expressions;
+use crate::expressions::{AccountExpressions, Expressions};
 use crate::live::{self, Pending, PostOutcome};
-use crate::namespaces::{RateMethods, standard_environment, standard_rate_methods};
+use crate::namespaces::{
+    ACCOUNT_RATE_ROOT, AccountRateNamespace, RateMethods, ReservedRateRoot, standard_environment,
+    standard_rate_methods,
+};
 use crate::plan::{NEXT_RUNTIME_ID, Plan, account_plan, build_product_plan};
+use crate::rules::{AccountRule, CheckCtx, check_load};
 use crate::schedule::Schedule;
 use crate::state::{self, AccountState};
 use jiff::civil::Date;
@@ -34,11 +38,9 @@ type Registration = Box<dyn FnOnce(&mut Environment<Account>)>;
 pub struct AccountTypeRuntime {
     product: AccountType,
     expressions: Expressions,
-    #[allow(
-        dead_code,
-        reason = "used to compile account rules when they are attached"
-    )]
-    account_env: Environment<Account>,
+    pub(crate) account_expressions: AccountExpressions,
+    #[allow(dead_code, reason = "used to validate rule attachments and closes")]
+    pub(crate) rate_methods: RateMethods,
     /// Names resolved to indices; an error here is reported when an account is opened.
     plan: Result<Arc<Plan>, Error>,
 }
@@ -59,6 +61,7 @@ pub struct RuntimeBuilder {
     rate_methods: RateMethods,
     registrations: Vec<Registration>,
     reserved_account_rate: bool,
+    expression_cache_capacity: usize,
 }
 
 impl RuntimeBuilder {
@@ -90,7 +93,7 @@ impl RuntimeBuilder {
     /// Registering a built-in root (`account`, ...) replaces it.
     /// The root `accountRate` is reserved for account rate tables.
     pub fn namespace<N: Namespace<Account> + 'static>(mut self, ns: N) -> Self {
-        if ns.root() == "accountRate" {
+        if ns.root() == ACCOUNT_RATE_ROOT {
             self.reserved_account_rate = true;
             return self;
         }
@@ -115,6 +118,14 @@ impl RuntimeBuilder {
         self
     }
 
+    /// Limit the number of cached account-rule expressions. The default is 100,000.
+    ///
+    /// When the cache fills it is cleared on the next miss. Zero disables caching.
+    pub fn expression_cache_capacity(mut self, n: usize) -> Self {
+        self.expression_cache_capacity = n;
+        self
+    }
+
     /// Compile every product expression.
     ///
     /// # Errors
@@ -124,25 +135,32 @@ impl RuntimeBuilder {
     /// the reserved `accountRate` namespace also cause errors.
     pub fn build(self) -> Result<AccountTypeRuntime, Error> {
         if self.reserved_account_rate {
-            return Err(Error::new(
-                "the namespace root 'accountRate' is reserved for account rate tables",
-            ));
+            return Err(ReservedRateRoot::error());
         }
         engine::check_names(&self.product)?;
         engine::check_trigger_cycles(&self.product)?;
         engine::check_kinds(&self.product)?;
-        let mut product_env = standard_environment(&self.product, self.rate_methods);
-        for r in self.registrations {
-            r(&mut product_env);
+        let mut product_env = standard_environment(&self.product, self.rate_methods.clone());
+        if !self.registrations.is_empty() {
+            let reserved = ReservedRateRoot::register(&mut product_env);
+            for r in self.registrations {
+                r(&mut product_env);
+            }
+            reserved.check(&product_env)?;
         }
-        let account_env = product_env.clone();
+        let mut account_env = product_env.clone();
+        account_env.namespace(AccountRateNamespace::permissive(self.rate_methods.clone()));
         let expressions = Expressions::prepare_with(&self.product, product_env)?;
         let runtime_id = NEXT_RUNTIME_ID.fetch_add(1, Ordering::Relaxed);
         let plan = build_product_plan(&self.product, &expressions, runtime_id).map(Arc::new);
         Ok(AccountTypeRuntime {
             product: self.product,
             expressions,
-            account_env,
+            account_expressions: AccountExpressions::new(
+                account_env,
+                self.expression_cache_capacity,
+            ),
+            rate_methods: self.rate_methods,
             plan,
         })
     }
@@ -156,6 +174,7 @@ impl AccountTypeRuntime {
             rate_methods: standard_rate_methods(),
             registrations: Vec::new(),
             reserved_account_rate: false,
+            expression_cache_capacity: AccountExpressions::DEFAULT_CAPACITY,
         }
     }
 
@@ -166,6 +185,23 @@ impl AccountTypeRuntime {
     /// As [`RuntimeBuilder::build`].
     pub fn new(product: AccountType) -> Result<Self, Error> {
         Self::builder(product).build()
+    }
+
+    /// Check stored account rules against this runtime's product before loading or deploying it.
+    ///
+    /// # Errors
+    ///
+    /// A rule has an invalid period, name, expression, identity, overlap, transaction kind,
+    /// trigger cycle, or rate tier shape.
+    pub fn check_rules(&self, rules: &[AccountRule]) -> Result<(), Error> {
+        check_load(
+            &CheckCtx {
+                p: &self.product,
+                rt: self,
+                start_date: None,
+            },
+            rules,
+        )
     }
 
     pub(crate) fn plan(&self) -> Result<Arc<Plan>, Error> {

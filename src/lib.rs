@@ -105,7 +105,8 @@ pub use engine::{
 pub use expressions::Expressions;
 pub use live::{Pending, PostOutcome};
 pub use namespaces::per_account;
-pub use rules::DateValue;
+pub use plan::Period;
+pub use rules::{AccountChange, AccountRule, DateValue, RuleAction, RuleBody, RuleKind};
 pub use runtime::{AccountTypeRuntime, RuntimeBuilder};
 pub use schedule::{HORIZON_YEARS, Schedule};
 pub use state::AccountState;

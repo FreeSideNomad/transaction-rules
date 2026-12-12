@@ -9,11 +9,12 @@
 //! | `accountType` | rate tables, with methods from a [`RateMethods`] registry         |
 use crate::engine::{Account, AccountType, RateType, err};
 use safe_expr::{
-    Arity, Environment, IndexReader, MethodCall, MethodRegistry, Namespace, ObjectNamespace,
+    Arity, Environment, Error, IndexReader, MethodCall, MethodRegistry, Namespace, ObjectNamespace,
     Reader, Value,
 };
-use std::collections::HashMap;
-use std::sync::Arc;
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Arc, Mutex};
 
 /// Methods callable on rate tables: `accountType.<rate>.<method>(..)`.
 pub(crate) type RateMethods = MethodRegistry<RateType>;
@@ -182,5 +183,126 @@ impl Namespace<Account> for AccountTypeNamespace {
                 f(acc.plan.rate_for(&product, i, acc.value_date()), args)
             }),
         ))
+    }
+}
+
+// ---- accountRate -----------------------------------------------------------------------
+
+pub(crate) const ACCOUNT_RATE_ROOT: &str = "accountRate";
+
+pub(crate) struct AccountRateNamespace {
+    methods: RateMethods,
+    strict: Option<StrictRateNames>,
+}
+
+#[allow(dead_code, reason = "used to validate rule attachments and closes")]
+#[derive(Clone, Default)]
+pub(crate) struct RateReferences(Arc<Mutex<Vec<String>>>);
+
+impl RateReferences {
+    #[allow(dead_code, reason = "used to validate rule attachments and closes")]
+    pub(crate) fn take(&self) -> Vec<String> {
+        std::mem::take(&mut *self.0.lock().unwrap())
+    }
+}
+
+struct StrictRateNames {
+    names: HashSet<String>,
+    references: RateReferences,
+}
+
+impl AccountRateNamespace {
+    pub(crate) fn permissive(methods: RateMethods) -> Self {
+        Self {
+            methods,
+            strict: None,
+        }
+    }
+
+    #[allow(dead_code, reason = "used to validate rule attachments and closes")]
+    pub(crate) fn strict(methods: RateMethods, names: HashSet<String>) -> (Self, RateReferences) {
+        let references = RateReferences::default();
+        let namespace = Self {
+            methods,
+            strict: Some(StrictRateNames {
+                names,
+                references: references.clone(),
+            }),
+        };
+        (namespace, references)
+    }
+}
+
+impl Namespace<Account> for AccountRateNamespace {
+    fn root(&self) -> &str {
+        ACCOUNT_RATE_ROOT
+    }
+
+    fn method(&self, rest: &[&str], name: &str) -> Option<(Arity, MethodCall<Account>)> {
+        let [rate] = rest else { return None };
+        let (arity, f) = self.methods.get(name)?;
+        if let Some(strict) = &self.strict {
+            if !strict.names.contains(*rate) {
+                return None;
+            }
+            strict.references.0.lock().unwrap().push((*rate).to_owned());
+        }
+        let rate = (*rate).to_owned();
+        Some((
+            arity,
+            Arc::new(move |acc: &Account, args: &[Value]| {
+                let date = acc.value_date();
+                let table = acc.plan.added_rate(&rate, date).ok_or_else(|| {
+                    Error::new(format!("no account rate table '{rate}' on {date}"))
+                })?;
+                f(table, args)
+            }),
+        ))
+    }
+}
+
+/// A temporary namespace probe for registrations made through the raw environment callback.
+pub(crate) struct ReservedRateRoot(Arc<AtomicU8>);
+
+impl ReservedRateRoot {
+    const INACTIVE: u8 = 0;
+    const PROBING: u8 = 1;
+    const FOUND: u8 = 2;
+
+    pub(crate) fn register(env: &mut Environment<Account>) -> Self {
+        let root = Self(Arc::new(AtomicU8::new(Self::INACTIVE)));
+        env.namespace(Self(root.0.clone()));
+        root
+    }
+
+    pub(crate) fn check(&self, env: &Environment<Account>) -> Result<(), Error> {
+        // safe-expr resolves the last registration for a root and has no public root lookup.
+        // Our probe retires on lookup. If it is shadowed, the application registered the root.
+        self.0.store(Self::PROBING, Ordering::Relaxed);
+        let _ = env.compile(ACCOUNT_RATE_ROOT);
+        if self.0.swap(Self::INACTIVE, Ordering::Relaxed) == Self::FOUND {
+            Ok(())
+        } else {
+            Err(Self::error())
+        }
+    }
+
+    pub(crate) fn error() -> Error {
+        Error::new("the namespace root 'accountRate' is reserved for account rate tables")
+    }
+}
+
+impl Namespace<Account> for ReservedRateRoot {
+    fn root(&self) -> &str {
+        if self.0.load(Ordering::Relaxed) == Self::PROBING {
+            ACCOUNT_RATE_ROOT
+        } else {
+            ""
+        }
+    }
+
+    fn field(&self, _: &[&str]) -> Option<Reader<Account>> {
+        self.0.store(Self::FOUND, Ordering::Relaxed);
+        None
     }
 }
