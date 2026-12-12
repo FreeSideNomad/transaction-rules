@@ -1,9 +1,7 @@
 //! Compiled product rules and the activity periods used to resolve plan entries.
-use crate::engine::{
-    Account, AccountType, Op, RateType, Timing, evaluate_schedule, evaluate_schedule_with, expr_id,
-    index_of,
-};
+use crate::account::{Account, evaluate_schedule, evaluate_schedule_with, expr_id};
 use crate::expressions::Expressions;
+use crate::model::{AccountType, Op, RateType, Timing, index_of};
 use crate::rules::{
     AccountRule, Resolved, RuleAction, RuleBody, RuleKind, Source, compile_account_expr,
 };

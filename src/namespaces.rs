@@ -7,7 +7,8 @@
 //! | `transaction` | `transaction.amount` in triggered transactions                    |
 //! | `account`     | positions, properties (`[date]` for value-dated), dates, `start_date` |
 //! | `accountType` | rate tables, with methods from a [`RateMethods`] registry         |
-use crate::engine::{Account, AccountType, RateType, err};
+use crate::account::Account;
+use crate::model::{AccountType, RateType, err};
 use safe_expr::{
     Arity, Environment, Error, IndexReader, MethodCall, MethodRegistry, Namespace, ObjectNamespace,
     Reader, Value,

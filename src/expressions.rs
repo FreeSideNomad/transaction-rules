@@ -1,5 +1,6 @@
 //! A product's expressions, compiled once with safe-expr.
-use crate::engine::{Account, AccountType};
+use crate::account::Account;
+use crate::model::AccountType;
 use crate::plan::Expr;
 use rust_decimal::Decimal;
 use safe_expr::{Environment, Error, Program, ProgramCache, Value};

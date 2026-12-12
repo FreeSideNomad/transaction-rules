@@ -1,9 +1,10 @@
 //! Account terms supplied independently of the product.
-use crate::engine::{
-    Account, AccountType, RateTier, ScheduleType, ScheduledTransaction, TriggeredTransaction,
-    check_kinds, check_trigger_cycles, err, index_of,
-};
+use crate::account::Account;
 use crate::expressions::AccountExpressions;
+use crate::model::{
+    AccountType, RateTier, ScheduleType, ScheduledTransaction, TriggeredTransaction, check_kinds,
+    check_trigger_cycles, err, index_of,
+};
 use crate::namespaces::AccountRateNamespace;
 use crate::plan::{Expr, Period, account_plan, evaluate_schedule_bodies};
 use crate::runtime::AccountTypeRuntime;

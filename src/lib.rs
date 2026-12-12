@@ -84,26 +84,32 @@
 #[doc = include_str!("../GUIDE.md")]
 pub mod guide {}
 
+mod account;
 mod calendar;
-mod engine;
+mod diff;
 mod expressions;
+mod forecast;
 mod live;
+mod model;
 mod namespaces;
 mod plan;
 mod rules;
 mod runtime;
 mod schedule;
+mod solver;
 mod state;
 
+pub use account::{Account, OpenParams, PropertyValue};
 pub use calendar::{BusinessDayCalculation, Calendar, HolidayDate};
-pub use engine::{
-    Account, AccountType, BusinessDayAdjustment, EndType, ExternalTransaction, Frequency,
-    InstalmentType, Op, OpenParams, PropertyValue, RateTier, RateType, Rule, ScheduleType,
-    ScheduledTransaction, Solved, Timing, Transaction, TransactionDifference, TransactionType,
-    TriggeredTransaction, group_by_date, valuation_difference,
-};
+pub use diff::{TransactionDifference, valuation_difference};
 pub use expressions::Expressions;
+pub use forecast::group_by_date;
 pub use live::{Pending, PostOutcome};
+pub use model::{
+    AccountType, BusinessDayAdjustment, EndType, ExternalTransaction, Frequency, InstalmentType,
+    Op, RateTier, RateType, Rule, ScheduleType, ScheduledTransaction, Timing, Transaction,
+    TransactionType, TriggeredTransaction,
+};
 pub use namespaces::per_account;
 pub use plan::Period;
 pub use rules::{
@@ -111,6 +117,7 @@ pub use rules::{
 };
 pub use runtime::{AccountTypeRuntime, Applied, RuntimeBuilder};
 pub use schedule::{HORIZON_YEARS, Schedule};
+pub use solver::Solved;
 pub use state::AccountState;
 
 /// Re-exported so applications need only this crate for registrations.

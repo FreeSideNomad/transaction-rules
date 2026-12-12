@@ -1,5 +1,6 @@
 //! Compact account state for storage (E16).
-use crate::engine::{Account, AccountType, BusinessDayAdjustment, EndType, Frequency, Timing, err};
+use crate::account::Account;
+use crate::model::{AccountType, BusinessDayAdjustment, EndType, Frequency, Timing, err};
 use crate::plan::Plan;
 use crate::rules::{AccountRule, RuleAction, RuleBody, RuleKind};
 use crate::schedule::Schedule;

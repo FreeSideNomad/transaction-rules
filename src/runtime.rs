@@ -9,11 +9,11 @@
 //! let mut acc = product.open(params)?;
 //! let solved = product.calculate_payment(&mut acc, true)?;
 //! ```
-use crate::engine::{
-    self, Account, AccountType, ExternalTransaction, OpenParams, RateType, Solved, Transaction,
-};
+use crate::account::{Account, OpenParams};
 use crate::expressions::{AccountExpressions, Expressions};
+use crate::forecast;
 use crate::live::{self, Pending, PostOutcome};
+use crate::model::{self, AccountType, ExternalTransaction, RateType, Transaction};
 use crate::namespaces::{
     ACCOUNT_RATE_ROOT, AccountRateNamespace, RateMethods, ReservedRateRoot, standard_environment,
     standard_rate_methods,
@@ -21,6 +21,7 @@ use crate::namespaces::{
 use crate::plan::{NEXT_RUNTIME_ID, Plan, account_plan, build_product_plan};
 use crate::rules::{AccountChange, AccountRule, CheckCtx, Resolved, apply_to_clone, check_load};
 use crate::schedule::Schedule;
+use crate::solver::{self, Solved};
 use crate::state::{self, AccountState};
 use jiff::civil::Date;
 use rust_decimal::Decimal;
@@ -144,9 +145,9 @@ impl RuntimeBuilder {
         if self.reserved_account_rate {
             return Err(ReservedRateRoot::error());
         }
-        engine::check_names(&self.product)?;
-        engine::check_trigger_cycles(&self.product)?;
-        engine::check_kinds(&self.product)?;
+        model::check_names(&self.product)?;
+        model::check_trigger_cycles(&self.product)?;
+        model::check_kinds(&self.product)?;
         let mut product_env = standard_environment(&self.product, self.rate_methods.clone());
         if !self.registrations.is_empty() {
             let reserved = ReservedRateRoot::register(&mut product_env);
@@ -472,7 +473,7 @@ impl AccountTypeRuntime {
                     return Err(unsolvable());
                 }
             } else if next.has_instalment_between(a, maturity) {
-                solved = Some(engine::calculate_payment_from(
+                solved = Some(solver::calculate_payment_from(
                     &self.product,
                     &self.expressions,
                     &mut next,
@@ -564,7 +565,7 @@ impl AccountTypeRuntime {
     /// (the message names the transaction type and date). The account is then left part-way.
     pub fn forecast(&self, acc: &mut Account, to: Date) -> Result<(), Error> {
         acc.check(&self.product, true)?;
-        engine::forecast(&self.product, &self.expressions, acc, to)
+        forecast::forecast(&self.product, &self.expressions, acc, to)
     }
 
     /// Like [`forecast`](Self::forecast), also posting external transactions grouped by date
@@ -580,7 +581,7 @@ impl AccountTypeRuntime {
         external: &BTreeMap<Date, Vec<ExternalTransaction>>,
     ) -> Result<(), Error> {
         acc.check(&self.product, true)?;
-        engine::forecast_with_external(&self.product, &self.expressions, acc, to, external)
+        forecast::forecast_with_external(&self.product, &self.expressions, acc, to, external)
     }
 
     /// Solve the regular instalment so the instalment's position reaches zero on its date.
@@ -601,7 +602,7 @@ impl AccountTypeRuntime {
         adjust_last_payment: bool,
     ) -> Result<Solved, Error> {
         acc.check(&self.product, true)?;
-        engine::calculate_payment(&self.product, &self.expressions, acc, adjust_last_payment)
+        solver::calculate_payment(&self.product, &self.expressions, acc, adjust_last_payment)
     }
 
     /// Solve one level payment for every instalment slot on or after `from`, keeping every
@@ -621,7 +622,7 @@ impl AccountTypeRuntime {
         adjust_last_payment: bool,
     ) -> Result<Solved, Error> {
         acc.check(&self.product, true)?;
-        engine::calculate_payment_from(
+        solver::calculate_payment_from(
             &self.product,
             &self.expressions,
             acc,
