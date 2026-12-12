@@ -319,6 +319,8 @@ impl ScheduleType {
 /// A transaction posted on every date of a schedule, with an amount from an expression.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ScheduledTransaction {
+    /// Unique among the product's scheduled transactions. Account rules target it by this name.
+    pub name: String,
     /// The schedule that triggers it.
     pub schedule: String,
     /// When in the day it is posted.
@@ -333,6 +335,8 @@ pub struct ScheduledTransaction {
 /// `transaction.amount` is the triggering amount.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TriggeredTransaction {
+    /// Unique among the product's triggered transactions. Account rules target it by this name.
+    pub name: String,
     /// The transaction type that triggers it.
     pub trigger: String,
     /// The transaction type generated.
@@ -444,15 +448,17 @@ impl AccountType {
     pub fn add_schedule_type(&mut self, s: ScheduleType) {
         self.schedule_types.push(s);
     }
-    /// Add a scheduled transaction.
+    /// Add a scheduled transaction with a name unique among scheduled transactions.
     pub fn add_scheduled_transaction(
         &mut self,
+        name: &str,
         schedule: &str,
         timing: Timing,
         transaction_type: &str,
         amount_expression: &str,
     ) {
         self.scheduled_transactions.push(ScheduledTransaction {
+            name: name.into(),
             schedule: schedule.into(),
             timing,
             transaction_type: transaction_type.into(),
@@ -464,14 +470,16 @@ impl AccountType {
         self.rates.push(RateType::new(name));
         self.rates.last_mut().unwrap()
     }
-    /// Add a triggered transaction.
+    /// Add a triggered transaction with a name unique among triggered transactions.
     pub fn add_trigger_transaction(
         &mut self,
+        name: &str,
         trigger: &str,
         generated: &str,
         amount_expression: &str,
     ) {
         self.triggered_transactions.push(TriggeredTransaction {
+            name: name.into(),
             trigger: trigger.into(),
             generated: generated.into(),
             amount_expression: amount_expression.into(),
@@ -775,6 +783,33 @@ fn check_interval(schedule: &str, interval: i64) -> Result<(), Error> {
         ));
     }
     Ok(())
+}
+
+/// Require unique names within each kind of product rule.
+pub(crate) fn check_names(p: &AccountType) -> Result<(), Error> {
+    fn unique<'a>(kind: &str, names: impl Iterator<Item = &'a str>) -> Result<(), Error> {
+        let mut seen = std::collections::HashSet::new();
+        for name in names {
+            if !seen.insert(name) {
+                return err(format!("two {kind} are named '{name}'"));
+            }
+        }
+        Ok(())
+    }
+
+    unique(
+        "schedules",
+        p.schedule_types.iter().map(|s| s.name.as_str()),
+    )?;
+    unique(
+        "scheduled transactions",
+        p.scheduled_transactions.iter().map(|s| s.name.as_str()),
+    )?;
+    unique(
+        "triggered transactions",
+        p.triggered_transactions.iter().map(|t| t.name.as_str()),
+    )?;
+    unique("rate tables", p.rates.iter().map(|r| r.name.as_str()))
 }
 
 /// Reject triggered transactions that would trigger themselves, directly or through others.

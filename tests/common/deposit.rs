@@ -85,32 +85,53 @@ pub fn deposit_product() -> AccountType {
     ));
     let eod = Timing::EndOfDay;
     p.add_scheduled_transaction(
+        "accrual",
         "daily",
         eod,
         "accrual",
         "round(accountType.interest.get_fee(value_date, 0, max(0, account.balance)) / 365, 10)",
     );
-    p.add_scheduled_transaction("month_end", eod, "capitalise", "account.accrued");
     p.add_scheduled_transaction(
+        "capitalise",
+        "month_end",
+        eod,
+        "capitalise",
+        "account.accrued",
+    );
+    p.add_scheduled_transaction(
+        "track_breach",
         "daily",
         eod,
         "track_breach",
         "max(account.month_breach, account.balance < 1000 ? 1 : 0)",
     );
     p.add_scheduled_transaction(
+        "fee_waived",
         "fee_month_end",
         eod,
         "fee_waived",
         "account.month_breach == 1 ? max(0, 5 - account.balance) : 5",
     );
     p.add_scheduled_transaction(
+        "fee",
         "fee_month_end",
         eod,
         "fee",
         "account.month_breach == 1 ? min(5, account.balance) : 0",
     );
-    p.add_scheduled_transaction("month_end", eod, "reset_breach", "account.month_breach");
-    p.add_trigger_transaction("capitalise", "withholding_tax", "transaction.amount * 0.20");
+    p.add_scheduled_transaction(
+        "reset_breach",
+        "month_end",
+        eod,
+        "reset_breach",
+        "account.month_breach",
+    );
+    p.add_trigger_transaction(
+        "capitalise_withholding_tax",
+        "capitalise",
+        "withholding_tax",
+        "transaction.amount * 0.20",
+    );
     p
 }
 

@@ -64,7 +64,13 @@ fn a_failing_formula_makes_pending_an_error_and_leaves_the_account_unchanged() {
         "1",
         "account.start_date",
     ));
-    p.add_scheduled_transaction("daily", Timing::EndOfDay, "accrual", "10 / account.balance");
+    p.add_scheduled_transaction(
+        "accrual",
+        "daily",
+        Timing::EndOfDay,
+        "accrual",
+        "10 / account.balance",
+    );
     let rt = AccountTypeRuntime::new(p).unwrap();
     let acc = opened(&rt, d(2027, 1, 1));
     let before = rt.save_state(&acc).unwrap();

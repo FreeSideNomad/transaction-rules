@@ -42,6 +42,7 @@ fn scheduled(
     amount: &str,
 ) -> ScheduledTransaction {
     ScheduledTransaction {
+        name: transaction_type.into(),
         schedule: schedule.into(),
         timing,
         transaction_type: transaction_type.into(),

@@ -18,7 +18,13 @@ fn product() -> AccountType {
         "1",
         "account.start_date",
     ));
-    p.add_scheduled_transaction("daily", Timing::StartOfDay, "deposit", "account.big");
+    p.add_scheduled_transaction(
+        "deposit",
+        "daily",
+        Timing::StartOfDay,
+        "deposit",
+        "account.big",
+    );
     p
 }
 

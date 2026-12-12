@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.0 (unreleased)
+
+Account-level rules.
+
+Breaking:
+
+- `ScheduledTransaction` and `TriggeredTransaction` have a required `name`.
+  `add_scheduled_transaction` and `add_trigger_transaction` take it first. Building a runtime
+  refuses duplicate names within each of schedules, scheduled transactions, triggers and rate tables.
+
 ## 0.2.0 (2026-12-11)
 
 Live accounts.

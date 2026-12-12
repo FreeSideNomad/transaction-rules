@@ -30,6 +30,7 @@ fn deposit_product() -> AccountType {
         "account.start_date",
     ));
     p.add_scheduled_transaction(
+        "accrual",
         "daily",
         Timing::EndOfDay,
         "accrual",
@@ -38,8 +39,13 @@ fn deposit_product() -> AccountType {
     p.add_rate_type("interest")
         .add_tier(d(2025, 1, 1), dec!(1000000), dec!(0.0365))
         .add_tier(d(2025, 1, 11), dec!(1000000), dec!(0.073));
-    p.add_trigger_transaction("deposit", "fee", "transaction.amount * account.fee_rate");
-    p.add_trigger_transaction("fee", "tax", "transaction.amount * 0.1");
+    p.add_trigger_transaction(
+        "deposit_fee",
+        "deposit",
+        "fee",
+        "transaction.amount * account.fee_rate",
+    );
+    p.add_trigger_transaction("fee_tax", "fee", "tax", "transaction.amount * 0.1");
     p
 }
 
@@ -98,7 +104,7 @@ fn triggers_chain_and_are_marked_as_system_generated() {
 #[test]
 fn a_transaction_type_can_trigger_several_others() {
     let mut p = deposit_product();
-    p.add_trigger_transaction("deposit", "bonus", "5");
+    p.add_trigger_transaction("deposit_bonus", "deposit", "bonus", "5");
     let rt = AccountTypeRuntime::new(p).unwrap();
     let mut acc = rt.open(params(dec!(0.01))).unwrap();
     rt.forecast_with_external(&mut acc, d(2025, 1, 1), &deposit(dec!(1000)))
@@ -110,13 +116,13 @@ fn a_transaction_type_can_trigger_several_others() {
 #[test]
 fn a_trigger_cycle_is_rejected_when_the_runtime_is_built() {
     let mut p = deposit_product();
-    p.add_trigger_transaction("tax", "fee", "1");
+    p.add_trigger_transaction("tax_fee", "tax", "fee", "1");
     assert_eq!(
         AccountTypeRuntime::new(p).unwrap_err().message(),
         "triggered transactions form a cycle: fee -> tax -> fee"
     );
     let mut p = deposit_product();
-    p.add_trigger_transaction("bonus", "bonus", "1");
+    p.add_trigger_transaction("bonus_bonus", "bonus", "bonus", "1");
     assert_eq!(
         AccountTypeRuntime::new(p).unwrap_err().message(),
         "triggered transactions form a cycle: bonus -> bonus"
@@ -256,7 +262,12 @@ fn a_product_loads_from_its_json_description() {
 fn every_posting_is_rounded_as_its_transaction_type_says() {
     let mut p = deposit_product();
     p.add_transaction_type("cashback", false).credit("balance");
-    p.add_trigger_transaction("deposit", "cashback", "transaction.amount * 0.012345");
+    p.add_trigger_transaction(
+        "deposit_cashback",
+        "deposit",
+        "cashback",
+        "transaction.amount * 0.012345",
+    );
     let rt = AccountTypeRuntime::new(p).unwrap();
     let mut acc = rt.open(params(dec!(0.00001234))).unwrap();
     rt.forecast_with_external(&mut acc, d(2025, 1, 1), &deposit(dec!(1000.005)))

@@ -76,8 +76,8 @@ product.add_transaction_type("interest", false).credit("interest").credit("balan
 product.add_transaction_type("tax", false).credit("tax").debit("balance");
 product.add_schedule_type(ScheduleType::new("monthly", Frequency::Monthly, EndType::NoEnd, "1",
     "account.start_date + months(1) - days(1)"));
-product.add_scheduled_transaction("monthly", Timing::EndOfDay, "interest", "account.balance * 0.01");
-product.add_trigger_transaction("interest", "tax", "transaction.amount * 0.25");
+product.add_scheduled_transaction("interest", "monthly", Timing::EndOfDay, "interest", "account.balance * 0.01");
+product.add_trigger_transaction("interest_tax", "interest", "tax", "transaction.amount * 0.25");
 
 let runtime = AccountTypeRuntime::new(product)?;
 let mut account = runtime.open(OpenParams { start_date: Some(day(1)), ..Default::default() })?;
@@ -271,7 +271,7 @@ product.add_transaction_type("withdrawal", false).debit("balance");
 product.add_transaction_type("accrual", true).credit("accrued");
 product.add_constraint("covered", "account.balance >= 0", "insufficient_funds");
 product.add_schedule_type(ScheduleType::new("daily", Frequency::Daily, EndType::NoEnd, "1", "account.start_date"));
-product.add_scheduled_transaction("daily", Timing::EndOfDay, "accrual",
+product.add_scheduled_transaction("accrual", "daily", Timing::EndOfDay, "accrual",
     "account.balance * accountType.interest.get_rate(value_date, account.balance) / 365");
 let rt = AccountTypeRuntime::new(product)?;
 

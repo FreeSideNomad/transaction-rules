@@ -9,12 +9,13 @@ use transaction_rules::*;
 #[test]
 fn m3_a_frozen_type_on_two_scheduled_entries_is_refused() {
     let mut p = deposit_product();
-    let cap = p
+    let mut cap = p
         .scheduled_transactions
         .iter()
         .find(|s| s.transaction_type == "capitalise")
         .unwrap()
         .clone();
+    cap.name = "capitalise_month_end_duplicate".into();
     p.scheduled_transactions.push(cap);
     let e = AccountTypeRuntime::new(p).err().unwrap();
     assert!(

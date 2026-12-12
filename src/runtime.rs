@@ -108,8 +108,9 @@ impl RuntimeBuilder {
     /// # Errors
     ///
     /// A formula does not parse, uses an unknown name or calls something with the wrong number
-    /// of arguments; or triggered transactions form a cycle.
+    /// of arguments. Duplicate names within a kind of rule and trigger cycles also cause errors.
     pub fn build(self) -> Result<AccountTypeRuntime, Error> {
+        engine::check_names(&self.product)?;
         engine::check_trigger_cycles(&self.product)?;
         engine::check_kinds(&self.product)?;
         let mut env = standard_environment(&self.product, self.rate_methods);

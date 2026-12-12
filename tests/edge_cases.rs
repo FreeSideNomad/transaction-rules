@@ -28,7 +28,13 @@ fn product() -> AccountType {
         )
         .with_repeats("3"),
     );
-    p.add_scheduled_transaction("fees", Timing::StartOfDay, "fee", "account.fee[value_date]");
+    p.add_scheduled_transaction(
+        "fee",
+        "fees",
+        Timing::StartOfDay,
+        "fee",
+        "account.fee[value_date]",
+    );
     p.add_rate_type("tiers")
         .add_tier(d(2025, 1, 1), dec!(10), dec!(5))
         .add_tier(d(2025, 1, 1), dec!(100), dec!(3));

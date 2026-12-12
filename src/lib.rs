@@ -36,10 +36,10 @@
 //!     product.add_schedule_type(ScheduleType::new(name, Frequency::Monthly, EndType::EndDate, "1",
 //!         "account.start_date + months(1)").with_end_date("account.end_date"));
 //! }
-//! product.add_scheduled_transaction("advance", Timing::StartOfDay, "advance", "account.advance");
-//! product.add_scheduled_transaction("accrual", Timing::EndOfDay, "interestAccrued",
+//! product.add_scheduled_transaction("advance", "advance", Timing::StartOfDay, "advance", "account.advance");
+//! product.add_scheduled_transaction("interestAccrued", "accrual", Timing::EndOfDay, "interestAccrued",
 //!     "account.principal * accountType.interest.get_rate(value_date, account.principal) / 365");
-//! product.add_scheduled_transaction("interest", Timing::EndOfDay, "interestCapitalized", "account.accrued");
+//! product.add_scheduled_transaction("interestCapitalized", "interest", Timing::EndOfDay, "interestCapitalized", "account.accrued");
 //! product.add_instalment_type(InstalmentType {
 //!     timing: Timing::StartOfDay,
 //!     schedule: "redemption".into(),

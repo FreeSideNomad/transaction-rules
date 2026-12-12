@@ -153,6 +153,7 @@ fn an_error_during_advance_leaves_the_account_unchanged() {
         dec!(0.01),
     );
     p.add_scheduled_transaction(
+        "accrual_daily_failure",
         "daily",
         Timing::EndOfDay,
         "accrual",

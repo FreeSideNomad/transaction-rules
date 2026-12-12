@@ -68,7 +68,7 @@ fn a_month_end_schedule_drives_a_forecast() {
         "1",
         "end_of_month(account.start_date) + days(1)",
     ));
-    p.add_scheduled_transaction("me", Timing::EndOfDay, "tick", "1");
+    p.add_scheduled_transaction("tick", "me", Timing::EndOfDay, "tick", "1");
     let rt = AccountTypeRuntime::new(p).unwrap();
     let acc = rt
         .open(OpenParams {

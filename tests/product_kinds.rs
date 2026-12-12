@@ -62,18 +62,18 @@ fn a_type_cannot_be_frozen_and_internal() {
 #[test]
 fn frozen_types_trigger_and_are_triggered_only_by_frozen_types() {
     let mut p = base();
-    p.add_trigger_transaction("cap", "tax", "transaction.amount * 0.2");
+    p.add_trigger_transaction("cap_tax", "cap", "tax", "transaction.amount * 0.2");
     assert!(AccountTypeRuntime::new(p).is_ok());
 
     let mut p = base();
-    p.add_trigger_transaction("cap", "deposit", "1");
+    p.add_trigger_transaction("cap_deposit", "cap", "deposit", "1");
     assert_eq!(
         AccountTypeRuntime::new(p).unwrap_err().message(),
         "frozen type 'cap' may trigger only frozen types; it triggers 'deposit'"
     );
 
     let mut p = base();
-    p.add_trigger_transaction("deposit", "tax", "1");
+    p.add_trigger_transaction("deposit_tax", "deposit", "tax", "1");
     assert_eq!(
         AccountTypeRuntime::new(p).unwrap_err().message(),
         "frozen type 'tax' may be triggered only by frozen types; 'deposit' triggers it"
@@ -83,7 +83,7 @@ fn frozen_types_trigger_and_are_triggered_only_by_frozen_types() {
 #[test]
 fn internal_types_trigger_only_internal_types() {
     let mut p = base();
-    p.add_trigger_transaction("flag", "deposit", "1");
+    p.add_trigger_transaction("flag_deposit", "flag", "deposit", "1");
     assert_eq!(
         AccountTypeRuntime::new(p).unwrap_err().message(),
         "internal type 'flag' may trigger only internal types; it triggers 'deposit'"
