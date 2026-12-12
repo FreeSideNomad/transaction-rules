@@ -109,7 +109,7 @@ pub use plan::Period;
 pub use rules::{
     AccountChange, AccountRule, DateValue, Resolved, RuleAction, RuleBody, RuleKind, Source,
 };
-pub use runtime::{AccountTypeRuntime, RuntimeBuilder};
+pub use runtime::{AccountTypeRuntime, Applied, RuntimeBuilder};
 pub use schedule::{HORIZON_YEARS, Schedule};
 pub use state::AccountState;
 

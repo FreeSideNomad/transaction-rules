@@ -207,19 +207,30 @@ pub(crate) fn run_scheduled(
     timing: Timing,
 ) -> Result<(), Error> {
     let plan = acc.plan.clone();
+    let mut reposted = Vec::new();
     for entry in &plan.scheduled {
-        if entry.timing != timing || !entry.active.on(d) || !plan.is_due(acc, entry.sched, d) {
+        if entry.timing != timing {
             continue;
         }
         let tt = entry.tt;
-        if c.p.transaction_types[tt].frozen {
-            if let Some(h) = &mode.history {
-                let originals = h.frozen.get(&(d, tt as u16)).cloned().unwrap_or_default();
-                for o in &originals {
-                    repost(acc, mode, o)?;
+        if let Some(h) = mode
+            .history
+            .as_ref()
+            .filter(|_| c.p.transaction_types[tt].frozen)
+        {
+            // The first entry is the slot for this type, even if no version is active or due.
+            if !reposted.contains(&tt) {
+                reposted.push(tt);
+                if let Some(originals) = h.frozen.get(&(d, tt as u16)) {
+                    for o in originals {
+                        repost(acc, mode, o)?;
+                    }
                 }
-                continue;
             }
+            continue;
+        }
+        if !entry.active.on(d) || !plan.is_due(acc, entry.sched, d) {
+            continue;
         }
         acc.set_frame(d, None);
         let amount = eval_expr(c.b, &entry.expr, acc)
@@ -437,31 +448,26 @@ pub(crate) fn post_back_valued(
             "value date {v} is not before the open day {open}: use post"
         ));
     }
-    if v < acc.start_date {
-        return err(format!(
-            "value date {v} is before the account's start date {}",
-            acc.start_date
-        ));
-    }
     let n = c.p.max_back_value_days;
-    if days_from(v, open) > i64::from(n) {
-        return err(format!(
-            "value date {v} is more than {n} days before the open day {open}"
-        ));
-    }
+    check_replay_window(acc, v, open, n)?;
     let tt = c.p.transaction_type(&tx.transaction_type)?;
-    let snapshot = acc
-        .snapshots
-        .iter()
-        .find(|(d, _)| *d == v)
-        .map(|(_, s)| s.clone())
-        .ok_or_else(|| Error::new(format!("no snapshot for {v}")))?;
+    let snapshot = replay_snapshot(acc, v)?;
     let index = History::new(c.p, history, v, open)?;
     if let Some(r) = validate(c, acc, tt, tx)? {
         return Ok(r);
     }
     let undo = Undo::take(acc, true);
-    match rerun(c, acc, tx, tt, history, index, snapshot, open) {
+    match rerun(
+        c,
+        acc,
+        v,
+        Some((tx, tt)),
+        history,
+        index,
+        snapshot,
+        open,
+        true,
+    ) {
         Ok(None) => {
             trim_snapshots(acc, open, n);
             Ok(PostOutcome::Posted)
@@ -477,28 +483,70 @@ pub(crate) fn post_back_valued(
     }
 }
 
-/// E10.3–E10.8: re-run the days from `tx.value_date` with `tx` included; on success the untaken
-/// postings are `tx`, what it triggered, and the adjustments.
+fn check_replay_window(acc: &Account, v: Date, open: Date, n: u32) -> Result<(), Error> {
+    if v < acc.start_date {
+        return err(format!(
+            "value date {v} is before the account's start date {}",
+            acc.start_date
+        ));
+    }
+    if days_from(v, open) > i64::from(n) {
+        return err(format!(
+            "value date {v} is more than {n} days before the open day {open}"
+        ));
+    }
+    Ok(())
+}
+
+fn replay_snapshot(acc: &Account, v: Date) -> Result<Vec<Decimal>, Error> {
+    acc.snapshots
+        .iter()
+        .find(|(d, _)| *d == v)
+        .map(|(_, s)| s.clone())
+        .ok_or_else(|| Error::new(format!("no snapshot for {v}")))
+}
+
+/// Recompute the changed clone when its effective date precedes the open day.
+pub(crate) fn apply_changes_live(
+    c: &Ctx,
+    next: &mut Account,
+    from: Date,
+    open: Date,
+    history: &[Transaction],
+) -> Result<(), Error> {
+    if from < open {
+        let n = c.p.max_back_value_days;
+        check_replay_window(next, from, open, n)?;
+        let snapshot = replay_snapshot(next, from)?;
+        let index = History::new(c.p, history, from, open)?;
+        rerun(c, next, from, None, history, index, snapshot, open, false)?;
+        trim_snapshots(next, open, n);
+    }
+    Ok(())
+}
+
+/// Re-run the days from `from`. Return adjustments and any new transaction and its triggers
+/// through the account's untaken postings.
 #[allow(clippy::too_many_arguments)]
-fn rerun(
+pub(crate) fn rerun(
     c: &Ctx,
     acc: &mut Account,
-    tx: &ExternalTransaction,
-    tt: usize,
+    from: Date,
+    new_tx: Option<(&ExternalTransaction, usize)>,
     history: &[Transaction],
     index: History,
     snapshot: Vec<Decimal>,
     open: Date,
+    check: bool,
 ) -> Result<Option<PostOutcome>, Error> {
-    let v = tx.value_date;
     acc.positions = snapshot;
-    acc.snapshots.retain(|(d, _)| *d < v);
+    acc.snapshots.retain(|(d, _)| *d < from);
     let mut mode = Mode {
         history: Some(index),
         log: Vec::new(),
         in_tx: false,
     };
-    let mut d = v;
+    let mut d = from;
     loop {
         start_day(c, acc, &mut mode, d)?;
         let externals = mode
@@ -508,18 +556,14 @@ fn rerun(
             .cloned()
             .unwrap_or_default();
         for t in &externals {
-            post_one(
-                c,
-                acc,
-                &mut mode,
-                usize::from(t.transaction_type),
-                d,
-                t.amount,
-                false,
-                None,
-            )?;
+            let tt = usize::from(t.transaction_type);
+            if c.p.transaction_types[tt].frozen {
+                repost(acc, &mode, t)?;
+            } else {
+                post_one(c, acc, &mut mode, tt, d, t.amount, false, None)?;
+            }
         }
-        if d == v {
+        if let Some((tx, tt)) = new_tx.filter(|_| d == from) {
             mode.in_tx = true;
             post_one(c, acc, &mut mode, tt, d, tx.amount, false, None)?;
             mode.in_tx = false;
@@ -530,8 +574,11 @@ fn rerun(
         run_scheduled(c, acc, &mut mode, d, Timing::EndOfDay)?;
         d = next_day(d)?;
     }
-    if let Some(rejected) = check_constraints(c, acc, open)? {
-        return Ok(Some(rejected));
+    if check {
+        let rejected = check_constraints(c, acc, open)?;
+        if rejected.is_some() {
+            return Ok(rejected);
+        }
     }
     let kind = |ty: u16| &c.p.transaction_types[usize::from(ty)];
     let mut totals: BTreeMap<(Date, u16), Decimal> = BTreeMap::new();

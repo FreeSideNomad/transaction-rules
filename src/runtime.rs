@@ -19,7 +19,7 @@ use crate::namespaces::{
     standard_rate_methods,
 };
 use crate::plan::{NEXT_RUNTIME_ID, Plan, account_plan, build_product_plan};
-use crate::rules::{AccountRule, CheckCtx, Resolved, check_load};
+use crate::rules::{AccountChange, AccountRule, CheckCtx, Resolved, apply_to_clone, check_load};
 use crate::schedule::Schedule;
 use crate::state::{self, AccountState};
 use jiff::civil::Date;
@@ -31,6 +31,13 @@ use std::sync::atomic::Ordering;
 
 type Registration = Box<dyn FnOnce(&mut Environment<Account>)>;
 
+/// The result of applying an account change batch.
+#[derive(Debug, Clone, Copy)]
+pub struct Applied {
+    /// The instalment solve result, when the batch re-solves payments.
+    pub solved: Option<Solved>,
+}
+
 /// An [`AccountType`] with every expression compiled, ready to open, forecast and solve accounts.
 ///
 /// Build one with [`AccountTypeRuntime::new`] (built-in names only) or
@@ -39,7 +46,6 @@ pub struct AccountTypeRuntime {
     product: AccountType,
     expressions: Expressions,
     pub(crate) account_expressions: AccountExpressions,
-    #[allow(dead_code, reason = "used to validate rule attachments and closes")]
     pub(crate) rate_methods: RateMethods,
     /// Names resolved to indices; an error here is reported when an account is opened.
     plan: Result<Arc<Plan>, Error>,
@@ -339,6 +345,41 @@ impl AccountTypeRuntime {
         self.check_live(acc)?;
         self.check_external(tx)?;
         live::post_back_valued(&self.ctx(), acc, tx, history)
+    }
+
+    /// Apply a batch of changes atomically to a live account.
+    ///
+    /// A batch effective before the open day recomputes from its earliest affected date
+    /// through the open day, excluding that day's end-of-day processing. Supply every stored
+    /// posting from the earliest affected date through the open day, including adjustments.
+    /// Resulting adjustments are available through [`take_postings`](Self::take_postings).
+    /// A batch effective on or after the open day applies to subsequent processing and
+    /// ignores `history`. An empty batch leaves the account as it was.
+    ///
+    /// # Errors
+    ///
+    /// The account is not live or belongs to another runtime, earlier postings have not
+    /// been taken, the batch is invalid, or recomputation fails or requires a missing
+    /// snapshot. Any error leaves the account unchanged.
+    pub fn apply_changes(
+        &self,
+        acc: &mut Account,
+        changes: &[AccountChange],
+        history: &[Transaction],
+    ) -> Result<Applied, Error> {
+        self.check_live(acc)?;
+        let open = live::open_day(acc)?;
+        if !acc.transactions.is_empty() {
+            return Err(Error::new(
+                "take the postings of earlier calls before apply_changes",
+            ));
+        }
+        if !changes.is_empty() {
+            let (mut next, from) = apply_to_clone(self, acc, changes)?;
+            live::apply_changes_live(&self.ctx(), &mut next, from, open, history)?;
+            *acc = next;
+        }
+        Ok(Applied { solved: None })
     }
 
     /// The open day's day-end, computed now as if nothing else is posted on the open day: its

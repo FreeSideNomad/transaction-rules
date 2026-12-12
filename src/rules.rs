@@ -1,11 +1,11 @@
 //! Account terms supplied independently of the product.
 use crate::engine::{
-    AccountType, RateTier, ScheduleType, ScheduledTransaction, TriggeredTransaction, check_kinds,
-    check_trigger_cycles, err,
+    Account, AccountType, RateTier, ScheduleType, ScheduledTransaction, TriggeredTransaction,
+    check_kinds, check_trigger_cycles, err, index_of,
 };
 use crate::expressions::AccountExpressions;
 use crate::namespaces::AccountRateNamespace;
-use crate::plan::{Expr, Period};
+use crate::plan::{Expr, Period, account_plan, evaluate_schedule_bodies};
 use crate::runtime::AccountTypeRuntime;
 use crate::schedule::Schedule;
 use jiff::civil::Date;
@@ -211,6 +211,88 @@ pub enum AccountChange {
         /// Value of the property.
         value: Decimal,
     },
+}
+
+/// Apply a nonempty batch to a clone and return its earliest affected date.
+pub(crate) fn apply_to_clone(
+    rt: &AccountTypeRuntime,
+    acc: &Account,
+    changes: &[AccountChange],
+) -> Result<(Account, Date), Error> {
+    let p = rt.product();
+    let mut next = acc.clone();
+    let start = acc.start_date;
+    let mut earliest = Date::MAX;
+    for change in changes {
+        let affected = match change {
+            AccountChange::Attach(rule) => {
+                next.rules.push(rule.clone());
+                rule.effective_from
+            }
+            AccountChange::Close { id, effective_to } => {
+                let rule = next.rules.iter_mut().find(|rule| rule.id == *id);
+                check_close(rule.as_deref(), id, *effective_to)?;
+                rule.expect("validated close target").effective_to = Some(*effective_to);
+                *effective_to
+            }
+            AccountChange::Date { name, from, value } => {
+                let i = index_of(&p.dates, name, "date")?;
+                set_dated_value(
+                    &mut next.dated_dates[i],
+                    next.dates[i],
+                    start,
+                    *from,
+                    *value,
+                )?;
+                if *from == start {
+                    next.dates[i] = *value;
+                }
+                *from
+            }
+            AccountChange::Property { name, from, value } => {
+                let i = index_of(&p.properties, name, "property")?;
+                set_dated_value(
+                    &mut next.dated_properties[i],
+                    next.properties[i],
+                    start,
+                    *from,
+                    *value,
+                )?;
+                *from
+            }
+        };
+        earliest = earliest.min(affected);
+    }
+    check_attach(
+        &CheckCtx {
+            p,
+            rt,
+            start_date: Some(start),
+        },
+        &acc.rules,
+        &next.rules,
+    )?;
+    evaluate_schedule_bodies(rt, &mut next, &acc.rules)?;
+    next.plan = account_plan(rt, &next)?;
+    Ok((next, earliest))
+}
+
+fn set_dated_value<T>(
+    series: &mut Option<BTreeMap<Date, T>>,
+    initial: T,
+    start: Date,
+    from: Date,
+    value: T,
+) -> Result<(), Error> {
+    if from < start {
+        return err(format!(
+            "value date {from} is before the account's start date {start}"
+        ));
+    }
+    series
+        .get_or_insert_with(|| BTreeMap::from([(start, initial)]))
+        .insert(from, value);
+    Ok(())
 }
 
 pub(crate) struct CheckCtx<'a> {
