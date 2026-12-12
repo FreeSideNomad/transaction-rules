@@ -744,15 +744,26 @@ fn r2_6a_replaced_environment_survives_reserved_account_rate_check() {
         }
     }
 
+    assert!(matches!(
+        AccountTypeRuntime::builder(p.clone())
+            .namespace(DummyRateNs)
+            .build(),
+        Err(Error::InvalidProduct(_))
+    ));
+
     let ns_err = AccountTypeRuntime::builder(p.clone())
-        .namespace(DummyRateNs)
+        .environment(|env| {
+            env.namespace(DummyRateNs);
+        })
         .build()
         .unwrap_err();
     assert!(matches!(ns_err, Error::InvalidProduct(_)));
 
     let env_then_ns_err = AccountTypeRuntime::builder(p)
         .environment(|env| *env = safe_expr::Environment::new())
-        .namespace(DummyRateNs)
+        .environment(|env| {
+            env.namespace(DummyRateNs);
+        })
         .build()
         .unwrap_err();
     assert!(matches!(env_then_ns_err, Error::InvalidProduct(_)));
