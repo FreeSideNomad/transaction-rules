@@ -83,26 +83,56 @@ fn solve_from(
     if let Some(off) = acc.adjusted_last {
         if off >= from_off {
             acc.adjusted_last = None;
-            if let Some(i) = acc.instalments[off].as_mut() {
-                i.is_fixed = false; // undo an earlier adjustment; it is recomputed below
+        }
+    }
+    let to_off = if to >= acc.core.start_date {
+        Some(acc.core.offset(to))
+    } else {
+        None
+    };
+    let mut first_slot = None;
+    let mut last_slot = None;
+    let mut has_unfixed = false;
+    if let Some(to_off) = to_off {
+        for o in from_off..=to_off {
+            if let Some(Some(inst)) = acc.instalments.get(o) {
+                first_slot.get_or_insert(inst.amount);
+                last_slot = Some(inst.amount);
+                if !inst.is_fixed {
+                    has_unfixed = true;
+                }
             }
         }
     }
-    let has_slot = to >= acc.core.start_date
-        && (from_off..=acc.core.offset(to))
-            .any(|o| matches!(acc.instalments.get(o), Some(Some(i)) if !i.is_fixed));
-    if !has_slot {
+    let Some(payment) = first_slot else {
         return unsolvable(format!(
             "no instalment to solve on or after {from} and on or before the maturity {to} ({})",
             p.dates[date_idx]
         ));
-    }
+    };
     let mut forecasts = 0;
     let mut run = |acc: &mut ForecastAccount| -> Result<Decimal, Error> {
         forecasts += 1;
         forecast(p, b, acc, to)?;
         Ok(acc.core.positions[pos])
     };
+    if !has_unfixed {
+        let balance = run(acc)?;
+        if balance.abs() < Decimal::new(1, 2) {
+            let last_payment = last_slot.unwrap_or(payment);
+            acc.reset();
+            return Ok(Solved {
+                payment,
+                last_payment,
+                balance,
+                rounded: payment,
+                forecasts,
+            });
+        }
+        return unsolvable(format!(
+            "all instalments on or after {from} are fixed and leave a balance of {balance} on {to}"
+        ));
+    }
 
     let mut failure = None;
     let root = brentq(
@@ -111,6 +141,7 @@ fn solve_from(
             acc.apply_calculated_instalment_from(
                 from_off,
                 Decimal::from_str(&format!("{x}")).unwrap_or_default(),
+                false,
             );
             match run(acc) {
                 Ok(v) => v.to_f64().unwrap_or(f64::NAN),
@@ -132,14 +163,14 @@ fn solve_from(
     let rounded = Decimal::from_str(&format!("{root:.2}"))
         .map_err(|e| Error::UnsolvablePayment(e.to_string()))?;
     let (payment, mut balance) = smallest_repaying_cent(rounded, &mut |payment| {
-        acc.apply_calculated_instalment_from(from_off, payment);
+        acc.apply_calculated_instalment_from(from_off, payment, false);
         run(acc)
     })?;
-    acc.apply_calculated_instalment_from(from_off, payment);
+    acc.apply_calculated_instalment_from(from_off, payment, false);
 
     let mut last_payment = payment;
     if adjust_last_payment && !balance.is_zero() {
-        let to_off = acc.core.offset(to);
+        let to_off = to_off.expect("maturity >= start_date");
         let off = (from_off..=to_off)
             .rev()
             .find(|&o| matches!(acc.instalments[o], Some(i) if !i.is_fixed))
@@ -152,10 +183,12 @@ fn solve_from(
         // the overpayment is taken off the last instalment; interest on it between that instalment
         // and the solve date can leave a cent, so repeat until the balance is zero
         for _ in 0..5 {
-            last_payment += balance; // balance < 0: overpaid
+            last_payment = last_payment
+                .checked_add(balance)
+                .ok_or_else(|| Error::Arithmetic("payment arithmetic overflow".into()))?; // balance < 0: overpaid
             acc.instalments[off] = Some(Instalment {
                 amount: last_payment,
-                is_fixed: true,
+                is_fixed: false,
             });
             balance = run(acc)?;
             if balance.is_zero() {
@@ -189,7 +222,9 @@ fn smallest_repaying_cent(
     if at > Decimal::ZERO {
         // does not repay: step up to the first payment that does
         for _ in 0..MAX_STEPS {
-            payment += cent;
+            payment = payment
+                .checked_add(cent)
+                .ok_or_else(|| Error::Arithmetic("payment arithmetic overflow".into()))?;
             at = balance(payment)?;
             if at <= Decimal::ZERO {
                 return Ok((payment, at));
@@ -198,11 +233,14 @@ fn smallest_repaying_cent(
     } else {
         // repays: step down while a cent less still repays
         for _ in 0..MAX_STEPS {
-            let less = balance(payment - cent)?;
+            let candidate = payment
+                .checked_sub(cent)
+                .ok_or_else(|| Error::Arithmetic("payment arithmetic overflow".into()))?;
+            let less = balance(candidate)?;
             if less > Decimal::ZERO {
                 return Ok((payment, at));
             }
-            payment -= cent;
+            payment = candidate;
             at = less;
         }
     }

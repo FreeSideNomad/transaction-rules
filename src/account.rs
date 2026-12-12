@@ -675,12 +675,49 @@ impl ForecastAccount {
     }
 
     /// Set the amount of every calculated (not fixed) instalment at offset `from_off` or later.
-    pub(crate) fn apply_calculated_instalment_from(&mut self, from_off: usize, amount: Decimal) {
-        for i in self.instalments.iter_mut().skip(from_off).flatten() {
-            if !i.is_fixed {
-                i.amount = amount;
+    pub(crate) fn apply_calculated_instalment_from(
+        &mut self,
+        from_off: usize,
+        amount: Decimal,
+        skip_adjusted: bool,
+    ) {
+        let adjusted = skip_adjusted.then_some(self.adjusted_last).flatten();
+        for (off, slot) in self.instalments.iter_mut().enumerate().skip(from_off) {
+            if let Some(i) = slot {
+                if !i.is_fixed && adjusted != Some(off) {
+                    i.amount = amount;
+                }
             }
         }
+    }
+
+    pub(crate) fn fix_instalment(&mut self, date: Date, amount: Decimal) -> Result<(), Error> {
+        let slot = self.instalment_slot_mut(date)?;
+        slot.amount = amount;
+        slot.is_fixed = true;
+        let off = self.core.offset(date);
+        if self.adjusted_last == Some(off) {
+            self.adjusted_last = None;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn unfix_instalment(&mut self, date: Date) -> Result<(), Error> {
+        let slot = self.instalment_slot_mut(date)?;
+        slot.is_fixed = false;
+        Ok(())
+    }
+
+    fn instalment_slot_mut(&mut self, date: Date) -> Result<&mut Instalment, Error> {
+        if date >= self.core.start_date {
+            let off = self.core.offset(date);
+            if let Some(Some(slot)) = self.instalments.get_mut(off) {
+                return Ok(slot);
+            }
+        }
+        Err(Error::InvalidParams(format!(
+            "no instalment slot on {date}"
+        )))
     }
 
     /// Every instalment slot: its date and amount (R7.7).

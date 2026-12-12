@@ -344,3 +344,135 @@ fn calculate_payment_from_after_maturity_names_range_and_maturity() {
     );
     assert_eq!(serde_json::to_string(&acc).unwrap(), before);
 }
+
+#[test]
+fn r7_8_adjusted_last_is_recalculated_and_preserved_by_apply_calculated_instalment() {
+    let rt = rt();
+    let mut acc = open(&rt);
+    let first = rt.calculate_payment(&mut acc, true).unwrap();
+    assert_ne!(first.last_payment, first.payment);
+
+    // apply_calculated_instalment keeps adjusted_last intact.
+    rt.apply_calculated_instalment(&mut acc, dec!(3000))
+        .unwrap();
+    let list = payments(&rt, &acc);
+    assert_eq!(list[&month(1)], dec!(3000));
+    assert_eq!(list[&d(2055, 1, 15)], first.last_payment);
+
+    // Re-solve with an extension so adjusted_last moves to 2060-01-15; then full re-solve from start.
+    rt.apply_changes(
+        &mut acc,
+        &[AccountChange::Date {
+            name: "end_date".into(),
+            from: month(25),
+            value: d(2060, 1, 15),
+        }],
+        &[],
+    )
+    .unwrap();
+    let ext = rt
+        .calculate_payment_from(&mut acc, month(25), true)
+        .unwrap();
+    let old_last = d(2055, 1, 15);
+    assert_eq!(payments(&rt, &acc)[&old_last], ext.payment);
+
+    // A later full re-solve with adjust_last_payment = false recalculates old 2060-01-15 too!
+    let full = rt.calculate_payment(&mut acc, false).unwrap();
+    assert_eq!(payments(&rt, &acc)[&d(2060, 1, 15)], full.payment);
+}
+
+#[test]
+fn r7_9_fix_and_unfix_instalment_control_which_slots_are_fixed() {
+    let rt = rt();
+    let mut acc = open(&rt);
+    let base = rt.calculate_payment(&mut acc, false).unwrap().payment;
+
+    // Non-slot dates return InvalidParams.
+    assert!(matches!(
+        rt.fix_instalment(&mut acc, d(2025, 1, 16), dec!(5000)),
+        Err(Error::InvalidParams(_))
+    ));
+    assert!(matches!(
+        rt.unfix_instalment(&mut acc, d(2025, 1, 16)),
+        Err(Error::InvalidParams(_))
+    ));
+
+    // Fix month 1 at 10,000 -> future solves and apply_calculated_instalment leave month 1 untouched.
+    rt.fix_instalment(&mut acc, month(1), dec!(10000)).unwrap();
+    let after_fix = rt.calculate_payment(&mut acc, false).unwrap();
+    assert!(after_fix.payment < base);
+    assert_eq!(payments(&rt, &acc)[&month(1)], dec!(10000));
+
+    rt.apply_calculated_instalment(&mut acc, dec!(1234.56))
+        .unwrap();
+    assert_eq!(payments(&rt, &acc)[&month(1)], dec!(10000));
+    assert_eq!(payments(&rt, &acc)[&month(2)], dec!(1234.56));
+
+    // Unfixing restores month 1 to calculated; it joins the next full solve.
+    rt.unfix_instalment(&mut acc, month(1)).unwrap();
+    let restored = rt.calculate_payment(&mut acc, false).unwrap();
+    assert_eq!(restored.payment, base);
+    assert_eq!(payments(&rt, &acc)[&month(1)], base);
+}
+
+#[test]
+fn r7_10_all_fixed_slots_accept_zero_balance_and_refuse_nonzero() {
+    let rt = rt();
+    let mut acc = open(&rt);
+    let solved = rt.calculate_payment(&mut acc, true).unwrap();
+    let last_slot = d(2055, 1, 15);
+    let before_last = month(359);
+
+    // Fix the final two slots with exact solved amounts -> balance on maturity is 0 (< 0.01).
+    rt.fix_instalment(&mut acc, before_last, solved.payment)
+        .unwrap();
+    rt.fix_instalment(&mut acc, last_slot, solved.last_payment)
+        .unwrap();
+    let all_fixed_ok = rt
+        .calculate_payment_from(&mut acc, before_last, false)
+        .unwrap();
+    assert_eq!(all_fixed_ok.payment, solved.payment);
+    assert_eq!(all_fixed_ok.last_payment, solved.last_payment);
+    assert!(all_fixed_ok.balance.abs() < dec!(0.01));
+
+    // If the fixed amounts leave >= 0.01 balance, solving fails with UnsolvablePayment naming balance.
+    rt.fix_instalment(&mut acc, last_slot, dec!(100)).unwrap();
+    let before_err = serde_json::to_string(&acc).unwrap();
+    let err = rt
+        .calculate_payment_from(&mut acc, before_last, false)
+        .unwrap_err();
+    assert!(matches!(err, Error::UnsolvablePayment(_)));
+    assert!(err.message().contains("fixed"), "{}", err.message());
+    assert_eq!(serde_json::to_string(&acc).unwrap(), before_err);
+
+    // Same rule through apply_changes: leaving only fixed slots in A..=maturity rejects unpaid balance...
+    let err = rt
+        .apply_changes(
+            &mut acc,
+            &[AccountChange::Property {
+                name: "margin".into(),
+                from: before_last,
+                value: dec!(0.001),
+            }],
+            &[],
+        )
+        .unwrap_err();
+    assert!(matches!(err, Error::UnsolvablePayment(_)));
+    assert_eq!(serde_json::to_string(&acc).unwrap(), before_err);
+
+    // ...and accepts when fixed slots pay the balance within 1 cent.
+    rt.fix_instalment(&mut acc, last_slot, solved.last_payment)
+        .unwrap();
+    let ok = rt
+        .apply_changes(
+            &mut acc,
+            &[AccountChange::Property {
+                name: "margin".into(),
+                from: before_last,
+                value: dec!(0),
+            }],
+            &[],
+        )
+        .unwrap();
+    assert!(ok.solved.is_some());
+}

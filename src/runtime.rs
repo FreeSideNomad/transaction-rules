@@ -744,19 +744,49 @@ impl AccountTypeRuntime {
         )
     }
 
-    /// Set the amount of every calculated (not fixed) instalment, e.g. a known payment.
+    /// Set the amount of every calculated (not fixed or adjusted-last) instalment, e.g. a known
+    /// payment.
     ///
     /// # Errors
     ///
-    /// The account belongs to another product or must be reopened.
+    /// The account belongs to another product or runtime, or must be reopened.
     pub fn apply_calculated_instalment(
         &self,
         acc: &mut ForecastAccount,
         amount: Decimal,
     ) -> Result<(), Error> {
         self.check_forecast(acc)?;
-        acc.apply_calculated_instalment_from(0, amount);
+        acc.apply_calculated_instalment_from(0, amount, true);
         Ok(())
+    }
+
+    /// Fix the instalment on `date` at `amount`. Solves, re-solves and
+    /// [`apply_calculated_instalment`](Self::apply_calculated_instalment) leave fixed slots
+    /// unchanged.
+    ///
+    /// # Errors
+    ///
+    /// The account belongs to another product or runtime, or must be reopened; `date` has no
+    /// instalment slot.
+    pub fn fix_instalment(
+        &self,
+        acc: &mut ForecastAccount,
+        date: Date,
+        amount: Decimal,
+    ) -> Result<(), Error> {
+        self.check_forecast(acc)?;
+        acc.fix_instalment(date, amount)
+    }
+
+    /// Clear the fixed mark on `date`'s instalment, keeping its amount until the next solve.
+    ///
+    /// # Errors
+    ///
+    /// The account belongs to another product or runtime, or must be reopened; `date` has no
+    /// instalment slot.
+    pub fn unfix_instalment(&self, acc: &mut ForecastAccount, date: Date) -> Result<(), Error> {
+        self.check_forecast(acc)?;
+        acc.unfix_instalment(date)
     }
 
     /// The account's instalment slots: each date and amount, in date order. Empty for a product
