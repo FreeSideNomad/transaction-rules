@@ -10,12 +10,12 @@
 //! let solved = product.calculate_payment(&mut acc, true)?;
 //! ```
 use crate::engine::{
-    self, Account, AccountType, ExternalTransaction, OpenParams, Plan, RateType, Solved,
-    Transaction,
+    self, Account, AccountType, ExternalTransaction, OpenParams, RateType, Solved, Transaction,
 };
 use crate::expressions::Expressions;
 use crate::live::{self, Pending, PostOutcome};
 use crate::namespaces::{RateMethods, standard_environment, standard_rate_methods};
+use crate::plan::{NEXT_RUNTIME_ID, Plan, build_product_plan};
 use crate::schedule::Schedule;
 use crate::state::{self, AccountState};
 use jiff::civil::Date;
@@ -23,6 +23,7 @@ use rust_decimal::Decimal;
 use safe_expr::{Arity, Environment, Error, Namespace, Value};
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 type Registration = Box<dyn FnOnce(&mut Environment<Account>)>;
 
@@ -33,6 +34,11 @@ type Registration = Box<dyn FnOnce(&mut Environment<Account>)>;
 pub struct AccountTypeRuntime {
     product: AccountType,
     expressions: Expressions,
+    #[allow(
+        dead_code,
+        reason = "used to compile account rules when they are attached"
+    )]
+    account_env: Environment<Account>,
     /// Names resolved to indices; an error here is reported when an account is opened.
     plan: Result<Arc<Plan>, Error>,
 }
@@ -52,6 +58,7 @@ pub struct RuntimeBuilder {
     product: AccountType,
     rate_methods: RateMethods,
     registrations: Vec<Registration>,
+    reserved_account_rate: bool,
 }
 
 impl RuntimeBuilder {
@@ -81,7 +88,12 @@ impl RuntimeBuilder {
 
     /// An object namespace, e.g. `calendar.is_business_day(d)` or a per-account `customer`.
     /// Registering a built-in root (`account`, ...) replaces it.
+    /// The root `accountRate` is reserved for account rate tables.
     pub fn namespace<N: Namespace<Account> + 'static>(mut self, ns: N) -> Self {
+        if ns.root() == "accountRate" {
+            self.reserved_account_rate = true;
+            return self;
+        }
         self.registrations.push(Box::new(move |env| {
             env.namespace(ns);
         }));
@@ -108,20 +120,29 @@ impl RuntimeBuilder {
     /// # Errors
     ///
     /// A formula does not parse, uses an unknown name or calls something with the wrong number
-    /// of arguments. Duplicate names within a kind of rule and trigger cycles also cause errors.
+    /// of arguments. Duplicate names within a kind of rule, trigger cycles and registration of
+    /// the reserved `accountRate` namespace also cause errors.
     pub fn build(self) -> Result<AccountTypeRuntime, Error> {
+        if self.reserved_account_rate {
+            return Err(Error::new(
+                "the namespace root 'accountRate' is reserved for account rate tables",
+            ));
+        }
         engine::check_names(&self.product)?;
         engine::check_trigger_cycles(&self.product)?;
         engine::check_kinds(&self.product)?;
-        let mut env = standard_environment(&self.product, self.rate_methods);
+        let mut product_env = standard_environment(&self.product, self.rate_methods);
         for r in self.registrations {
-            r(&mut env);
+            r(&mut product_env);
         }
-        let expressions = Expressions::prepare_with(&self.product, env)?;
-        let plan = Account::build_plan(&self.product, &expressions).map(Arc::new);
+        let account_env = product_env.clone();
+        let expressions = Expressions::prepare_with(&self.product, product_env)?;
+        let runtime_id = NEXT_RUNTIME_ID.fetch_add(1, Ordering::Relaxed);
+        let plan = build_product_plan(&self.product, &expressions, runtime_id).map(Arc::new);
         Ok(AccountTypeRuntime {
             product: self.product,
             expressions,
+            account_env,
             plan,
         })
     }
@@ -134,6 +155,7 @@ impl AccountTypeRuntime {
             product,
             rate_methods: standard_rate_methods(),
             registrations: Vec::new(),
+            reserved_account_rate: false,
         }
     }
 
@@ -151,11 +173,11 @@ impl AccountTypeRuntime {
     }
 
     /// A live account opened or loaded by this runtime (not one restored with serde, whose
-    /// compiled plan is empty, nor one from another runtime, whose expression ids differ).
+    /// compiled plan is empty, nor one from another runtime).
     fn check_live(&self, acc: &Account) -> Result<(), Error> {
         acc.check_product(&self.product)?;
         match &self.plan {
-            Ok(plan) if Arc::ptr_eq(plan, &acc.plan) => Ok(()),
+            Ok(plan) if plan.runtime_id != 0 && plan.runtime_id == acc.plan.runtime_id => Ok(()),
             Ok(_) => Err(Error::new(
                 "account was not opened or loaded by this runtime: use open_live or load_state",
             )),

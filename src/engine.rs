@@ -1,6 +1,7 @@
 //! Configuration, accounts and the forecast engine.
 //! Semantics match the original transaction-accounts library, so results compare exactly.
 use crate::expressions::Expressions;
+use crate::plan::{Plan, SchedRef, eval_expr};
 use crate::schedule::{Schedule, add_days, days_from, horizon};
 use jiff::civil::Date;
 use rust_decimal::RoundingStrategy;
@@ -400,7 +401,7 @@ pub struct AccountType {
     pub constraints: Vec<Rule>,
 }
 
-fn index_of(names: &[String], name: &str, what: &str) -> Result<usize, Error> {
+pub(crate) fn index_of(names: &[String], name: &str, what: &str) -> Result<usize, Error> {
     names
         .iter()
         .position(|n| n == name)
@@ -540,7 +541,7 @@ impl AccountType {
             .position(|t| t.name == name)
             .ok_or_else(|| Error::new(format!("unknown transaction type '{name}'")))
     }
-    fn schedule_type(&self, name: &str) -> Result<usize, Error> {
+    pub(crate) fn schedule_type(&self, name: &str) -> Result<usize, Error> {
         self.schedule_types
             .iter()
             .position(|t| t.name == name)
@@ -636,20 +637,6 @@ pub fn group_by_date(v: Vec<ExternalTransaction>) -> BTreeMap<Date, Vec<External
         m.entry(t.value_date).or_default().push(t);
     }
     m
-}
-
-/// Names resolved to indices once.
-#[derive(Debug, Clone, Default)]
-pub(crate) struct Plan {
-    pub(crate) tx_names: Vec<String>,
-    pub(crate) tx_rules: Vec<Vec<(Op, usize)>>,
-    pub(crate) tx_max_precision: Vec<bool>,
-    pub(crate) scheduled: Vec<(usize, Timing, usize, usize)>, // schedule, timing, tx type, expr id
-    pub(crate) triggers: Vec<Vec<(usize, usize)>>, // per tx type: generated tx types, expr ids
-    pub(crate) instalment: Option<(Timing, usize, usize, usize)>, // timing, tx type, position, date idx
-    pub(crate) tx_positions: Vec<Vec<usize>>, // per tx type: the positions it changes, once each
-    pub(crate) validations: Vec<Vec<usize>>,  // per tx type: expr ids
-    pub(crate) constraints: Vec<usize>,       // expr ids
 }
 
 /// An open account: its parameters, positions and posted transactions.
@@ -893,7 +880,7 @@ pub(crate) fn check_kinds(p: &AccountType) -> Result<(), Error> {
     Ok(())
 }
 
-fn expr_id(b: &Expressions, src: &str) -> Result<usize, Error> {
+pub(crate) fn expr_id(b: &Expressions, src: &str) -> Result<usize, Error> {
     b.expr_id(src)
         .ok_or_else(|| Error::new(format!("expression not prepared: {src}")))
 }
@@ -1127,7 +1114,10 @@ impl Account {
             .collect();
         let mut instalments = vec![None; days];
         if let Some(i) = &p.instalment {
-            let sched = p.schedule_type(&i.schedule)?;
+            let sched = self
+                .plan
+                .instalment_sched
+                .map_or_else(|| p.schedule_type(&i.schedule), Ok)?;
             for (off, due) in self.due[sched].iter().enumerate() {
                 if *due {
                     instalments[off] = Some(
@@ -1162,81 +1152,6 @@ impl Account {
         }
         self.opened = true;
         Ok(())
-    }
-
-    pub(crate) fn build_plan(p: &AccountType, b: &Expressions) -> Result<Plan, Error> {
-        let expr = |src: &str| expr_id(b, src);
-        let mut tx_rules = Vec::new();
-        for t in &p.transaction_types {
-            tx_rules.push(
-                t.rules
-                    .iter()
-                    .map(|(op, pos)| Ok((*op, index_of(&p.positions, pos, "position")?)))
-                    .collect::<Result<Vec<_>, Error>>()?,
-            );
-        }
-        let tx_positions = tx_rules
-            .iter()
-            .map(|rules: &Vec<(Op, usize)>| {
-                let mut v: Vec<usize> = Vec::new();
-                for &(_, pos) in rules {
-                    if !v.contains(&pos) {
-                        v.push(pos);
-                    }
-                }
-                v
-            })
-            .collect();
-        let mut triggers = vec![Vec::new(); p.transaction_types.len()];
-        for t in &p.triggered_transactions {
-            triggers[p.transaction_type(&t.trigger)?].push((
-                p.transaction_type(&t.generated)?,
-                expr(&t.amount_expression)?,
-            ));
-        }
-        let plan = Plan {
-            tx_names: p.transaction_types.iter().map(|t| t.name.clone()).collect(),
-            tx_rules,
-            tx_max_precision: p
-                .transaction_types
-                .iter()
-                .map(|t| t.maximum_precision)
-                .collect(),
-            scheduled: p
-                .scheduled_transactions
-                .iter()
-                .map(|s| {
-                    Ok((
-                        p.schedule_type(&s.schedule)?,
-                        s.timing,
-                        p.transaction_type(&s.transaction_type)?,
-                        expr(&s.amount_expression)?,
-                    ))
-                })
-                .collect::<Result<_, Error>>()?,
-            triggers,
-            instalment: match &p.instalment {
-                None => None,
-                Some(i) => Some((
-                    i.timing,
-                    p.transaction_type(&i.transaction_type)?,
-                    index_of(&p.positions, &i.solve_for_zero_position, "position")?,
-                    index_of(&p.dates, &i.solve_for_date, "date")?,
-                )),
-            },
-            tx_positions,
-            validations: p
-                .transaction_types
-                .iter()
-                .map(|t| t.validations.iter().map(|r| expr(&r.expression)).collect())
-                .collect::<Result<_, Error>>()?,
-            constraints: p
-                .constraints
-                .iter()
-                .map(|r| expr(&r.expression))
-                .collect::<Result<_, Error>>()?,
-        };
-        Ok(plan)
     }
 
     /// Set the amount of every calculated (not fixed) instalment, e.g. a known payment.
@@ -1348,10 +1263,13 @@ fn create_transaction(
         ..Default::default()
     });
     for k in 0..acc.plan.triggers[tt].len() {
-        let (generated, e) = acc.plan.triggers[tt][k];
+        let entry = &acc.plan.triggers[tt][k];
+        if !entry.active.on(value_date) {
+            continue;
+        }
         acc.set_frame(value_date, Some(amount));
-        let amount = b.eval(e, acc)?.as_num()?;
-        create_transaction(b, acc, generated, value_date, amount, true)?;
+        let amount = eval_expr(b, &entry.expr, acc)?.as_num()?;
+        create_transaction(b, acc, entry.generated, value_date, amount, true)?;
     }
     Ok(())
 }
@@ -1365,17 +1283,27 @@ fn run_scheduled(
 ) -> Result<(), Error> {
     let off = acc.offset(value_date);
     for k in 0..acc.plan.scheduled.len() {
-        let (sched, t, tt, e) = acc.plan.scheduled[k];
-        if t != timing || !acc.due[sched].get(off).copied().unwrap_or(false) {
+        let entry = &acc.plan.scheduled[k];
+        if entry.timing != timing || !entry.active.on(value_date) {
             continue;
         }
+        // Forecast flags are indexed by product schedule.
+        let SchedRef::Product(sched) = entry.sched else {
+            continue;
+        };
+        if !acc.due[sched].get(off).copied().unwrap_or(false) {
+            continue;
+        }
+        let tt = entry.tt;
         acc.set_frame(value_date, None);
-        let mut amount = b.eval(e, acc).and_then(|v| v.as_num()).map_err(|x| {
-            Error::new(format!(
-                "error calculating {} on {value_date}: {x}",
-                p.transaction_types[tt].name
-            ))
-        })?;
+        let mut amount = eval_expr(b, &entry.expr, acc)
+            .and_then(|v| v.as_num())
+            .map_err(|x| {
+                Error::new(format!(
+                    "error calculating {} on {value_date}: {x}",
+                    p.transaction_types[tt].name
+                ))
+            })?;
         amount = round_for(&acc.plan, tt, amount); // here too, so an amount that rounds to zero is not posted
         if !amount.is_zero() {
             create_transaction(b, acc, tt, value_date, amount, true)?;

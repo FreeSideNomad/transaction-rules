@@ -4,6 +4,7 @@ use crate::engine::{
     Account, AccountType, ExternalTransaction, Timing, Transaction, apply_rules, err, round_for,
 };
 use crate::expressions::Expressions;
+use crate::plan::eval_expr;
 use crate::schedule::days_from;
 use jiff::civil::Date;
 use rust_decimal::Decimal;
@@ -169,13 +170,15 @@ pub(crate) fn post_one(
         mode.record(acc, t);
     }
     for k in 0..acc.plan.triggers[tt].len() {
-        let (generated, e) = acc.plan.triggers[tt][k];
+        let entry = &acc.plan.triggers[tt][k];
+        if !entry.active.on(d) {
+            continue;
+        }
         acc.set_frame(d, Some(amount));
-        let a =
-            c.b.eval(e, acc)
-                .and_then(|v| v.as_num())
-                .map_err(|x| named(c, generated, d, x))?;
-        post_one(c, acc, mode, generated, d, a, true, sequence)?;
+        let a = eval_expr(c.b, &entry.expr, acc)
+            .and_then(|v| v.as_num())
+            .map_err(|x| named(c, entry.generated, d, x))?;
+        post_one(c, acc, mode, entry.generated, d, a, true, sequence)?;
     }
     Ok(())
 }
@@ -203,11 +206,12 @@ pub(crate) fn run_scheduled(
     d: Date,
     timing: Timing,
 ) -> Result<(), Error> {
-    for k in 0..acc.plan.scheduled.len() {
-        let (sched, t, tt, e) = acc.plan.scheduled[k];
-        if t != timing || !acc.schedules[sched].is_due_on(d) {
+    let plan = acc.plan.clone();
+    for entry in &plan.scheduled {
+        if entry.timing != timing || !entry.active.on(d) || !plan.is_due(acc, entry.sched, d) {
             continue;
         }
+        let tt = entry.tt;
         if c.p.transaction_types[tt].frozen {
             if let Some(h) = &mode.history {
                 let originals = h.frozen.get(&(d, tt as u16)).cloned().unwrap_or_default();
@@ -218,11 +222,10 @@ pub(crate) fn run_scheduled(
             }
         }
         acc.set_frame(d, None);
-        let amount =
-            c.b.eval(e, acc)
-                .and_then(|v| v.as_num())
-                .map_err(|x| named(c, tt, d, x))?;
-        let amount = round_for(&acc.plan, tt, amount);
+        let amount = eval_expr(c.b, &entry.expr, acc)
+            .and_then(|v| v.as_num())
+            .map_err(|x| named(c, tt, d, x))?;
+        let amount = round_for(&plan, tt, amount);
         if !amount.is_zero() {
             post_one(c, acc, mode, tt, d, amount, true, None)?;
         }
@@ -252,15 +255,14 @@ pub(crate) fn validate(
     let ty = &c.p.transaction_types[tt];
     for (i, rule) in ty.validations.iter().enumerate() {
         acc.set_frame(tx.value_date, Some(tx.amount));
-        let ok =
-            c.b.eval(acc.plan.validations[tt][i], acc)
-                .and_then(|v| v.as_bool())
-                .map_err(|x| {
-                    Error::new(format!(
-                        "error validating {} on {}: `{}`: {x}",
-                        ty.name, tx.value_date, rule.expression
-                    ))
-                })?;
+        let ok = eval_expr(c.b, &acc.plan.validations[tt][i], acc)
+            .and_then(|v| v.as_bool())
+            .map_err(|x| {
+                Error::new(format!(
+                    "error validating {} on {}: `{}`: {x}",
+                    ty.name, tx.value_date, rule.expression
+                ))
+            })?;
         if !ok {
             return Ok(Some(PostOutcome::Rejected {
                 reason: rule.reason.clone(),
@@ -279,15 +281,14 @@ pub(crate) fn check_constraints(
 ) -> Result<Option<PostOutcome>, Error> {
     for (i, rule) in c.p.constraints.iter().enumerate() {
         acc.set_frame(d, None);
-        let ok =
-            c.b.eval(acc.plan.constraints[i], acc)
-                .and_then(|v| v.as_bool())
-                .map_err(|x| {
-                    Error::new(format!(
-                        "error checking constraint {} on {d}: `{}`: {x}",
-                        rule.name, rule.expression
-                    ))
-                })?;
+        let ok = eval_expr(c.b, &acc.plan.constraints[i], acc)
+            .and_then(|v| v.as_bool())
+            .map_err(|x| {
+                Error::new(format!(
+                    "error checking constraint {} on {d}: `{}`: {x}",
+                    rule.name, rule.expression
+                ))
+            })?;
         if !ok {
             return Ok(Some(PostOutcome::Rejected {
                 reason: rule.reason.clone(),

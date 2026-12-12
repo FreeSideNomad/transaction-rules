@@ -153,17 +153,20 @@ impl Namespace<Account> for AccountNamespace {
 // ---- accountType -----------------------------------------------------------------------
 
 struct AccountTypeNamespace {
-    rates: HashMap<String, Arc<RateType>>,
+    rates: Arc<[Arc<RateType>]>,
+    index: HashMap<String, usize>,
     methods: RateMethods,
 }
 
 impl AccountTypeNamespace {
     fn new(p: &AccountType, methods: RateMethods) -> Self {
         AccountTypeNamespace {
-            rates: p
+            rates: p.rates.iter().cloned().map(Arc::new).collect(),
+            index: p
                 .rates
                 .iter()
-                .map(|r| (r.name.clone(), Arc::new(r.clone())))
+                .enumerate()
+                .map(|(i, r)| (r.name.clone(), i))
                 .collect(),
             methods,
         }
@@ -177,11 +180,14 @@ impl Namespace<Account> for AccountTypeNamespace {
 
     fn method(&self, rest: &[&str], name: &str) -> Option<(Arity, MethodCall<Account>)> {
         let [rate] = rest else { return None };
-        let rate = self.rates.get(*rate)?.clone();
+        let i = *self.index.get(*rate)?;
+        let product = self.rates.clone();
         let (arity, f) = self.methods.get(name)?;
         Some((
             arity,
-            Arc::new(move |_: &Account, args: &[Value]| f(&rate, args)),
+            Arc::new(move |acc: &Account, args: &[Value]| {
+                f(acc.plan.rate_for(&product, i, acc.value_date()), args)
+            }),
         ))
     }
 }

@@ -89,6 +89,7 @@ mod engine;
 mod expressions;
 mod live;
 mod namespaces;
+mod plan;
 mod runtime;
 mod schedule;
 mod state;

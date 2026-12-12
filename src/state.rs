@@ -1,5 +1,6 @@
 //! Compact account state for storage (E16).
-use crate::engine::{Account, AccountType, Plan, err};
+use crate::engine::{Account, AccountType, err};
+use crate::plan::Plan;
 use crate::schedule::Schedule;
 use jiff::civil::Date;
 use rust_decimal::Decimal;
