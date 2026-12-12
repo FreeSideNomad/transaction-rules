@@ -8,8 +8,8 @@ use std::fmt;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum PendingStaleReason {
-    /// The pending day-end is not for the account's open day.
-    DayMismatch,
+    /// The pending day-end is for another day than the account's open day.
+    DayMismatch(Date),
     /// The account's rules, dated dates or properties changed after the pending day-end was
     /// computed.
     TermsChanged,
@@ -102,8 +102,11 @@ impl fmt::Display for Error {
             | Error::UnsolvablePayment(msg)
             | Error::Arithmetic(msg) => f.write_str(msg),
             Error::StalePending { day, reason } => match reason {
-                PendingStaleReason::DayMismatch => {
-                    write!(f, "the pending day-end is not for the open day {day}")
+                PendingStaleReason::DayMismatch(pending_day) => {
+                    write!(
+                        f,
+                        "the pending day-end is for {pending_day}, the open day is {day}"
+                    )
                 }
                 PendingStaleReason::TermsChanged => {
                     write!(

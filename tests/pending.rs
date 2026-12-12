@@ -206,12 +206,12 @@ fn roll_refuses_a_pending_day_end_for_another_day() {
         e,
         Error::StalePending {
             day: d(2027, 1, 2),
-            reason: PendingStaleReason::DayMismatch,
+            reason: PendingStaleReason::DayMismatch(d(2027, 1, 1)),
         }
     );
     assert_eq!(
         e.message(),
-        "the pending day-end is not for the open day 2027-01-02"
+        "the pending day-end is for 2027-01-01, the open day is 2027-01-02"
     );
     assert_eq!(acc.open_day(), d(2027, 1, 2));
     assert_eq!(rt.save_state(&acc).unwrap(), before);

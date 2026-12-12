@@ -109,7 +109,7 @@ fn negotiated_rate() {
         ]
     );
     assert_eq!(
-        rt.resolved_on(&acc, d(2027, 3, 1)).rates,
+        rt.resolved_on(&acc, d(2027, 3, 1)).unwrap().rates,
         vec![("interest".into(), Source::Replaced { id: "r".into() })]
     );
 

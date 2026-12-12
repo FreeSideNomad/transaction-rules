@@ -153,19 +153,24 @@ impl RateType {
     ///
     /// # Errors
     ///
-    /// The table has no tiers on or before `value_date`.
+    /// The table has no tiers on or before `value_date`, or fee arithmetic overflows.
     pub fn get_fee(&self, value_date: Date, from: Decimal, to: Decimal) -> Result<Decimal, Error> {
+        if to <= from {
+            return Ok(Decimal::ZERO);
+        }
         let mut processed = from;
         let mut fee = Decimal::ZERO;
+        let overflow = || Error::Arithmetic("fee arithmetic overflow".into());
         for t in self.tiers_at(value_date)? {
             if t.from <= processed && processed < t.to {
                 let (part, last) = if to < t.to {
-                    (to - processed, true)
+                    (to.checked_sub(processed).ok_or_else(overflow)?, true)
                 } else {
-                    (t.to - processed, false)
+                    (t.to.checked_sub(processed).ok_or_else(overflow)?, false)
                 };
-                fee += part * t.rate;
-                processed += part;
+                let band_fee = part.checked_mul(t.rate).ok_or_else(overflow)?;
+                fee = fee.checked_add(band_fee).ok_or_else(overflow)?;
+                processed = processed.checked_add(part).ok_or_else(overflow)?;
                 if last {
                     break;
                 }
@@ -640,7 +645,7 @@ pub(crate) fn check_schedule_adjustments(p: &AccountType) -> Result<(), Error> {
     Ok(())
 }
 
-/// Require unique names within each kind of product rule.
+/// Require unique names within each kind of product item and check index limits.
 pub(crate) fn check_names(p: &AccountType) -> Result<(), Error> {
     fn unique<'a>(kind: &str, names: impl Iterator<Item = &'a str>) -> Result<(), Error> {
         let mut seen = std::collections::HashSet::new();
@@ -654,6 +659,27 @@ pub(crate) fn check_names(p: &AccountType) -> Result<(), Error> {
         Ok(())
     }
 
+    if p.positions.len() > usize::from(u16::MAX) {
+        return Err(Error::InvalidProduct(format!(
+            "product has {} positions, at most {} are supported",
+            p.positions.len(),
+            u16::MAX
+        )));
+    }
+    if p.transaction_types.len() > usize::from(u16::MAX) {
+        return Err(Error::InvalidProduct(format!(
+            "product has {} transaction types, at most {} are supported",
+            p.transaction_types.len(),
+            u16::MAX
+        )));
+    }
+    unique("positions", p.positions.iter().map(String::as_str))?;
+    unique("properties", p.properties.iter().map(String::as_str))?;
+    unique("dates", p.dates.iter().map(String::as_str))?;
+    unique(
+        "transaction types",
+        p.transaction_types.iter().map(|t| t.name.as_str()),
+    )?;
     unique(
         "schedules",
         p.schedule_types.iter().map(|s| s.name.as_str()),

@@ -1,5 +1,5 @@
 //! Account terms supplied independently of the product.
-use crate::account::AccountCore;
+use crate::account::{AccountCore, evaluate_schedule};
 use crate::error::Error;
 use crate::expressions::AccountExpressions;
 use crate::model::{
@@ -7,7 +7,7 @@ use crate::model::{
     check_business_day_adjustment, check_kinds, check_trigger_cycles, index_of,
 };
 use crate::namespaces::AccountRateNamespace;
-use crate::plan::{Expr, Period, account_plan, evaluate_schedule_bodies};
+use crate::plan::{Expr, Period, account_plan, evaluate_schedule_bodies, plan_with_rules};
 use crate::runtime::AccountTypeRuntime;
 use crate::schedule::Schedule;
 use jiff::civil::Date;
@@ -279,6 +279,17 @@ pub(crate) fn apply_to_clone(
         next.rules_slice(),
     )?;
     evaluate_schedule_bodies(rt, &mut next, acc.rules_slice())?;
+    if earliest == start {
+        let mut scratch = next.clone();
+        scratch.positions.fill(Decimal::ZERO);
+        scratch.plan = plan_with_rules(rt, next.rules_slice(), false)?;
+        scratch.set_frame(start, None);
+        for (i, schedule_type) in p.schedule_types.iter().enumerate() {
+            if !next.supplied_schedules.get(i).copied().unwrap_or(false) {
+                next.schedules[i] = evaluate_schedule(schedule_type, rt.expressions(), &scratch)?;
+            }
+        }
+    }
     next.plan = account_plan(rt, &next)?;
     Ok((next, earliest))
 }
@@ -372,7 +383,7 @@ impl AccountRule {
         matches!(self.action, RuleAction::Add(_))
     }
 
-    fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.effective_to == Some(self.effective_from)
     }
 
@@ -519,8 +530,22 @@ fn check_rule(c: &CheckCtx<'_>, rule: &AccountRule, groups: &RuleGroups<'_>) -> 
         } => {
             check_business_day_adjustment(&definition.name, definition.business_day_adjustment)?;
             if c.check_evaluated {
-                if let Some(schedule) = evaluated {
-                    check_business_day_adjustment(&definition.name, schedule.adjustment)?;
+                match evaluated {
+                    None if rule.is_empty() => {}
+                    None => {
+                        return Err(Error::InvalidRule(
+                            "schedule rule is missing its evaluated schedule".into(),
+                        ));
+                    }
+                    Some(schedule) => {
+                        check_business_day_adjustment(&definition.name, schedule.adjustment)?;
+                        if schedule.interval < 1 {
+                            return Err(Error::InvalidRule(format!(
+                                "schedule '{}' interval must be at least 1, got {}",
+                                definition.name, schedule.interval
+                            )));
+                        }
+                    }
                 }
             }
         }

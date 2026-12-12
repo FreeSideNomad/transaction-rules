@@ -438,12 +438,12 @@ fn resolved_on_reports_sources() {
         suppress(RuleKind::ScheduledTransaction, "monthly_fee"),
     );
     let acc = open_fee(&rt, d(2027, 1, 1), vec![w]);
-    let r = rt.resolved_on(&acc, d(2027, 3, 1));
+    let r = rt.resolved_on(&acc, d(2027, 3, 1)).unwrap();
     assert_eq!(
         r.scheduled_transactions,
         vec![("accrual".into(), Source::Product)]
     );
-    let r = rt.resolved_on(&acc, d(2027, 5, 1));
+    let r = rt.resolved_on(&acc, d(2027, 5, 1)).unwrap();
     assert_eq!(
         r.scheduled_transactions,
         vec![
@@ -505,7 +505,7 @@ fn trigger_adds_keep_their_first_names_slot_across_versions() {
         vec![dec!(1000), dec!(6), dec!(2), dec!(5), dec!(4)]
     );
     assert_eq!(
-        rt.resolved_on(&acc, start).triggers,
+        rt.resolved_on(&acc, start).unwrap().triggers,
         vec![
             (
                 "first".into(),
@@ -604,7 +604,7 @@ fn open_evaluates_schedules_with_final_rates_and_overwrites_supplied_bodies() {
         panic!("missing evaluated schedule")
     };
     assert_eq!(schedule.interval, 2);
-    let resolved = rt.resolved_on(&acc, payday);
+    let resolved = rt.resolved_on(&acc, payday).unwrap();
     assert_eq!(
         resolved.schedules,
         vec![
@@ -710,7 +710,7 @@ fn resolved_scheduled_transactions_follow_the_days_posting_order() {
         })
         .unwrap();
     assert_eq!(
-        rt.resolved_on(&acc, day).scheduled_transactions,
+        rt.resolved_on(&acc, day).unwrap().scheduled_transactions,
         vec![
             ("early_payment".into(), Source::Added { id: "early".into() }),
             ("accrual".into(), Source::Product),
@@ -807,25 +807,33 @@ fn multiple_suppressions_on_one_rule_apply_only_within_their_periods() {
         ],
     );
     assert_eq!(
-        rt.resolved_on(&acc, d(2027, 1, 31)).scheduled_transactions,
+        rt.resolved_on(&acc, d(2027, 1, 31))
+            .unwrap()
+            .scheduled_transactions,
         vec![
             ("accrual".into(), Source::Product),
             ("monthly_fee".into(), Source::Product),
         ]
     );
     assert_eq!(
-        rt.resolved_on(&acc, d(2027, 2, 28)).scheduled_transactions,
+        rt.resolved_on(&acc, d(2027, 2, 28))
+            .unwrap()
+            .scheduled_transactions,
         vec![("accrual".into(), Source::Product)]
     );
     assert_eq!(
-        rt.resolved_on(&acc, d(2027, 3, 31)).scheduled_transactions,
+        rt.resolved_on(&acc, d(2027, 3, 31))
+            .unwrap()
+            .scheduled_transactions,
         vec![
             ("accrual".into(), Source::Product),
             ("monthly_fee".into(), Source::Product),
         ]
     );
     assert_eq!(
-        rt.resolved_on(&acc, d(2027, 4, 30)).scheduled_transactions,
+        rt.resolved_on(&acc, d(2027, 4, 30))
+            .unwrap()
+            .scheduled_transactions,
         vec![("accrual".into(), Source::Product)]
     );
     rt.advance(&mut acc, d(2027, 6, 1)).unwrap();
@@ -869,18 +877,18 @@ fn resolved_on_reports_replaced_and_omits_suppressed_product_schedules() {
         ],
     );
     assert_eq!(
-        rt.resolved_on(&acc, d(2027, 1, 15)).schedules,
+        rt.resolved_on(&acc, d(2027, 1, 15)).unwrap().schedules,
         vec![
             ("daily".into(), Source::Product),
             ("month_end".into(), Source::Product),
         ]
     );
     assert_eq!(
-        rt.resolved_on(&acc, d(2027, 2, 15)).schedules,
+        rt.resolved_on(&acc, d(2027, 2, 15)).unwrap().schedules,
         vec![("daily".into(), Source::Product)]
     );
     assert_eq!(
-        rt.resolved_on(&acc, d(2027, 3, 15)).schedules,
+        rt.resolved_on(&acc, d(2027, 3, 15)).unwrap().schedules,
         vec![
             ("daily".into(), Source::Product),
             ("month_end".into(), Source::Replaced { id: "r".into() }),

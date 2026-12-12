@@ -160,7 +160,7 @@ fn reopen_live_checks_product_instalments_snapshots_and_open_day() {
     bad_day["open_day"] = serde_json::json!("2026-12-31");
     let raw_day: LiveAccount = serde_json::from_value(bad_day).unwrap();
     let err = rt.reopen_live(raw_day).unwrap_err();
-    assert!(matches!(err, Error::InvalidParams(_)));
+    assert!(matches!(err, Error::AccountMismatch(_)));
     assert_eq!(
         err.message(),
         "account's open day 2026-12-31 is before its start date 2027-01-01"

@@ -65,7 +65,11 @@ impl Expressions {
     /// Evaluate the product expression `id` against `account`.
     #[inline]
     pub fn eval(&self, id: usize, account: &AccountCore) -> Result<Value, Error> {
-        Ok(self.programs[id].eval(account)?)
+        let program = self
+            .programs
+            .get(id)
+            .ok_or_else(|| Error::InvalidParams(format!("unknown expression id {id}")))?;
+        Ok(program.eval(account)?)
     }
 
     /// Evaluate an ad-hoc expression against the account's current frame (compiled once, cached).

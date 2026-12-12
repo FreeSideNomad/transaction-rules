@@ -10,7 +10,7 @@ use crate::schedule::{add_days, days_from};
 use jiff::civil::Date;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// The result of [`post`](crate::AccountTypeRuntime::post) and
 /// [`post_back_valued`](crate::AccountTypeRuntime::post_back_valued).
@@ -418,7 +418,20 @@ impl History {
         };
         let mut sorted: Vec<&Transaction> = history.iter().collect();
         sorted.sort_by_key(|t| t.sequence);
+        let mut seen_sequences = HashSet::with_capacity(sorted.len());
         for t in sorted {
+            if !seen_sequences.insert(t.sequence) {
+                return Err(Error::InvalidParams(format!(
+                    "history contains duplicate posting sequence {}",
+                    t.sequence
+                )));
+            }
+            if t.parent.is_some_and(|parent| parent >= t.sequence) {
+                return Err(Error::InvalidParams(format!(
+                    "history posting {} has invalid parent sequence {:?}",
+                    t.sequence, t.parent
+                )));
+            }
             if t.value_date < v || t.value_date > open {
                 return Err(Error::InvalidParams(format!(
                     "history posting {} has value date {}, outside {v}..={open}",
@@ -474,9 +487,6 @@ pub(crate) fn post_back_valued(
     let tt = c.p.transaction_type(&tx.transaction_type)?;
     let snapshot = replay_snapshot(acc, v)?;
     let index = History::new(c.p, history, v, open)?;
-    if let Some(r) = validate(c, acc, tt, tx)? {
-        return Ok(r);
-    }
     let undo = Undo::take(acc, true);
     match rerun(
         c,
@@ -582,6 +592,9 @@ pub(crate) fn rerun(
             }
         }
         if let Some((tx, tt)) = new_tx.filter(|_| d == from) {
+            if let Some(rejected) = validate(c, acc, tt, tx)? {
+                return Ok(Some(rejected));
+            }
             mode.in_tx = true;
             post_one(c, acc, &mut mode, tt, d, tx.amount, false, None)?;
             mode.in_tx = false;
@@ -702,7 +715,7 @@ pub(crate) fn roll(c: &Ctx, acc: &mut LiveAccount, p: &Pending) -> Result<(), Er
     if p.day != day {
         return Err(Error::StalePending {
             day,
-            reason: PendingStaleReason::DayMismatch,
+            reason: PendingStaleReason::DayMismatch(p.day),
         });
     }
     if p.terms_hash != acc.terms_hash {

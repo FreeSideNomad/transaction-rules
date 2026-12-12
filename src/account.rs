@@ -810,21 +810,13 @@ impl LiveAccount {
             ));
         }
         acc.core.check_reopen_shape(p)?;
-        if let Some((d, _)) = acc
-            .snapshots
-            .iter()
-            .find(|(_, v)| v.len() != p.positions.len())
-        {
-            return Err(Error::AccountMismatch(format!(
-                "account's snapshot for {d} has the wrong number of positions"
-            )));
-        }
         if acc.open_day < acc.core.start_date {
-            return Err(Error::InvalidParams(format!(
+            return Err(Error::AccountMismatch(format!(
                 "account's open day {} is before its start date {}",
                 acc.open_day, acc.core.start_date
             )));
         }
+        crate::state::check_snapshots(&acc.snapshots, p.positions.len(), acc.open_day, "account")?;
         rt.restore_plan(&mut acc.core)?;
         acc.core.set_frame(acc.open_day, None);
         acc.terms_hash = crate::state::terms_hash(&acc.core);
@@ -844,7 +836,7 @@ fn horizon_days(start: Date) -> Result<usize, Error> {
         })
 }
 
-fn check_interval(schedule: &str, interval: i64) -> Result<(), Error> {
+pub(crate) fn check_interval(schedule: &str, interval: i64) -> Result<(), Error> {
     if interval < 1 {
         return Err(Error::InvalidParams(format!(
             "schedule '{schedule}' interval must be at least 1, got {interval}"
@@ -906,8 +898,23 @@ mod sparse_instalments {
     pub(super) fn deserialize<'de, D: Deserializer<'de>>(
         d: D,
     ) -> Result<Vec<Option<Instalment>>, D::Error> {
+        const MAX_INSTALMENT_OFFSET: usize = crate::schedule::HORIZON_YEARS as usize * 366 + 2;
         let sparse = Vec::<(usize, Decimal, bool)>::deserialize(d)?;
-        let len = sparse.iter().map(|(o, ..)| o + 1).max().unwrap_or(0);
+        let mut max_offset = None;
+        for &(o, ..) in &sparse {
+            if o > MAX_INSTALMENT_OFFSET {
+                return Err(serde::de::Error::custom(format!(
+                    "instalment offset {o} exceeds maximum account horizon ({MAX_INSTALMENT_OFFSET})"
+                )));
+            }
+            max_offset = Some(max_offset.map_or(o, |m: usize| m.max(o)));
+        }
+        let len = match max_offset {
+            Some(m) => m
+                .checked_add(1)
+                .ok_or_else(|| serde::de::Error::custom("instalment offset overflow"))?,
+            None => 0,
+        };
         let mut v = vec![None; len];
         for (o, amount, is_fixed) in sparse {
             v[o] = Some(Instalment { amount, is_fixed });

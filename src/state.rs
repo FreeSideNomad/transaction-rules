@@ -382,22 +382,42 @@ pub(crate) fn load(
             p.name
         )));
     }
-    if let Some((d, _)) = s
-        .snapshots
-        .iter()
-        .find(|(_, v)| v.len() != p.positions.len())
-    {
-        return Err(Error::AccountMismatch(format!(
-            "state's snapshot for {d} has the wrong number of positions"
-        )));
-    }
     if s.open_day < s.start_date {
-        return Err(Error::InvalidParams(format!(
+        return Err(Error::AccountMismatch(format!(
             "state's open day {} is before its start date {}",
             s.open_day, s.start_date
         )));
     }
+    check_snapshots(&s.snapshots, p.positions.len(), s.open_day, "state")?;
     Ok(LiveAccount::from_state(p, plan, s))
+}
+
+pub(crate) fn check_snapshots(
+    snapshots: &[(Date, Vec<Decimal>)],
+    positions_len: usize,
+    open_day: Date,
+    what: &str,
+) -> Result<(), Error> {
+    let mut prev: Option<Date> = None;
+    for (d, v) in snapshots {
+        if v.len() != positions_len {
+            return Err(Error::AccountMismatch(format!(
+                "{what}'s snapshot for {d} has the wrong number of positions"
+            )));
+        }
+        if *d > open_day {
+            return Err(Error::AccountMismatch(format!(
+                "{what}'s snapshot for {d} is after its open day {open_day}"
+            )));
+        }
+        if prev.is_some_and(|p| *d <= p) {
+            return Err(Error::AccountMismatch(format!(
+                "{what}'s snapshots are not in strictly increasing date order at {d}"
+            )));
+        }
+        prev = Some(*d);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

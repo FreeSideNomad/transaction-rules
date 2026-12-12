@@ -223,8 +223,8 @@ fn shared_expression_context_and_queries_work_for_both_live_and_forecast_account
     assert!(rt.rules(&forecast).is_empty());
     assert!(rt.rules(&live).is_empty());
     assert_eq!(
-        rt.resolved_on(&forecast, start),
-        rt.resolved_on(&live, start)
+        rt.resolved_on(&forecast, start).unwrap(),
+        rt.resolved_on(&live, start).unwrap()
     );
     assert_eq!(
         rt.schedule(&forecast, "daily").unwrap(),

@@ -386,7 +386,7 @@ let fee_dates: Vec<Date> = rt.take_postings(&mut acc).into_iter()
 // Fee posted on 31 Jan and 31 May; skipped on 28 Feb, 31 Mar and 30 Apr.
 assert_eq!(fee_dates, vec![date(2027, 1, 31), date(2027, 5, 31)]);
 assert_eq!(rt.rules(&acc).len(), 1);
-assert!(rt.resolved_on(&acc, date(2027, 3, 31)).scheduled_transactions.is_empty());
+assert!(rt.resolved_on(&acc, date(2027, 3, 31))?.scheduled_transactions.is_empty());
 # Ok::<(), transaction_rules::Error>(())
 ```
 

@@ -127,7 +127,7 @@ fn non_exhaustive_return_types_and_config_defaults() {
         schedules,
         scheduled_transactions,
         ..
-    } = rt.resolved_on(&acc, d(2027, 1, 1));
+    } = rt.resolved_on(&acc, d(2027, 1, 1)).unwrap();
     assert_eq!(schedules.len(), 1);
     assert!(matches!(schedules[0].1, Source::Product));
     assert_eq!(scheduled_transactions.len(), 1);
@@ -376,9 +376,9 @@ fn error_enum_traits_and_variants() {
         (
             Error::StalePending {
                 day,
-                reason: PendingStaleReason::DayMismatch,
+                reason: PendingStaleReason::DayMismatch(day),
             },
-            "the pending day-end is not for the open day 2027-01-01",
+            "the pending day-end is for 2027-01-01, the open day is 2027-01-01",
         ),
         (
             Error::StalePending {

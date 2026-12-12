@@ -436,7 +436,7 @@ pub(crate) fn plan_with_rules(
     rules: &[AccountRule],
     include_schedules: bool,
 ) -> Result<Arc<Plan>, Error> {
-    let mut base = rt.plan()?;
+    let mut base = rt.plan();
     if rules.is_empty() {
         return Ok(base);
     }
@@ -585,7 +585,8 @@ pub(crate) fn evaluate_schedule_bodies(
 ) -> Result<(), Error> {
     let existing: HashSet<_> = before.iter().map(|rule| rule.id.as_str()).collect();
     let has_new_schedule = |rule: &AccountRule| {
-        matches!(rule.body(), Some(RuleBody::Schedule { .. }))
+        !rule.is_empty()
+            && matches!(rule.body(), Some(RuleBody::Schedule { .. }))
             && !existing.contains(rule.id.as_str())
     };
     if !acc.rules_slice().iter().any(has_new_schedule) {
@@ -720,11 +721,11 @@ pub(crate) fn build_product_plan(
             .iter()
             .map(|r| expr(&r.expression))
             .collect::<Result<_, Error>>()?,
-        // An unknown instalment schedule is reported during forecast derivation, as before.
         instalment_sched: p
             .instalment
             .as_ref()
-            .and_then(|i| p.schedule_type(&i.schedule).ok()),
+            .map(|i| p.product_schedule_type(&i.schedule))
+            .transpose()?,
         schedule_overrides: vec![Vec::new(); p.schedule_types.len()],
         schedule_segments: vec![Vec::new(); p.schedule_types.len()],
         rate_overrides: vec![Vec::new(); p.rates.len()],
