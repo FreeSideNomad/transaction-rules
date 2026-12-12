@@ -1,7 +1,9 @@
 //! Configuration, accounts and the forecast engine.
 //! Semantics match the original transaction-accounts library, so results compare exactly.
 use crate::expressions::Expressions;
-use crate::plan::{Plan, SchedRef, eval_expr};
+use crate::plan::{Plan, SchedRef, account_plan, eval_expr};
+use crate::rules::DateValue;
+use crate::runtime::AccountTypeRuntime;
 use crate::schedule::{Schedule, add_days, days_from, horizon};
 use jiff::civil::Date;
 use rust_decimal::RoundingStrategy;
@@ -589,7 +591,7 @@ pub(crate) struct Instalment {
 pub enum PropertyValue {
     /// One value for the life of the account.
     Scalar(Decimal),
-    /// Values by effective date; read in expressions as `account.<name>[value_date]`.
+    /// Values by effective date; read as `account.<name>` or indexed with an explicit date.
     Dated(BTreeMap<Date, Decimal>),
 }
 
@@ -613,8 +615,8 @@ pub struct OpenParams {
     pub start_date: Option<Date>,
     /// A value for every property of the account type.
     pub properties: Vec<(String, PropertyValue)>,
-    /// A value for every date of the account type.
-    pub dates: Vec<(String, Date)>,
+    /// Plain or dated values for the account type's dates. Omitted dates default to the start date.
+    pub dates: Vec<(String, DateValue)>,
     /// Pre-built schedules that replace the ones computed from the schedule types.
     pub schedules: Vec<(String, Schedule)>,
 }
@@ -656,10 +658,16 @@ pub struct Account {
     pub properties: Vec<Decimal>,
     /// Value-dated property series, by property index.
     pub dated_properties: Vec<Option<BTreeMap<Date, Decimal>>>,
-    /// Date values, in [`AccountType::dates`] order.
+    /// Date values in effect on the start date, in [`AccountType::dates`] order.
     pub dates: Vec<Date>,
-    /// Schedules, in [`AccountType::schedule_types`] order.
+    /// Value-dated date series, by date index.
+    #[serde(default)]
+    pub dated_dates: Vec<Option<BTreeMap<Date, Date>>>,
+    /// Schedules in effect on the start date, in [`AccountType::schedule_types`] order.
     pub schedules: Vec<Schedule>,
+    /// Whether each schedule was supplied at open, by schedule index.
+    #[serde(default)]
+    pub(crate) supplied_schedules: Vec<bool>,
     /// Posted transactions, in posting order.
     pub transactions: Vec<Transaction>,
     /// Instalment amounts, by day offset from the start date.
@@ -770,6 +778,27 @@ fn check_interval(schedule: &str, interval: i64) -> Result<(), Error> {
         ));
     }
     Ok(())
+}
+
+/// Evaluate a product schedule with the account positioned at the segment boundary.
+pub(crate) fn evaluate_schedule(
+    s: &ScheduleType,
+    b: &Expressions,
+    acc: &Account,
+) -> Result<Schedule, Error> {
+    let eval = |src| b.eval(expr_id(b, src)?, acc);
+    let start = eval(&s.start_date_expression)?.as_date()?;
+    let interval = eval(&s.interval_expression)?.as_int()?;
+    check_interval(&s.name, interval)?;
+    let mut sched = Schedule::new(start, s.end_type, s.frequency, interval);
+    sched.adjustment = s.business_day_adjustment;
+    if let Some(e) = &s.end_date_expression {
+        sched.end_date = Some(eval(e)?.as_date()?);
+    }
+    if let Some(e) = &s.number_of_repeats_expression {
+        sched.number_of_repeats = eval(e)?.as_int()?;
+    }
+    Ok(sched)
 }
 
 /// Require unique names within each kind of product rule.
@@ -916,19 +945,7 @@ mod sparse_instalments {
 }
 
 impl Account {
-    /// Open an account for forecasts: [`open_base`](Self::open_base) plus the derived due dates.
-    pub(crate) fn open(
-        p: &AccountType,
-        b: &Expressions,
-        plan: Arc<Plan>,
-        params: OpenParams,
-    ) -> Result<Account, Error> {
-        let mut acc = Self::open_base(p, b, plan, params)?;
-        acc.derive(p)?;
-        Ok(acc)
-    }
-
-    /// Check the parameters and evaluate the schedules; nothing derived yet.
+    /// Check the parameters and evaluate the start-date schedules.
     pub(crate) fn open_base(
         p: &AccountType,
         b: &Expressions,
@@ -956,10 +973,25 @@ impl Account {
             ));
         }
         let mut dates = vec![start_date; p.dates.len()];
-        for (k, v) in &params.dates {
-            dates[index_of(&p.dates, k, "date")?] = *v;
+        let mut dated_dates = vec![None; p.dates.len()];
+        for (k, v) in params.dates {
+            let i = index_of(&p.dates, &k, "date")?;
+            match v {
+                DateValue::Plain(date) => {
+                    dates[i] = date;
+                    dated_dates[i] = None;
+                }
+                DateValue::Dated(series) => {
+                    let (_, date) = series.range(..=start_date).next_back().ok_or_else(|| {
+                        Error::new(format!(
+                            "date {k} has no value on the start date {start_date}"
+                        ))
+                    })?;
+                    dates[i] = *date;
+                    dated_dates[i] = Some(series);
+                }
+            }
         }
-        let expr = |src: &str| expr_id(b, src);
         let mut acc = Account {
             product: p.name.clone(),
             start_date,
@@ -967,7 +999,9 @@ impl Account {
             properties,
             dated_properties,
             dates,
+            dated_dates,
             schedules: Vec::new(),
+            supplied_schedules: vec![false; p.schedule_types.len()],
             transactions: Vec::new(),
             instalments: Vec::new(),
             adjusted_last: None,
@@ -985,25 +1019,17 @@ impl Account {
         };
 
         // schedules: expressions evaluated with value_date = account start
-        for s in &p.schedule_types {
-            if let Some((_, given)) = params.schedules.iter().find(|(n, _)| n == &s.name) {
-                check_interval(&s.name, given.interval)?;
-                acc.schedules.push(given.clone());
-                continue;
-            }
+        for (i, s) in p.schedule_types.iter().enumerate() {
             acc.set_frame(start_date, None);
-            let start = b.eval(expr(&s.start_date_expression)?, &acc)?.as_date()?;
-            let interval = b.eval(expr(&s.interval_expression)?, &acc)?.as_int()?;
-            check_interval(&s.name, interval)?;
-            let mut sched = Schedule::new(start, s.end_type, s.frequency, interval);
-            sched.adjustment = s.business_day_adjustment;
-            if let Some(e) = &s.end_date_expression {
-                sched.end_date = Some(b.eval(expr(e)?, &acc)?.as_date()?);
-            }
-            if let Some(e) = &s.number_of_repeats_expression {
-                sched.number_of_repeats = b.eval(expr(e)?, &acc)?.as_int()?;
-            }
-            acc.schedules.push(sched);
+            let schedule =
+                if let Some((_, given)) = params.schedules.iter().find(|(n, _)| n == &s.name) {
+                    check_interval(&s.name, given.interval)?;
+                    acc.supplied_schedules[i] = true;
+                    given.clone()
+                } else {
+                    evaluate_schedule(s, b, &acc)?
+                };
+            acc.schedules.push(schedule);
         }
         Ok(acc)
     }
@@ -1017,7 +1043,9 @@ impl Account {
             properties: s.properties,
             dated_properties: s.dated_properties,
             dates: s.dates,
+            dated_dates: vec![None; p.dates.len()],
             schedules: s.schedules,
+            supplied_schedules: vec![false; p.schedule_types.len()],
             transactions: Vec::new(),
             instalments: Vec::new(),
             adjusted_last: None,
@@ -1042,11 +1070,8 @@ impl Account {
     }
 
     /// Rebuild what `open` derives (plan, due dates, instalment slots) for a loaded account.
-    pub(crate) fn reopen(
-        p: &AccountType,
-        plan: Arc<Plan>,
-        mut acc: Account,
-    ) -> Result<Account, Error> {
+    pub(crate) fn reopen(rt: &AccountTypeRuntime, mut acc: Account) -> Result<Account, Error> {
+        let p = rt.product();
         acc.check_product(p)?;
         let shape = [
             (acc.positions.len(), p.positions.len(), "positions"),
@@ -1073,7 +1098,14 @@ impl Account {
                 p.transaction_types.len()
             ));
         }
-        acc.plan = plan;
+        if acc.dated_dates.is_empty() {
+            acc.dated_dates.resize(p.dates.len(), None);
+        }
+        if acc.supplied_schedules.is_empty() {
+            acc.supplied_schedules.resize(p.schedule_types.len(), false);
+        }
+        acc.plan = rt.plan()?;
+        acc.plan = account_plan(rt, &acc)?;
         acc.derive(p)?;
         Ok(acc)
     }
@@ -1104,14 +1136,27 @@ impl Account {
 
     /// Due flags from the schedules, and an instalment slot on every instalment date (keeping
     /// amounts already set, e.g. by a loaded account).
-    fn derive(&mut self, p: &AccountType) -> Result<(), Error> {
+    pub(crate) fn derive(&mut self, p: &AccountType) -> Result<(), Error> {
         let days = horizon_days(self.start_date)?;
         let start_date = self.start_date;
-        self.due = self
-            .schedules
-            .iter_mut()
-            .map(|s| s.due_flags(start_date, days))
-            .collect();
+        self.due = if self.plan.has_account_terms {
+            (0..self.schedules.len())
+                .map(|i| {
+                    (0..days)
+                        .map(|offset| {
+                            add_days(start_date, offset as i64).is_some_and(|day| {
+                                self.plan.is_due(self, SchedRef::Product(i), day)
+                            })
+                        })
+                        .collect()
+                })
+                .collect()
+        } else {
+            self.schedules
+                .iter_mut()
+                .map(|s| s.due_flags(start_date, days))
+                .collect()
+        };
         let mut instalments = vec![None; days];
         if let Some(i) = &p.instalment {
             let sched = self
@@ -1191,6 +1236,15 @@ impl Account {
                 .map(|(_, v)| *v)
                 .ok_or_else(|| Error::new(format!("no property value on or before {d}"))),
         }
+    }
+
+    /// Date value on `d`, falling back to the start-date value when no entry applies.
+    pub(crate) fn date_at(&self, i: usize, d: Date) -> Date {
+        self.dated_dates
+            .get(i)
+            .and_then(Option::as_ref)
+            .and_then(|series| series.range(..=d).next_back())
+            .map_or(self.dates[i], |(_, date)| *date)
     }
 
     fn reset(&mut self) {

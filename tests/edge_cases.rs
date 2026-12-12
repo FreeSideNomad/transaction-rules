@@ -93,7 +93,7 @@ fn a_repeat_count_limits_a_schedule() {
 }
 
 #[test]
-fn value_dated_properties_must_be_read_with_a_date() {
+fn value_dated_properties_default_to_the_value_date() {
     let rt = AccountTypeRuntime::new(product()).unwrap();
     let acc = rt.open(params()).unwrap();
     let day = d(2025, 7, 1);
@@ -113,10 +113,8 @@ fn value_dated_properties_must_be_read_with_a_date() {
         "plain properties can be read either way"
     );
     assert_eq!(
-        rt.evaluate(&acc, "account.rate", day)
-            .unwrap_err()
-            .message(),
-        "account.rate is value-dated; use account.rate[value_date]"
+        rt.evaluate(&acc, "account.rate", day).unwrap(),
+        Value::Num(dec!(0.02))
     );
     assert_eq!(
         rt.evaluate(&acc, "account.rate[date(2024, 12, 31)]", day)
@@ -188,7 +186,7 @@ fn solving_fails_when_the_instalment_does_not_move_the_position() {
     });
     let rt = AccountTypeRuntime::new(p).unwrap();
     let mut open = params();
-    open.dates = vec![("end_date".into(), d(2026, 1, 1))];
+    open.dates = vec![("end_date".into(), d(2026, 1, 1).into())];
     let mut acc = rt.open(open).unwrap();
     assert_eq!(
         rt.calculate_payment(&mut acc, true).unwrap_err().message(),
@@ -338,7 +336,7 @@ fn the_solve_date_must_lie_within_the_account_horizon() {
         ),
     ] {
         let mut p = mortgage::params();
-        p.dates = vec![("end_date".into(), end)];
+        p.dates = vec![("end_date".into(), end.into())];
         assert_eq!(rt.open(p).unwrap_err().message(), msg);
     }
 }
@@ -348,7 +346,7 @@ fn the_solve_date_may_be_the_start_date_or_the_last_day_of_the_horizon() {
     let rt = AccountTypeRuntime::new(mortgage::product()).unwrap();
     for end in [mortgage::START, d(2075, 1, 15)] {
         let mut p = mortgage::params();
-        p.dates = vec![("end_date".into(), end)];
+        p.dates = vec![("end_date".into(), end.into())];
         assert!(rt.open(p).is_ok(), "{end}");
     }
 }

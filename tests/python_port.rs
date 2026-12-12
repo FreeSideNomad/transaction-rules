@@ -114,7 +114,10 @@ mod test_loan_given {
                 ("advance".into(), dec!(624000).into()),
                 ("payment".into(), dec!(0).into()),
             ],
-            dates: vec![("accrual_start".into(), start), ("end_date".into(), end)],
+            dates: vec![
+                ("accrual_start".into(), start.into()),
+                ("end_date".into(), end.into()),
+            ],
             schedules: vec![],
         }
     }

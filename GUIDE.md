@@ -35,9 +35,9 @@ read:
 |----------------------------------------|-------------------------------------------------------------|
 | `value_date`                           | the day being processed                                     |
 | `account.<position>`                   | a position's balance at this point in the day               |
-| `account.<property>`                   | a plain property                                            |
-| `account.<property>[date]`             | a property's value on or before `date` (plain ones too)     |
-| `account.<date>`, `account.start_date` | the account's dates                                         |
+| `account.<property>`, `account.<date>` | the value in effect on `value_date`                          |
+| `account.<property>[date]`, `account.<date>[date]` | the value in effect on the specified date         |
+| `account.start_date`                  | the account's opening date                                   |
 | `accountType.<rate>.get_rate(date, amount)` | the rate of the tier containing `amount` on `date`     |
 | `accountType.<rate>.get_fee(date, from, to)` | the fee for the band `from..to`, tier by tier         |
 | `accountType.<rate>.get_daily_fee(n, date)` | the monthly fee for `n` spread over the month's days   |
@@ -115,6 +115,10 @@ times a year; the capitalisation that moves the accrued total is then rounded on
 
 * A schedule starts on its start-date expression, evaluated when the account opens, and repeats
   every `interval` days or months. The interval must be at least 1.
+* The engine re-evaluates product schedules on each date when a `DateValue::Dated` entry takes
+  effect after opening. Each schedule applies until the next such date. Anchor a schedule to
+  `account.start_date` to keep its original anchor, since `value_date` moves to each boundary.
+  Supplied schedules keep their original definitions. Property changes alone do not start a segment.
 * Monthly dates are computed from the start each time and clamped to the month end, so a schedule
   starting on 31 January falls on 28 (or 29) February, 31 March, 30 April, ...
 * [`EndType::EndDate`](crate::EndType) includes its end date; `EndRepeats` produces that many dates;
@@ -165,7 +169,7 @@ let mut account = runtime.open(OpenParams {
         ("advance".into(), Decimal::from(500_000).into()),
         ("payment".into(), Decimal::ZERO.into()),
     ],
-    dates: vec![("end_date".into(), date(2055, 1, 15))],
+    dates: vec![("end_date".into(), date(2055, 1, 15).into())],
     ..Default::default()
 })?;
 assert_eq!(runtime.calculate_payment(&mut account, false)?.payment, Decimal::new(276169, 2));
@@ -194,7 +198,7 @@ properties, dates, schedules or transaction types.
 # let mut account = runtime.open(OpenParams {
 #     start_date: Some(date(2025, 1, 15)),
 #     properties: vec![("advance".into(), rust_decimal::Decimal::from(500_000).into()), ("payment".into(), rust_decimal::Decimal::ZERO.into())],
-#     dates: vec![("end_date".into(), date(2055, 1, 15))],
+#     dates: vec![("end_date".into(), date(2055, 1, 15).into())],
 #     ..Default::default()
 # })?;
 runtime.calculate_payment(&mut account, true)?;

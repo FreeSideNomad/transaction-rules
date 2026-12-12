@@ -62,7 +62,10 @@ pub fn params(c: &Case) -> OpenParams {
         ("advance".into(), c.advance.into()),
         ("payment".into(), dec!(0).into()),
     ];
-    p.dates = vec![("end_date".into(), c.start + i64::from(c.years).years())];
+    p.dates = vec![(
+        "end_date".into(),
+        (c.start + i64::from(c.years).years()).into(),
+    )];
     p
 }
 

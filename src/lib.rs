@@ -52,7 +52,7 @@
 //! let mut account = runtime.open(OpenParams {
 //!     start_date: Some(date(2025, 1, 15)),
 //!     properties: vec![("advance".into(), Decimal::from(500_000).into())],
-//!     dates: vec![("end_date".into(), date(2055, 1, 15))],
+//!     dates: vec![("end_date".into(), date(2055, 1, 15).into())],
 //!     ..Default::default()
 //! })?;
 //!
@@ -68,7 +68,7 @@
 //! # Expressions
 //!
 //! Product formulas can use `value_date`, `transaction.amount` (in triggered transactions),
-//! `account.<position | property | date>`, `account.<property>[date]` for value-dated properties,
+//! `account.<position | property | date>`, `account.<property | date>[date]` for explicit lookups,
 //! `account.start_date`, and rate-table methods `accountType.<rate>.get_rate(date, amount)`,
 //! `get_fee(date, from, to)` and `get_daily_fee(users, date)`, plus the [`safe_expr`] built-ins.
 //!
@@ -90,6 +90,7 @@ mod expressions;
 mod live;
 mod namespaces;
 mod plan;
+mod rules;
 mod runtime;
 mod schedule;
 mod state;
@@ -104,6 +105,7 @@ pub use engine::{
 pub use expressions::Expressions;
 pub use live::{Pending, PostOutcome};
 pub use namespaces::per_account;
+pub use rules::DateValue;
 pub use runtime::{AccountTypeRuntime, RuntimeBuilder};
 pub use schedule::{HORIZON_YEARS, Schedule};
 pub use state::AccountState;

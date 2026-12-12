@@ -187,7 +187,7 @@ fn open_checks_its_parameters() {
         "unknown property 'colour'"
     );
     assert_eq!(
-        open(&|p| p.dates.push(("maturity".into(), d(2026, 1, 1)))),
+        open(&|p| p.dates.push(("maturity".into(), d(2026, 1, 1).into()))),
         "unknown date 'maturity'"
     );
 }

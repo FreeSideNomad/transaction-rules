@@ -15,7 +15,7 @@ use crate::engine::{
 use crate::expressions::Expressions;
 use crate::live::{self, Pending, PostOutcome};
 use crate::namespaces::{RateMethods, standard_environment, standard_rate_methods};
-use crate::plan::{NEXT_RUNTIME_ID, Plan, build_product_plan};
+use crate::plan::{NEXT_RUNTIME_ID, Plan, account_plan, build_product_plan};
 use crate::schedule::Schedule;
 use crate::state::{self, AccountState};
 use jiff::civil::Date;
@@ -168,7 +168,7 @@ impl AccountTypeRuntime {
         Self::builder(product).build()
     }
 
-    fn plan(&self) -> Result<Arc<Plan>, Error> {
+    pub(crate) fn plan(&self) -> Result<Arc<Plan>, Error> {
         self.plan.clone()
     }
 
@@ -209,6 +209,12 @@ impl AccountTypeRuntime {
         }
     }
 
+    fn open_base(&self, params: OpenParams) -> Result<Account, Error> {
+        let mut acc = Account::open_base(&self.product, &self.expressions, self.plan()?, params)?;
+        acc.plan = account_plan(self, &acc)?;
+        Ok(acc)
+    }
+
     /// Open a live account: its open day is its start date, and start-of-day processing for it
     /// has run.
     ///
@@ -216,7 +222,7 @@ impl AccountTypeRuntime {
     ///
     /// As [`open`](Self::open); the product has an instalment (live accounts don't support them).
     pub fn open_live(&self, params: OpenParams) -> Result<Account, Error> {
-        let acc = Account::open_base(&self.product, &self.expressions, self.plan()?, params)?;
+        let acc = self.open_base(params)?;
         live::open_live(&self.ctx(), acc)
     }
 
@@ -263,7 +269,9 @@ impl AccountTypeRuntime {
     /// Another product; another version that this one doesn't declare compatible; a different
     /// shape under the same version; lengths that don't match the product.
     pub fn load_state(&self, state: AccountState) -> Result<Account, Error> {
-        state::load(&self.product, self.plan()?, state)
+        let mut acc = state::load(&self.product, self.plan()?, state)?;
+        acc.plan = account_plan(self, &acc)?;
+        Ok(acc)
     }
 
     /// Post one external transaction with a value date before the open day (at most
@@ -337,10 +345,12 @@ impl AccountTypeRuntime {
     ///
     /// # Errors
     ///
-    /// `start_date` is missing; a property is missing or unknown; a date is unknown; a schedule
-    /// expression fails or gives an interval below 1.
+    /// `start_date` is missing; a property is missing or unknown; a date is unknown or has no
+    /// value on the start date; a schedule expression fails or gives an interval below 1.
     pub fn open(&self, params: OpenParams) -> Result<Account, Error> {
-        Account::open(&self.product, &self.expressions, self.plan()?, params)
+        let mut acc = self.open_base(params)?;
+        acc.derive(&self.product)?;
+        Ok(acc)
     }
 
     /// Make a loaded (deserialised) account usable again: rebuild the state that is not
@@ -349,9 +359,10 @@ impl AccountTypeRuntime {
     /// # Errors
     ///
     /// The account was opened with another product, or with a version of this product with a
-    /// different number of positions, properties, dates, schedules or transaction types.
+    /// different number of positions, properties, dates, schedules or transaction types; a schedule
+    /// expression fails or gives an interval below 1 when rebuilding a segment.
     pub fn reopen(&self, acc: Account) -> Result<Account, Error> {
-        Account::reopen(&self.product, self.plan()?, acc)
+        Account::reopen(self, acc)
     }
 
     /// Run the account forward day by day up to `to`, posting scheduled, triggered and
@@ -424,7 +435,8 @@ impl AccountTypeRuntime {
         acc.position(&self.product, name)
     }
 
-    /// A schedule of the account by name.
+    /// The start-date schedule of the account by name. Use [`schedule_dates`](Self::schedule_dates)
+    /// to get the due dates across all schedule segments of a forecast account.
     ///
     /// # Errors
     ///

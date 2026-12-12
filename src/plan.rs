@@ -1,6 +1,9 @@
 //! Compiled product rules and the activity periods used to resolve plan entries.
-use crate::engine::{Account, AccountType, Op, RateType, Timing, expr_id, index_of};
+use crate::engine::{
+    Account, AccountType, Op, RateType, Timing, evaluate_schedule, expr_id, index_of,
+};
 use crate::expressions::Expressions;
+use crate::runtime::AccountTypeRuntime;
 use crate::schedule::Schedule;
 use jiff::civil::Date;
 use rust_decimal::Decimal;
@@ -82,6 +85,7 @@ pub(crate) struct TriggerEntry {
 }
 
 type ScheduleVersion = (Period, Schedule);
+type ScheduleSegment = (Date, Schedule);
 type RateVersion = (Period, Arc<RateType>);
 
 /// A product's compiled plan. A serde-restored account starts with an empty plan (id zero).
@@ -100,12 +104,11 @@ pub(crate) struct Plan {
     pub(crate) validations: Vec<Vec<Expr>>,
     pub(crate) constraints: Vec<Expr>,
     pub(crate) schedule_overrides: Vec<Vec<(Period, Option<Schedule>)>>,
-    pub(crate) schedule_segments: Vec<Vec<(Date, Schedule)>>,
+    pub(crate) schedule_segments: Vec<Vec<ScheduleSegment>>,
     pub(crate) account_schedules: Vec<(String, Vec<ScheduleVersion>)>,
     pub(crate) rate_overrides: Vec<Vec<RateVersion>>,
     #[allow(dead_code, reason = "read by the account rate namespace")]
     pub(crate) added_rates: Vec<(String, Vec<RateVersion>)>,
-    #[allow(dead_code, reason = "used when accounts can have their own terms")]
     pub(crate) has_account_terms: bool,
 }
 
@@ -154,6 +157,63 @@ impl Plan {
             .find(|(period, _)| period.contains(d))
             .map(|(_, rate)| rate.as_ref())
     }
+}
+
+/// Schedule boundaries are the start date and the effective dates of all dated account dates.
+pub(crate) fn boundary_dates(acc: &Account) -> Vec<Date> {
+    let mut dates = vec![acc.start_date];
+    dates.extend(
+        acc.dated_dates
+            .iter()
+            .flatten()
+            .flat_map(|series| series.keys().copied()),
+    );
+    dates.sort_unstable();
+    dates.dedup();
+    dates
+}
+
+/// Derive product schedule segments after the start-date schedules stored on the account.
+pub(crate) fn build_segments(
+    p: &AccountType,
+    b: &Expressions,
+    acc: &Account,
+    supplied: &[bool],
+) -> Result<Vec<Vec<ScheduleSegment>>, Error> {
+    let mut segments = vec![Vec::new(); p.schedule_types.len()];
+    let boundaries = boundary_dates(acc);
+    let later = boundaries.partition_point(|&date| date <= acc.start_date);
+    if later == boundaries.len() {
+        return Ok(segments);
+    }
+
+    let mut scratch = acc.clone();
+    scratch.positions.fill(Decimal::ZERO);
+    for &boundary in &boundaries[later..] {
+        for (i, (schedule_type, schedule_segments)) in
+            p.schedule_types.iter().zip(&mut segments).enumerate()
+        {
+            if supplied.get(i).copied().unwrap_or_default() {
+                continue;
+            }
+            scratch.set_frame(boundary, None);
+            schedule_segments.push((boundary, evaluate_schedule(schedule_type, b, &scratch)?));
+        }
+    }
+    Ok(segments)
+}
+
+/// Reuse the product plan unless dated account dates require separate schedule segments.
+pub(crate) fn account_plan(rt: &AccountTypeRuntime, acc: &Account) -> Result<Arc<Plan>, Error> {
+    let mut plan = rt.plan()?;
+    if acc.dated_dates.iter().any(Option::is_some) {
+        let segments =
+            build_segments(rt.product(), rt.expressions(), acc, &acc.supplied_schedules)?;
+        let plan = Arc::make_mut(&mut plan);
+        plan.schedule_segments = segments;
+        plan.has_account_terms = true;
+    }
+    Ok(plan)
 }
 
 pub(crate) fn eval_expr(b: &Expressions, expr: &Expr, acc: &Account) -> Result<Value, Error> {

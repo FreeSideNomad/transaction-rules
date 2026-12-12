@@ -90,7 +90,6 @@ enum Field {
 
 struct AccountNamespace {
     fields: HashMap<String, Field>,
-    properties: Vec<String>,
 }
 
 impl AccountNamespace {
@@ -107,10 +106,7 @@ impl AccountNamespace {
         for (i, n) in p.positions.iter().enumerate() {
             fields.insert(n.clone(), Field::Position(i));
         }
-        AccountNamespace {
-            fields,
-            properties: p.properties.clone(),
-        }
+        AccountNamespace { fields }
     }
 }
 
@@ -123,18 +119,12 @@ impl Namespace<Account> for AccountNamespace {
         let [name] = rest else { return None };
         Some(match *self.fields.get(*name)? {
             Field::Position(i) => Arc::new(move |a: &Account| Ok(Value::Num(a.positions[i]))),
-            Field::Date(i) => Arc::new(move |a: &Account| Ok(Value::Date(a.dates[i]))),
+            Field::Date(i) => {
+                Arc::new(move |a: &Account| Ok(Value::Date(a.date_at(i, a.value_date()))))
+            }
             Field::StartDate => Arc::new(|a: &Account| Ok(Value::Date(a.start_date))),
             Field::Property(i) => {
-                let name = self.properties[i].clone();
-                Arc::new(move |a: &Account| {
-                    if a.dated_properties[i].is_some() {
-                        return err(format!(
-                            "account.{name} is value-dated; use account.{name}[value_date]"
-                        ));
-                    }
-                    Ok(Value::Num(a.properties[i]))
-                })
+                Arc::new(move |a: &Account| Ok(Value::Num(a.property_at(i, a.value_date())?)))
             }
         })
     }
@@ -144,6 +134,9 @@ impl Namespace<Account> for AccountNamespace {
         match *self.fields.get(*name)? {
             Field::Property(i) => Some(Arc::new(move |a: &Account, key: &Value| {
                 Ok(Value::Num(a.property_at(i, key.as_date()?)?))
+            })),
+            Field::Date(i) => Some(Arc::new(move |a: &Account, key: &Value| {
+                Ok(Value::Date(a.date_at(i, key.as_date()?)))
             })),
             _ => None,
         }
