@@ -1208,8 +1208,7 @@ impl Account {
         {
             self.adjusted_last = None;
         }
-        if let (Some((_, _, _, date)), Some(i)) = (self.plan.instalment, &p.instalment) {
-            let solve = self.dates[date];
+        if let (Some(solve), Some(i)) = (self.maturity(), &p.instalment) {
             let last = add_days(self.start_date, days as i64 - 1).unwrap_or(Date::MAX);
             if solve < self.start_date || solve > last {
                 return err(format!(
@@ -1224,11 +1223,41 @@ impl Account {
 
     /// Set the amount of every calculated (not fixed) instalment, e.g. a known payment.
     pub fn apply_calculated_instalment(&mut self, amount: Decimal) {
-        for i in self.instalments.iter_mut().flatten() {
+        self.apply_calculated_instalment_from(0, amount);
+    }
+
+    /// Set the amount of every calculated (not fixed) instalment at offset `from_off` or later.
+    pub(crate) fn apply_calculated_instalment_from(&mut self, from_off: usize, amount: Decimal) {
+        for i in self.instalments.iter_mut().skip(from_off).flatten() {
             if !i.is_fixed {
                 i.amount = amount;
             }
         }
+    }
+
+    /// Every instalment slot: its date and amount (R7.7).
+    pub(crate) fn instalment_list(&self) -> Vec<(Date, Decimal)> {
+        self.instalments
+            .iter()
+            .enumerate()
+            .filter_map(|(off, i)| {
+                Some((add_days(self.start_date, off as i64)?, i.as_ref()?.amount))
+            })
+            .collect()
+    }
+
+    /// The instalment's maturity: the latest value of its solve date (R7.1).
+    pub(crate) fn maturity(&self) -> Option<Date> {
+        let (_, _, _, date) = self.plan.instalment?;
+        Some(self.date_at(date, Date::MAX))
+    }
+
+    /// Whether an instalment slot falls on `from` or later, up to `to`.
+    pub(crate) fn has_instalment_between(&self, from: Date, to: Date) -> bool {
+        self.instalments.iter().enumerate().any(|(off, i)| {
+            i.is_some()
+                && add_days(self.start_date, off as i64).is_some_and(|d| from <= d && d <= to)
+        })
     }
 
     pub(crate) fn position(&self, p: &AccountType, name: &str) -> Result<Decimal, Error> {
@@ -1489,15 +1518,61 @@ pub(crate) fn calculate_payment(
     acc: &mut Account,
     adjust_last_payment: bool,
 ) -> Result<Solved, Error> {
+    let from = acc.start_date;
+    calculate_payment_from(p, b, acc, from, adjust_last_payment)
+}
+
+/// [`calculate_payment`] for the instalment slots on or after `from` only; earlier slots keep
+/// their amounts (R7.2). The target date is the maturity: the latest value of the solve date
+/// (R7.1). The solve runs on a clone: on failure `acc` is unchanged.
+pub(crate) fn calculate_payment_from(
+    p: &AccountType,
+    b: &Expressions,
+    acc: &mut Account,
+    from: Date,
+    adjust_last_payment: bool,
+) -> Result<Solved, Error> {
+    let mut work = acc.clone();
+    let solved = solve_from(p, b, &mut work, from, adjust_last_payment)?;
+    *acc = work;
+    Ok(solved)
+}
+
+fn solve_from(
+    p: &AccountType,
+    b: &Expressions,
+    acc: &mut Account,
+    from: Date,
+    adjust_last_payment: bool,
+) -> Result<Solved, Error> {
     let (_, _, pos, date_idx) = acc
         .plan
         .instalment
         .ok_or_else(|| Error::new("account type has no instalment"))?;
-    let to = acc.dates[date_idx];
-    if let Some(off) = acc.adjusted_last.take() {
-        if let Some(i) = acc.instalments[off].as_mut() {
-            i.is_fixed = false; // undo an earlier adjustment; it is recomputed below
+    let to = acc
+        .maturity()
+        .expect("an account with an instalment has a maturity");
+    let from_off = if from <= acc.start_date {
+        0
+    } else {
+        acc.offset(from)
+    };
+    if let Some(off) = acc.adjusted_last {
+        if off >= from_off {
+            acc.adjusted_last = None;
+            if let Some(i) = acc.instalments[off].as_mut() {
+                i.is_fixed = false; // undo an earlier adjustment; it is recomputed below
+            }
         }
+    }
+    let has_slot = to >= acc.start_date
+        && (from_off..=acc.offset(to))
+            .any(|o| matches!(acc.instalments.get(o), Some(Some(i)) if !i.is_fixed));
+    if !has_slot {
+        return err(format!(
+            "no instalment to solve on or after {from} and on or before the maturity {to} ({})",
+            p.dates[date_idx]
+        ));
     }
     let mut forecasts = 0;
     let mut run = |acc: &mut Account| -> Result<Decimal, Error> {
@@ -1510,7 +1585,10 @@ pub(crate) fn calculate_payment(
     let root = brentq(
         &mut |x: f64| {
             // pydantic v1 converts the float via str(), so do the same
-            acc.apply_calculated_instalment(Decimal::from_str(&format!("{x}")).unwrap_or_default());
+            acc.apply_calculated_instalment_from(
+                from_off,
+                Decimal::from_str(&format!("{x}")).unwrap_or_default(),
+            );
             match run(acc) {
                 Ok(v) => v.to_f64().unwrap_or(f64::NAN),
                 Err(e) => {
@@ -1531,15 +1609,15 @@ pub(crate) fn calculate_payment(
     let rounded =
         Decimal::from_str(&format!("{root:.2}")).map_err(|e| Error::new(e.to_string()))?;
     let (payment, mut balance) = smallest_repaying_cent(rounded, &mut |payment| {
-        acc.apply_calculated_instalment(payment);
+        acc.apply_calculated_instalment_from(from_off, payment);
         run(acc)
     })?;
-    acc.apply_calculated_instalment(payment);
+    acc.apply_calculated_instalment_from(from_off, payment);
 
     let mut last_payment = payment;
     if adjust_last_payment && !balance.is_zero() {
         let to_off = acc.offset(to);
-        let off = (0..=to_off)
+        let off = (from_off..=to_off)
             .rev()
             .find(|&o| matches!(acc.instalments[o], Some(i) if !i.is_fixed))
             .ok_or_else(|| Error::new("no instalment on or before the solve date to adjust"))?;

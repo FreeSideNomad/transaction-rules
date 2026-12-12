@@ -387,7 +387,11 @@ impl AccountTypeRuntime {
         live::post_back_valued(&self.ctx(), acc, tx, history)
     }
 
-    /// Apply a batch of changes atomically to a live account.
+    /// Apply a batch of changes atomically to a live or forecast account.
+    ///
+    /// On a forecast account the batch is recorded; with an instalment, the payments on or after
+    /// the batch's earliest affected date are re-solved (returned in [`Applied::solved`]), unless
+    /// that date is after the maturity and the last instalment.
     ///
     /// A batch effective before the open day recomputes from its earliest affected date
     /// through the open day, excluding that day's end-of-day processing. Supply every stored
@@ -400,13 +404,18 @@ impl AccountTypeRuntime {
     ///
     /// The account is not live or belongs to another runtime, earlier postings have not
     /// been taken, the batch is invalid, or recomputation fails or requires a missing
-    /// snapshot. Any error leaves the account unchanged.
+    /// snapshot; on a forecast account, the loan cannot be repaid by its maturity with the
+    /// instalments on or after the affected date, or the re-solve fails. Any error leaves the
+    /// account unchanged.
     pub fn apply_changes(
         &self,
         acc: &mut Account,
         changes: &[AccountChange],
         history: &[Transaction],
     ) -> Result<Applied, Error> {
+        if acc.open_day().is_none() {
+            return self.apply_changes_forecast(acc, changes);
+        }
         self.check_live(acc)?;
         let open = live::open_day(acc)?;
         if !acc.transactions.is_empty() {
@@ -420,6 +429,49 @@ impl AccountTypeRuntime {
             *acc = next;
         }
         Ok(Applied { solved: None })
+    }
+
+    /// R7.3–R7.6: record the batch on a clone, re-derive the due dates and instalment slots,
+    /// then re-solve the instalments from the batch's earliest affected date.
+    fn apply_changes_forecast(
+        &self,
+        acc: &mut Account,
+        changes: &[AccountChange],
+    ) -> Result<Applied, Error> {
+        acc.check(&self.product, true)?;
+        if changes.is_empty() {
+            return Ok(Applied { solved: None });
+        }
+        let (mut next, a) = apply_to_clone(self, acc, changes)?;
+        next.derive(&self.product)?;
+        let mut solved = None;
+        if let Some(maturity) = next.maturity() {
+            let moved = acc.maturity() != Some(maturity);
+            let unsolvable = || {
+                Error::new(format!(
+                    "the loan cannot be repaid by its maturity {maturity}: no instalment on or after {a}"
+                ))
+            };
+            if maturity < a {
+                // R7.5: a batch that moves the maturity before A; else R7.3: a change after
+                // the loan's last instalment re-solves nothing
+                if moved {
+                    return Err(unsolvable());
+                }
+            } else if next.has_instalment_between(a, maturity) {
+                solved = Some(engine::calculate_payment_from(
+                    &self.product,
+                    &self.expressions,
+                    &mut next,
+                    a,
+                    false,
+                )?);
+            } else {
+                return Err(unsolvable());
+            }
+        }
+        *acc = next;
+        Ok(Applied { solved })
     }
 
     /// The open day's day-end, computed now as if nothing else is posted on the open day: its
@@ -537,6 +589,38 @@ impl AccountTypeRuntime {
     ) -> Result<Solved, Error> {
         acc.check(&self.product, true)?;
         engine::calculate_payment(&self.product, &self.expressions, acc, adjust_last_payment)
+    }
+
+    /// Solve one level payment for every instalment slot on or after `from`, keeping every
+    /// earlier slot at its current amount, so the instalment's position reaches zero on the
+    /// maturity (the latest value of the instalment's date). `calculate_payment` is this from
+    /// the start date. The account is changed only on success: on failure it keeps its
+    /// instalments and positions.
+    ///
+    /// # Errors
+    ///
+    /// As [`calculate_payment`](Self::calculate_payment), and there is no calculated instalment
+    /// on or after `from` and on or before the maturity.
+    pub fn calculate_payment_from(
+        &self,
+        acc: &mut Account,
+        from: Date,
+        adjust_last_payment: bool,
+    ) -> Result<Solved, Error> {
+        acc.check(&self.product, true)?;
+        engine::calculate_payment_from(
+            &self.product,
+            &self.expressions,
+            acc,
+            from,
+            adjust_last_payment,
+        )
+    }
+
+    /// The account's instalment slots: each date and amount, in date order. Empty for a product
+    /// without an instalment or an account that was not opened or reopened.
+    pub fn instalments(&self, acc: &Account) -> Vec<(Date, Decimal)> {
+        acc.instalment_list()
     }
 
     /// Evaluate an ad-hoc expression for `acc` on `value_date`. Compiled expressions are cached.
