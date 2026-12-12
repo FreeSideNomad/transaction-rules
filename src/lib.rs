@@ -77,11 +77,13 @@
 //!
 //! Accounts come in two distinct types over a shared [`AccountCore`] expression context:
 //! [`ForecastAccount`] (opened with [`AccountTypeRuntime::open`], serialisable and reopened with
-//! [`AccountTypeRuntime::reopen`]) for forecasts and payment solving, and [`LiveAccount`] (opened
-//! with [`AccountTypeRuntime::open_live`] or loaded via [`AccountTypeRuntime::load_state`]) for
-//! day-by-day live processing. Both dereference to [`AccountCore`] for read-only getters
-//! (`start_date()`, `positions()`, `transactions()`, ...) and shared runtime queries (`position`,
-//! `rules`, `resolved_on`, `evaluate`, `schedule`); every runtime method checks account ownership.
+//! [`AccountTypeRuntime::reopen`]) for forecasts, payment solving and explicit slot fixing
+//! ([`AccountTypeRuntime::fix_instalment`] / [`AccountTypeRuntime::unfix_instalment`]), and
+//! [`LiveAccount`] (opened with [`AccountTypeRuntime::open_live`] or loaded via
+//! [`AccountTypeRuntime::load_state`]) for day-by-day live processing. Both dereference to
+//! [`AccountCore`] for read-only getters (`start_date()`, `positions()`, `transactions()`, ...) and
+//! shared runtime queries (`position`, `rules`, `resolved_on`, `evaluate`, `schedule`); every runtime
+//! method checks account ownership by product name and runtime id.
 //!
 //! Fallible operations return the crate-owned [`Error`] enum (with [`PendingStaleReason`] for
 //! stale [`Pending`] day-ends), so callers can match retryable or structured failures such as

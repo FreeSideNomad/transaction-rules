@@ -142,23 +142,40 @@ impl Plan {
 
     #[inline]
     pub(crate) fn is_due(&self, acc: &AccountCore, sched: SchedRef, d: Date) -> bool {
+        self.check_due(acc, sched, d, false)
+    }
+
+    #[inline]
+    pub(crate) fn is_due_forecast(&self, acc: &AccountCore, sched: SchedRef, d: Date) -> bool {
+        self.check_due(acc, sched, d, true)
+    }
+
+    #[inline]
+    fn check_due(&self, acc: &AccountCore, sched: SchedRef, d: Date, forecast: bool) -> bool {
+        let due = |s: &Schedule| {
+            if forecast {
+                s.is_due_in_forecast(d)
+            } else {
+                s.is_due_on(d)
+            }
+        };
         match sched {
             SchedRef::Product(i) => {
                 if !self.has_account_terms {
-                    return acc.schedules[i].is_due_on(d);
+                    return due(&acc.schedules[i]);
                 }
                 if let Some(replacement) = active_version(&self.schedule_overrides[i], d) {
-                    return replacement.value.as_ref().is_some_and(|s| s.is_due_on(d));
+                    return replacement.value.as_ref().is_some_and(due);
                 }
                 let schedule = self.schedule_segments[i]
                     .iter()
                     .rev()
                     .find(|(from, _)| *from <= d)
                     .map_or(&acc.schedules[i], |(_, schedule)| schedule);
-                schedule.is_due_on(d)
+                due(schedule)
             }
             SchedRef::Account(i) => active_version(&self.account_schedules[i].1, d)
-                .is_some_and(|version| version.value.is_due_on(d)),
+                .is_some_and(|version| due(&version.value)),
         }
     }
 

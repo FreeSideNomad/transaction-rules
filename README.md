@@ -36,7 +36,8 @@ JSON product format ([sample](examples/products/mortgage.json)) and saving accou
   transactions (e.g. withholding tax on interest), external transactions, instalments.
 - **Payment solving:** Brent's method finds the instalment that brings a position to zero on a
   date; the result is the smallest whole-cent payment that repays in full, optionally with the final
-  instalment adjusted so the balance ends at exactly zero.
+  instalment adjusted so the balance ends at exactly zero. Callers can fix or unfix individual slots
+  with `fix_instalment` and `unfix_instalment`.
 - **Exact arithmetic:** decimal throughout; every posting is rounded to the cent (banker's
   rounding) unless its transaction type keeps maximum precision.
 - **Tiered, value-dated rates, properties and account dates;** holiday calendars and business-day calculations.

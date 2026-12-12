@@ -72,7 +72,7 @@ pub enum BusinessDayAdjustment {
 }
 
 /// One band of a tiered rate table: `rate` applies to amounts in `from..=to`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RateTier {
     /// Lower bound of the band.
     pub from: Decimal,
@@ -266,7 +266,7 @@ impl TransactionType {
 }
 
 /// A recurring schedule; its dates are computed from expressions when an account opens.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScheduleType {
     /// Name used by scheduled transactions and the instalment.
     pub name: String,
@@ -336,7 +336,7 @@ impl ScheduleType {
 }
 
 /// A transaction posted on every date of a schedule, with an amount from an expression.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScheduledTransaction {
     /// Unique among the product's scheduled transactions. Account rules target it by this name.
     pub name: String,
@@ -352,7 +352,7 @@ pub struct ScheduledTransaction {
 
 /// A transaction generated whenever another one is posted (e.g. withholding tax on interest).
 /// `transaction.amount` is the triggering amount.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TriggeredTransaction {
     /// Unique among the product's triggered transactions. Account rules target it by this name.
     pub name: String,
@@ -581,7 +581,7 @@ impl AccountType {
 }
 
 /// A posted transaction.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Transaction {
     /// Value date.
     pub value_date: Date,
@@ -607,7 +607,7 @@ pub struct Transaction {
 }
 
 /// A transaction supplied from outside the product rules (deposit, withdrawal, ...).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExternalTransaction {
     /// Transaction type name.
     pub transaction_type: String,

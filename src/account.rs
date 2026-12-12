@@ -27,7 +27,7 @@ pub(crate) struct Instalment {
 }
 
 /// A property value: a plain value, or value-dated (latest value on or before a date).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum PropertyValue {
     /// One value for the life of the account.
@@ -50,7 +50,7 @@ impl From<Decimal> for PropertyValue {
 }
 
 /// Parameters for opening an account.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct OpenParams {
     /// Start date (required).
     pub start_date: Option<Date>,
@@ -301,15 +301,43 @@ impl AccountCore {
         &self.transactions
     }
 
-    pub(crate) fn dated_properties_mut(&mut self) -> &mut Vec<Option<BTreeMap<Date, Decimal>>> {
-        Arc::make_mut(
+    pub(crate) fn dated_properties_mut(
+        &mut self,
+        len: usize,
+    ) -> &mut Vec<Option<BTreeMap<Date, Decimal>>> {
+        let slots = Arc::make_mut(
             self.dated_properties
                 .get_or_insert_with(|| Arc::new(Vec::new())),
-        )
+        );
+        if slots.len() < len {
+            slots.resize(len, None);
+        }
+        slots
     }
 
-    pub(crate) fn dated_dates_mut(&mut self) -> &mut Vec<Option<BTreeMap<Date, Date>>> {
-        Arc::make_mut(self.dated_dates.get_or_insert_with(|| Arc::new(Vec::new())))
+    pub(crate) fn dated_dates_mut(&mut self, len: usize) -> &mut Vec<Option<BTreeMap<Date, Date>>> {
+        let slots = Arc::make_mut(self.dated_dates.get_or_insert_with(|| Arc::new(Vec::new())));
+        if slots.len() < len {
+            slots.resize(len, None);
+        }
+        slots
+    }
+
+    pub(crate) fn collapse_empty_dated(&mut self) {
+        if self
+            .dated_properties
+            .as_deref()
+            .is_some_and(|slots| slots.iter().all(Option::is_none))
+        {
+            self.dated_properties = None;
+        }
+        if self
+            .dated_dates
+            .as_deref()
+            .is_some_and(|slots| slots.iter().all(Option::is_none))
+        {
+            self.dated_dates = None;
+        }
     }
 
     /// The attached object of type `T`, if any.
@@ -352,8 +380,8 @@ impl AccountCore {
         Arc::make_mut(self.rules.get_or_insert_with(|| Arc::new(Vec::new())))
     }
 
-    /// Lightweight clone for `pending`: shares rules and plan, skips untaken postings that
-    /// day-end evaluation never reads.
+    /// Lightweight clone for `pending`: shares rules and plan, keeping untaken postings so
+    /// custom namespaces can inspect them during day-end evaluation.
     pub(crate) fn clone_for_pending(&self) -> Self {
         AccountCore {
             product: self.product.clone(),
@@ -366,7 +394,11 @@ impl AccountCore {
             rules: self.rules.clone(),
             schedules: self.schedules.clone(),
             supplied_schedules: Vec::new(),
-            transactions: Vec::new(),
+            transactions: if self.transactions.is_empty() {
+                Vec::new()
+            } else {
+                self.transactions.clone()
+            },
             frame: self.frame.clone(),
             extensions: self.extensions.clone(),
             plan: self.plan.clone(),
@@ -389,8 +421,14 @@ impl AccountCore {
         for (k, v) in params.properties {
             let i = index_of(&p.properties, &k, "property")?;
             match v {
-                PropertyValue::Scalar(x) => properties[i] = x,
-                PropertyValue::Dated(series) => dated_properties[i] = Some(series),
+                PropertyValue::Scalar(x) => {
+                    properties[i] = x;
+                    dated_properties[i] = None;
+                }
+                PropertyValue::Dated(series) => {
+                    properties[i] = Decimal::ZERO;
+                    dated_properties[i] = Some(series);
+                }
             }
             set[i] = true;
         }
@@ -433,6 +471,7 @@ impl AccountCore {
             )?;
         }
         for (name, given) in &params.schedules {
+            p.schedule_type(name)?;
             check_business_day_adjustment(name, given.adjustment)?;
         }
         let plan = plan_with_rules(rt, &params.rules, false)?;
@@ -441,9 +480,15 @@ impl AccountCore {
             start_date,
             positions: vec![Decimal::ZERO; p.positions.len()],
             properties,
-            dated_properties: (!dated_properties.is_empty()).then(|| Arc::new(dated_properties)),
+            dated_properties: dated_properties
+                .iter()
+                .any(Option::is_some)
+                .then(|| Arc::new(dated_properties)),
             dates,
-            dated_dates: (!dated_dates.is_empty()).then(|| Arc::new(dated_dates)),
+            dated_dates: dated_dates
+                .iter()
+                .any(Option::is_some)
+                .then(|| Arc::new(dated_dates)),
             rules: (!params.rules.is_empty()).then(|| Arc::new(params.rules)),
             schedules: Vec::new(),
             supplied_schedules: Vec::new(),
@@ -493,11 +538,6 @@ impl AccountCore {
         let shape = [
             (self.positions.len(), p.positions.len(), "positions"),
             (self.properties.len(), p.properties.len(), "properties"),
-            (
-                self.dated_properties().len(),
-                p.properties.len(),
-                "properties",
-            ),
             (self.dates.len(), p.dates.len(), "dates"),
             (self.schedules.len(), p.schedule_types.len(), "schedules"),
         ];
@@ -506,6 +546,21 @@ impl AccountCore {
                 "account has {has} {what} but product '{}' has {wants}; it was opened with a different version of the product",
                 p.name
             )));
+        }
+        for (has, wants, what) in [
+            (
+                self.dated_properties().len(),
+                p.properties.len(),
+                "properties",
+            ),
+            (self.dated_dates().len(), p.dates.len(), "dates"),
+        ] {
+            if has != 0 && has != wants {
+                return Err(Error::AccountMismatch(format!(
+                    "account has {has} {what} but product '{}' has {wants}; it was opened with a different version of the product",
+                    p.name
+                )));
+            }
         }
         if let Some(t) = self
             .transactions
@@ -534,14 +589,14 @@ impl AccountCore {
         (0..days)
             .map(|offset| {
                 add_days(self.start_date, offset as i64)
-                    .is_some_and(|day| self.plan.is_due(self, schedule, day))
+                    .is_some_and(|day| self.plan.is_due_forecast(self, schedule, day))
             })
             .collect()
     }
 
     /// Value-dated property on `d`, or the scalar value for a plain property.
     pub(crate) fn property_at(&self, i: usize, d: Date) -> Result<Decimal, safe_expr::Error> {
-        match &self.dated_properties()[i] {
+        match self.dated_properties().get(i).and_then(Option::as_ref) {
             None => Ok(self.properties[i]),
             Some(series) => series
                 .range(..=d)
@@ -858,6 +913,12 @@ impl LiveAccount {
         acc.core.set_frame(acc.open_day, None);
         acc.terms_hash = crate::state::terms_hash(&acc.core);
         Ok(acc)
+    }
+
+    /// Exposed for the live-processing benchmark example; hashes terms without mutation.
+    #[doc(hidden)]
+    pub fn bench_terms_hash(&self) -> u64 {
+        crate::state::terms_hash(&self.core)
     }
 }
 

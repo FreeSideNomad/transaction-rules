@@ -17,19 +17,35 @@ Account-level rules, value-dated account dates, atomic change batches and instal
   and `account.<date>` now read the value in effect on `value_date` (in 0.2, `account.<property>`
   errored on a value-dated property). Product schedules follow dated-date boundaries through
   derived segments.
-- Forecast instalment re-solving: `AccountTypeRuntime::calculate_payment_from` (atomic on a clone,
-  leaving the account unchanged on failure) and `AccountTypeRuntime::instalments`. `apply_changes`
-  on a forecast account with an instalment re-derives slots and re-solves from the batch's
-  affected-from date.
+- Forecast instalment re-solving & explicit slot fixing: `AccountTypeRuntime::calculate_payment_from`
+  (atomic on a clone, leaving the account unchanged on failure), `AccountTypeRuntime::instalments`,
+  `AccountTypeRuntime::fix_instalment`, and `AccountTypeRuntime::unfix_instalment`. `fixed` marks
+  only caller-fixed slots (`adjust_last_payment` adjusts the final payment without fixing it), and
+  when every remaining slot to maturity is fixed, solving succeeds unchanged if the projected closing
+  balance is under one cent and refuses with `Error::UnsolvablePayment` naming the balance
+  otherwise. `apply_changes` on a forecast account with an instalment re-derives slots and re-solves
+  from the batch's affected-from date (re-evaluating start-date schedules when a date changes from
+  the start date).
 - `calculate_payment` and `calculate_payment_from` now return a clearer error naming the date range
   and maturity when no unfixed instalment lies on or before the maturity (previously Brent's method
   reported no sign change).
 - Inspection, upgrades and caching: `AccountTypeRuntime::rules`, `AccountTypeRuntime::resolved_on`
-  (`Resolved`, `Source`), `AccountTypeRuntime::check_rules`, and
+  (`Result<Resolved, Error>`, `Source`), `AccountTypeRuntime::check_rules`, and
   `RuntimeBuilder::expression_cache_capacity` (bounded runtime-wide cache for compiled
-  account-rule expressions; plain decimal literals skip compilation).
-- `Pending` records `terms_hash` (FNV-1a over rules, dated dates, properties and supplied
-  schedules); `roll` refuses a `Pending` computed under other account rules or terms.
+  account-rule expressions; plain decimal literals following `safe-expr`'s exact number grammar and
+  8192-byte limit skip compilation, and compilation runs outside the cache write lock with poison
+  recovery).
+- `Pending` records `terms_hash` (FNV-1a over rules, dated dates, properties and dated properties,
+  hashing decimals as normalised `(mantissa, scale)` and allocating no dated series when none are
+  present); `roll` refuses a `Pending` computed under other account rules or terms. Custom
+  namespaces evaluated during `pending` see untaken postings on the account.
+- Public equality & hardening: `PartialEq`/`Eq` on `OpenParams`, `Applied`, `Solved`,
+  `TransactionDifference`, `ExternalTransaction`, `Transaction`, `Calendar` and `Schedule` (cache
+  field removed); forecast schedules with rules keep the 0.2 schedule-own 50-year horizon parity;
+  build/load/deserialisation hardening (`check_names` duplicate & `u16::MAX` checks, eager product
+  `Plan`, `sparse_instalments` horizon/overflow bounds, snapshot & `History` sequence checks,
+  `RateType::get_fee` `to <= from => 0` & checked arithmetic, non-cancelled schedule `evaluated`
+  enforcement, and `OpenParams` duplicate property normalisation & schedule-name validation).
 - Clean constructors and `Default` on configuration/input types: `OpenParams::new` with
   `with_property`, `with_date`, `with_schedule` and `with_rule`, `TransactionType::new`, and
   `Default` for `ScheduleType`.
@@ -58,9 +74,19 @@ Breaking:
   `Namespace<AccountCore>`, `RuntimeBuilder::variable`, `per_account::<T>`, `position`, `rules`,
   `resolved_on`, `evaluate`, `schedule` and `Expressions` work uniformly for both;
   `insert_extension` is available on both `LiveAccount` and `ForecastAccount`.
+- Account methods check runtime ownership by product name and runtime id across `ForecastAccount`,
+  `LiveAccount`, and shared queries (`position`, `schedule`, `evaluate`, `resolved_on`), and
+  `resolved_on` now returns `Result<Resolved, Error>`. `PendingStaleReason::DayMismatch` carries
+  `Date`. Several 0.2 error messages were reworded or moved to structured `Error` variants: stale
+  pending reasons (`DayMismatch(day)`, `TermsChanged`, `ProductChanged`, `AccountChanged`,
+  `ShapeMismatch`), `open_day < start_date` and unreopened/mismatched accounts (`AccountMismatch`),
+  unsolvable payments (`UnsolvablePayment` naming date range / maturity / projected closing
+  balance), `OutsideBackValueWindow`, `UntakenPostings`, and checked arithmetic (`Arithmetic`).
 - `Account::apply_calculated_instalment(&mut self, amount)` moved to
   `AccountTypeRuntime::apply_calculated_instalment(&self, acc: &mut ForecastAccount, amount: Decimal) -> Result<(), Error>`,
   enforcing the same product and reopen ownership checks as every other forecast runtime method.
+- `AccountTypeRuntime::apply_calculated_instalment` keeps caller-fixed slots untouched (unless
+  reset via `unfix_instalment`).
 - Account fields on `AccountCore` (`start_date`, `positions`, `properties`, `dated_properties`,
   `dates`, `dated_dates`, `schedules`, `transactions`) are now private behind read-only getters
   (`start_date()`, `positions()`, `properties()`, `dated_properties()`, `dates()`, `dated_dates()`,
@@ -84,28 +110,29 @@ Breaking:
   `Pending` is now `#[non_exhaustive]`).
 
 Measured with `cargo run --release --example bench_live` (Apple Silicon), medians of 9 alternating
-runs against `transaction-rules = "=0.2.0"` on the Everyday Savings product from
+runs against `transaction-rules = "=0.2.0"` on the Everyday Savings `LiveAccount` from
 `tests/common/deposit.rs`:
 
 | Operation | 0.2.0 | 0.3.0 | Target |
 |---|---|---|---|
-| load_state + post + take_postings + save_state | 0.788 µs | 0.415 µs | ≤ 20 µs |
-| advance by one ordinary day | 0.428 µs | 0.442 µs | ≤ 10 µs |
-| advance over a month-end | 0.907 µs | 0.943 µs | ≤ 20 µs |
-| post_back_valued, 10 days back, 100 postings a day | 97.591 µs | 96.910 µs | ≤ 2000 µs |
-| load_state, 0 rules | 0.315 µs | 0.137 µs (−178 ns, −56.5 %) | unchanged from 0.2 |
-| load_state, 3 rules (cache warm) | — | 4.242 µs | < 11 µs |
-| load_state, 5 rules (cache warm) | — | 5.236 µs | < 15 µs |
-| cache miss: 3-rule load, one new expression text, less warm load | — | 1.262 µs | 5–30 µs |
-| pending, 0 rules | 0.652 µs | 0.355 µs (−45.6 %) | 0.2 comparison |
-| pending, 3 rules | — | 0.360 µs | — |
-| pending, 5 rules | — | 0.365 µs (−44.0 % vs 0.2 0-rule) | < 5 % over 0.2 |
-| day-end (advance one day), 0 rules, 10,000 consecutive | 0.476 µs | 0.461 µs (−15.0 ns) | rate call < 5 ns over 0.2 |
-| day-end (advance one day), 3 rules, 10,000 consecutive | — | 0.475 µs | — |
-| day-end (advance one day), 5 rules, 10,000 consecutive | — | 0.487 µs (+2.3 % vs 0.2 0-rule) | < 5 % over 0.2 |
-| `accountRate.<name>` over `accountType.<name>` (median of 9 × 10,000 day-ends) | — | 1.9 ns | < 50 ns |
-| roll refused on `terms_hash` (cached on `Account`), 0 / 3 / 5 rules | — | 0.030 / 0.029 / 0.029 µs | < 1 µs (5 rules) |
-| 100k accounts, 10 % with 3 rules: load + day-end + hash over 0-rule (derived) | — | 0.041 s | ≈ 0.2 s |
+| load_state + post + take_postings + save_state | 0.744 µs | 0.357 µs (−52.0 %) | ≤ 20 µs |
+| advance by one ordinary day | 0.405 µs | 0.397 µs (−2.0 %) | ≤ 10 µs |
+| advance over a month-end | 0.846 µs | 0.862 µs (+1.9 %) | ≤ 20 µs |
+| post_back_valued, 10 days back, 100 postings a day | 92.863 µs | 102.452 µs (+10.3 %) | ≤ 2000 µs |
+| load_state, 0 rules | 0.302 µs | 0.123 µs (−179 ns, −59.3 %) | unchanged from 0.2 |
+| load_state, 0 rules, 5 properties + 2 dates | 0.372 µs | 0.222 µs (−150 ns, −40.3 %) | within 50 ns of 0.2 |
+| load_state, 3 rules (cache warm) | — | 4.179 µs | < 11 µs |
+| load_state, 5 rules (cache warm) | — | 5.135 µs | < 15 µs |
+| cache miss: 3-rule load, one new expression text, less warm load | — | 1.017 µs | 5–30 µs |
+| pending, 0 rules | 0.612 µs | 0.337 µs (−44.9 %) | 0.2 comparison |
+| pending, 3 rules | — | 0.338 µs | — |
+| pending, 5 rules | — | 0.345 µs (−43.6 % vs 0.2 0-rule) | < 5 % over 0.2 |
+| day-end (advance one day), 0 rules, 10,000 consecutive | 0.452 µs | 0.438 µs (−14.0 ns) | rate call < 5 ns over 0.2 |
+| day-end (advance one day), 3 rules, 10,000 consecutive | — | 0.443 µs | — |
+| day-end (advance one day), 5 rules (no suppression), 10,000 consecutive | — | 0.449 µs (−0.7 % vs 0.2, +2.5 % vs 0.3 0-rule) | < 5 % over 0.3 0-rule |
+| `accountRate.<name>` over `accountType.<name>` (median of 9 × 10,000 day-ends) | — | −0.6 ns | < 50 ns |
+| `terms_hash` (`LiveAccount`), 0 / 3 / 5 rules | — | 0.001 / 0.220 / 0.449 µs | < 1 µs (5 rules) |
+| 100k accounts, 10 % with 3 rules: load + day-end + hash over 0-rule (derived) | — | 0.043 s | ≈ 0.2 s |
 
 ## 0.2.0 (2026-12-11)
 

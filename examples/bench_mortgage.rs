@@ -1,8 +1,7 @@
 //! calculate_payment benchmark: 30-year mortgage, solve for the monthly payment.
-//! Python transaction-accounts 0.2.1 took 1442 ms median for the same job (historical baseline,
-//! see spikes/FINDINGS.md).
+//! Python transaction-accounts 0.2.1 took 1442 ms median for the same job.
 //!
-//!     cargo run --release -p accounts --example bench_mortgage [runs]
+//!     cargo run --release --example bench_mortgage [runs]
 #[path = "../tests/common/mortgage.rs"]
 mod mortgage;
 

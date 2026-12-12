@@ -3,7 +3,6 @@ use super::{BusinessDayAdjustment, EndType, Frequency};
 use jiff::Span;
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
 
 /// How far ahead schedules without an end are materialised (`start_date + 50 years`).
 pub const HORIZON_YEARS: u32 = 50;
@@ -35,7 +34,7 @@ pub(crate) fn horizon(start: Date) -> Option<Date> {
 
 /// A schedule with concrete dates, built from a [`ScheduleType`](crate::ScheduleType) when an
 /// account opens, or supplied in [`OpenParams::schedules`](crate::OpenParams::schedules).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Schedule {
     /// First date.
     pub start_date: Date,
@@ -60,23 +59,6 @@ pub struct Schedule {
     /// Dates that are never due.
     #[serde(default)]
     pub exclude_dates: Vec<Date>,
-    #[serde(skip)]
-    cached: Option<HashSet<Date>>,
-}
-
-/// Equal definitions; the cache of computed dates is ignored.
-impl PartialEq for Schedule {
-    fn eq(&self, o: &Self) -> bool {
-        self.start_date == o.start_date
-            && self.end_type == o.end_type
-            && self.frequency == o.frequency
-            && self.interval == o.interval
-            && self.adjustment == o.adjustment
-            && self.end_date == o.end_date
-            && self.number_of_repeats == o.number_of_repeats
-            && self.include_dates == o.include_dates
-            && self.exclude_dates == o.exclude_dates
-    }
 }
 
 impl Schedule {
@@ -92,7 +74,6 @@ impl Schedule {
             number_of_repeats: 0,
             include_dates: Vec::new(),
             exclude_dates: Vec::new(),
-            cached: None,
         }
     }
 
@@ -118,16 +99,26 @@ impl Schedule {
         horizon(self.start_date).unwrap_or(Date::MAX)
     }
 
+    /// Whether `d` is a due date, stopping at this schedule's 50-year horizon (matching
+    /// [`due_flags`](Self::due_flags) and [`is_due`](Self::is_due)).
+    #[inline]
+    pub(crate) fn is_due_in_forecast(&self, d: Date) -> bool {
+        if self.exclude_dates.contains(&d) {
+            return false;
+        }
+        if self.include_dates.contains(&d) {
+            return true;
+        }
+        if self.is_simple_daily() && self.end_type != EndType::EndRepeats {
+            self.is_due_on(d)
+        } else {
+            d <= self.last_date() && self.is_due_on(d)
+        }
+    }
+
     /// Whether `d` is a due date.
     pub fn is_due(&mut self, d: Date) -> bool {
-        if self.is_simple_daily() && self.end_type != EndType::EndRepeats {
-            return self.start_date <= d && self.end().is_none_or(|e| d <= e);
-        }
-        if self.cached.is_none() {
-            let last = self.last_date();
-            self.get_all_dates(last);
-        }
-        self.cached.as_ref().is_some_and(|c| c.contains(&d))
+        self.is_due_in_forecast(d)
     }
 
     /// The date after `repeats` intervals, or `None` past the last representable date.
@@ -255,7 +246,6 @@ impl Schedule {
             }
         }
         dates.retain(|d| !self.exclude_dates.contains(d));
-        self.cached = Some(dates.iter().copied().collect());
         dates
     }
 

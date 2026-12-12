@@ -766,13 +766,17 @@ fn restored_dated_dates_rebuild_segments_without_changing_supplied_schedules() {
 fn terms_hash_normalises_decimals_and_ignores_recorded_on() {
     let mut product = fee_test_product(false);
     product.add_property_type("margin");
+    product.add_property_type("cap");
     let rt = AccountTypeRuntime::new(product).unwrap();
     let start = d(2027, 1, 1);
     let from = d(2027, 2, 1);
     let mut acc = rt
         .open_live(OpenParams {
             start_date: Some(start),
-            properties: vec![("margin".into(), dec!(0.0730).into())],
+            properties: vec![
+                ("margin".into(), dec!(0.0730).into()),
+                ("cap".into(), dec!(50.00).into()),
+            ],
             rules: vec![rule(
                 "rate",
                 from,
@@ -795,7 +799,7 @@ fn terms_hash_normalises_decimals_and_ignores_recorded_on() {
     .unwrap();
     let pending = rt.pending(&acc).unwrap();
     let mut state = rt.save_state(&acc).unwrap();
-    state.properties[0] = dec!(0.073);
+    state.properties[1] = dec!(50);
     state.dated_properties[0]
         .as_mut()
         .unwrap()

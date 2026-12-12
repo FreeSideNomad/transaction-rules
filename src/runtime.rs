@@ -79,7 +79,7 @@ impl sealed::Sealed for ForecastAccount {
 impl ChangeableAccount for ForecastAccount {}
 
 /// The result of applying an account change batch.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Applied {
     /// The instalment solve result, when the batch re-solves payments.
@@ -202,11 +202,11 @@ impl RuntimeBuilder {
         model::check_kinds(&self.product)?;
         let mut product_env = standard_environment(&self.product, self.rate_methods.clone());
         if !self.registrations.is_empty() {
-            let reserved = ReservedRateRoot::register(&mut product_env);
+            let mut reserved = ReservedRateRoot::register(&mut product_env);
             for r in self.registrations {
                 r(&mut product_env);
+                reserved.check_after_callback(&mut product_env)?;
             }
-            reserved.check(&product_env)?;
         }
         let mut account_env = product_env.clone();
         account_env.namespace(AccountRateNamespace::permissive(self.rate_methods.clone()));
@@ -429,10 +429,7 @@ impl AccountTypeRuntime {
 
     pub(crate) fn restore_plan(&self, acc: &mut AccountCore) -> Result<(), Error> {
         let p = &self.product;
-        if acc.dated_dates().is_empty() && !p.dates.is_empty() {
-            acc.dated_dates_mut().resize(p.dates.len(), None);
-        }
-        if acc.dated_dates().len() != p.dates.len() {
+        if !acc.dated_dates().is_empty() && acc.dated_dates().len() != p.dates.len() {
             return Err(Error::AccountMismatch(format!(
                 "account has {} value-dated date slots but product '{}' has {}",
                 acc.dated_dates().len(),
@@ -454,7 +451,8 @@ impl AccountTypeRuntime {
             model::check_business_day_adjustment(&st.name, s.adjustment)?;
             check_interval(&st.name, s.interval)?;
         }
-        if acc.rules.is_none() && !acc.dated_dates().iter().any(Option::is_some) {
+        acc.collapse_empty_dated();
+        if acc.rules.is_none() && acc.dated_dates.is_none() {
             if acc.plan.runtime_id != self.plan.runtime_id {
                 acc.plan = self.plan.clone();
             }

@@ -49,11 +49,14 @@ fn rules(k: usize) -> Vec<AccountRule> {
     ];
     let all = vec![
         rule(
-            "waiver",
-            RuleAction::Suppress {
-                kind: RuleKind::ScheduledTransaction,
+            "fee-override",
+            RuleAction::Replace(RuleBody::ScheduledTransaction(ScheduledTransaction {
                 name: "fee".into(),
-            },
+                schedule: "fee_month_end".into(),
+                timing: Timing::EndOfDay,
+                transaction_type: "fee".into(),
+                amount_expression: "account.month_breach == 1 ? min(5, account.balance) : 0".into(),
+            })),
         ),
         rule(
             "so-schedule",
@@ -225,6 +228,32 @@ fn main() {
         });
     }
 
+    let mut pd = deposit_product();
+    for i in 1..=5 {
+        pd.add_property_type(&format!("p{i}"));
+    }
+    for i in 1..=2 {
+        pd.add_date_type(&format!("d{i}"));
+    }
+    let pd_rt = AccountTypeRuntime::new(pd).unwrap();
+    let mut pd_params = OpenParams::new(d(2026, 12, 1));
+    for i in 1..=5 {
+        pd_params = pd_params.with_property(format!("p{i}"), Decimal::from(i));
+    }
+    for i in 1..=2 {
+        pd_params = pd_params.with_date(format!("d{i}"), d(2027, 6, i as i8));
+    }
+    let pd_acc = pd_rt.open_live(pd_params).unwrap();
+    let pd_state = pd_rt.save_state(&pd_acc).unwrap();
+    time(
+        "load_state, 0 rules, 5 properties + 2 dates",
+        "within 50 ns of 0.2 (0.2 comparison)",
+        10_000,
+        || {
+            std::hint::black_box(pd_rt.load_state(pd_state.clone()).unwrap());
+        },
+    );
+
     // a cache miss: a new expression text on every load, less a warm load of the same account.
     // Built by mutating a saved 3-rule state (not via `open_live`) and loaded on a fresh runtime
     // whose schedule expression is warmed once, so each iteration misses on exactly one expression.
@@ -264,13 +293,20 @@ fn main() {
     }
 
     // 10,000 consecutive day-ends; the deposit's accrual makes one rate call a day-end
+    let mut day0 = 0.0;
     for (k, acc) in &accounts {
         let label = format!("day-end (advance one day), {k} rules, 10,000 consecutive");
         let us = day_ends(&rt, acc, 10_000);
+        if *k == 0 {
+            day0 = us;
+        }
         let target = match k {
-            0 => "rate call < 5 ns over 0.2 (0.2 comparison)",
-            5 => "< 5 % over 0.2's 0-rule day-end",
-            _ => "—",
+            0 => "rate call < 5 ns over 0.2 (0.2 comparison)".to_string(),
+            5 => {
+                let pct = (us - day0) / day0 * 100.0;
+                format!("< 5 % over 0.2 / 0.3 0-rule ({pct:+.2}% vs 0.3 0-rule)")
+            }
+            _ => "—".to_string(),
         };
         println!("| {label} | {us:.3} µs | {target} |");
     }
@@ -335,26 +371,17 @@ fn main() {
         diffs[4]
     );
 
-    // the terms hash: `roll` refuses a pending whose hash differs (a 0.2 pending has 0) right
-    // after hashing, so a refused roll is an upper bound on the hash
-    let mut refused = [0.0; 6];
+    // the terms hash timed directly on LiveAccount
+    let mut hashes = [0.0; 6];
     for (k, acc) in &accounts {
-        let mut stale = rt.pending(acc).unwrap();
-        stale.terms_hash = 0;
-        let mut acc = acc.clone();
-        let target = if *k == 5 { "hash < 1 µs" } else { "—" };
-        refused[*k] = time(
-            &format!("roll refused on the terms hash, {k} rules"),
-            target,
-            100_000,
-            || {
-                std::hint::black_box(rt.roll(&mut acc, &stale).unwrap_err());
-            },
-        );
+        let target = if *k == 5 { "< 1 µs" } else { "—" };
+        hashes[*k] = time(&format!("terms_hash, {k} rules"), target, 100_000, || {
+            std::hint::black_box(acc.bench_terms_hash());
+        });
     }
 
     // R10.5's 100k-account day-end: 10 % holding 3 rules each, derived from the rows above
-    let extra = 10_000.0 * (load[3] - load[0] + pend[3] - pend[0] + refused[3] - refused[0]);
+    let extra = 10_000.0 * (load[3] - load[0] + pend[3] - pend[0] + hashes[3] - hashes[0]);
     println!(
         "| 100k accounts, 10 % with 3 rules: load + day-end + hash over 0-rule accounts (derived) | {:.3} s | ≈ 0.2 s |",
         extra / 1e6

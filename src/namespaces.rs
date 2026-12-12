@@ -206,12 +206,10 @@ pub(crate) struct AccountRateNamespace {
     strict: Option<StrictRateNames>,
 }
 
-#[allow(dead_code, reason = "used to validate rule attachments and closes")]
 #[derive(Clone, Default)]
 pub(crate) struct RateReferences(Arc<Mutex<Vec<String>>>);
 
 impl RateReferences {
-    #[allow(dead_code, reason = "used to validate rule attachments and closes")]
     pub(crate) fn take(&self) -> Vec<String> {
         std::mem::take(&mut *self.0.lock().unwrap())
     }
@@ -230,7 +228,6 @@ impl AccountRateNamespace {
         }
     }
 
-    #[allow(dead_code, reason = "used to validate rule attachments and closes")]
     pub(crate) fn strict(methods: RateMethods, names: HashSet<String>) -> (Self, RateReferences) {
         let references = RateReferences::default();
         let namespace = Self {
@@ -273,49 +270,87 @@ impl Namespace<AccountCore> for AccountRateNamespace {
 }
 
 /// A temporary namespace probe for registrations made through the raw environment callback.
-pub(crate) struct ReservedRateRoot(Arc<AtomicU8>);
+pub(crate) struct ReservedRateRoot {
+    rate: Probe,
+    sentinel: Probe,
+}
 
-impl ReservedRateRoot {
+struct Probe {
+    root: &'static str,
+    state: Arc<AtomicU8>,
+}
+
+impl Probe {
     const INACTIVE: u8 = 0;
     const PROBING: u8 = 1;
     const FOUND: u8 = 2;
 
-    pub(crate) fn register(env: &mut Environment<AccountCore>) -> Self {
-        let root = Self(Arc::new(AtomicU8::new(Self::INACTIVE)));
-        env.namespace(Self(root.0.clone()));
-        root
+    fn register(env: &mut Environment<AccountCore>, root: &'static str) -> Self {
+        let state = Arc::new(AtomicU8::new(Self::INACTIVE));
+        env.namespace(ProbeNamespace {
+            root,
+            state: state.clone(),
+        });
+        Self { root, state }
     }
 
-    pub(crate) fn check(&self, env: &Environment<AccountCore>) -> Result<(), Error> {
-        // safe-expr resolves the last registration for a root and has no public root lookup.
-        // Our probe retires on lookup. If it is shadowed, the application registered the root.
-        self.0.store(Self::PROBING, Ordering::Relaxed);
-        let _ = env.compile(ACCOUNT_RATE_ROOT);
-        if self.0.swap(Self::INACTIVE, Ordering::Relaxed) == Self::FOUND {
-            Ok(())
-        } else {
-            Err(Self::error())
-        }
-    }
-
-    pub(crate) fn error() -> Error {
-        Error::InvalidProduct(
-            "the namespace root 'accountRate' is reserved for account rate tables".into(),
-        )
+    fn is_present(&self, env: &Environment<AccountCore>) -> bool {
+        self.state.store(Self::PROBING, Ordering::Relaxed);
+        let _ = env.compile(self.root);
+        self.state.swap(Self::INACTIVE, Ordering::Relaxed) == Self::FOUND
     }
 }
 
-impl Namespace<AccountCore> for ReservedRateRoot {
+struct ProbeNamespace {
+    root: &'static str,
+    state: Arc<AtomicU8>,
+}
+
+impl Namespace<AccountCore> for ProbeNamespace {
     fn root(&self) -> &str {
-        if self.0.load(Ordering::Relaxed) == Self::PROBING {
-            ACCOUNT_RATE_ROOT
+        if self.state.load(Ordering::Relaxed) == Probe::PROBING {
+            self.root
         } else {
             ""
         }
     }
 
     fn field(&self, _: &[&str]) -> Option<Reader<AccountCore>> {
-        self.0.store(Self::FOUND, Ordering::Relaxed);
+        self.state.store(Probe::FOUND, Ordering::Relaxed);
         None
+    }
+}
+
+impl ReservedRateRoot {
+    const SENTINEL_ROOT: &'static str = "tx_rules_reserved_probe_sentinel";
+
+    pub(crate) fn register(env: &mut Environment<AccountCore>) -> Self {
+        Self {
+            rate: Probe::register(env, ACCOUNT_RATE_ROOT),
+            sentinel: Probe::register(env, Self::SENTINEL_ROOT),
+        }
+    }
+
+    pub(crate) fn check_after_callback(
+        &mut self,
+        env: &mut Environment<AccountCore>,
+    ) -> Result<(), Error> {
+        // safe-expr resolves the last registration for a root and has no public root lookup.
+        // Our probe retires on lookup. If it is shadowed without replacing `*env`, the
+        // application registered `accountRate`. If `*env` was replaced cleanly, re-register.
+        if self.rate.is_present(env) {
+            return Ok(());
+        }
+        if self.sentinel.is_present(env) || env.compile(ACCOUNT_RATE_ROOT).is_ok() {
+            return Err(Self::error());
+        }
+        *self = Self::register(env);
+        Ok(())
+    }
+
+    pub(crate) fn error() -> Error {
+        Error::InvalidProduct(
+            "the namespace root 'accountRate' is reserved for account rate tables".into(),
+        )
     }
 }

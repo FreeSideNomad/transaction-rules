@@ -688,6 +688,7 @@ pub(crate) fn pending(c: &Ctx, acc: &LiveAccount) -> Result<Pending, Error> {
     let day = acc.open_day;
     let next = next_day(day)?;
     let mut probe = acc.clone_for_pending();
+    let untaken = probe.core.transactions.len();
     advance_days(c, &mut probe, day, next)?;
     let snapshot = probe
         .snapshots
@@ -703,7 +704,7 @@ pub(crate) fn pending(c: &Ctx, acc: &LiveAccount) -> Result<Pending, Error> {
         terms_hash: acc.terms_hash,
         base_positions: acc.core.positions.clone(),
         base_sequence: acc.next_sequence,
-        postings: probe.core.transactions,
+        postings: probe.core.transactions.split_off(untaken),
         snapshot,
         positions: probe.core.positions,
         next_sequence: probe.next_sequence,

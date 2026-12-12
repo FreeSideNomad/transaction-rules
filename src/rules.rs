@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// A single account date or a series of dates that take effect over time.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum DateValue {
     /// One date for the life of the account.
@@ -64,7 +64,7 @@ pub enum Source {
 }
 
 /// One effective-dated version of an account rule.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AccountRule {
     /// Caller-assigned identifier unique within the account.
     pub id: String,
@@ -105,7 +105,7 @@ impl AccountRule {
 }
 
 /// How an account rule version changes the product's rules.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum RuleAction {
     /// Add a rule in the account namespace.
@@ -136,7 +136,7 @@ pub enum RuleKind {
 }
 
 /// The definition of an added or replaced rule.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum RuleBody {
     /// A schedule and its attach-time evaluation.
@@ -242,7 +242,7 @@ pub(crate) fn apply_to_clone(
                 let i = index_of(&p.dates, name, "date")?;
                 let initial = next.dates[i];
                 set_dated_value(
-                    &mut next.dated_dates_mut()[i],
+                    &mut next.dated_dates_mut(p.dates.len())[i],
                     initial,
                     start,
                     *from,
@@ -256,13 +256,12 @@ pub(crate) fn apply_to_clone(
             AccountChange::Property { name, from, value } => {
                 let i = index_of(&p.properties, name, "property")?;
                 let initial = next.properties[i];
-                set_dated_value(
-                    &mut next.dated_properties_mut()[i],
-                    initial,
-                    start,
-                    *from,
-                    *value,
-                )?;
+                let slot = &mut next.dated_properties_mut(p.properties.len())[i];
+                let promoted = slot.is_none();
+                set_dated_value(slot, initial, start, *from, *value)?;
+                if promoted {
+                    next.properties[i] = Decimal::ZERO;
+                }
                 *from
             }
         };

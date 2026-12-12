@@ -13,7 +13,7 @@ fn unsolvable<T>(msg: impl Into<String>) -> Result<T, Error> {
 }
 
 /// The result of [`AccountTypeRuntime::calculate_payment`](crate::AccountTypeRuntime::calculate_payment).
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Solved {
     /// The regular payment: the smallest whole cent that repays the position in full.

@@ -157,9 +157,15 @@ brings the instalment's position to zero on its solve date:
 
 The account keeps the solved instalments; its positions are reset, ready to forecast.
 [`calculate_payment_from`](crate::AccountTypeRuntime::calculate_payment_from) solves only the
-instalments on or after a given date while keeping earlier slots fixed (and leaves the account
-unchanged on error); [`instalments`](crate::AccountTypeRuntime::instalments) returns the current
-payment dates and amounts. Instalments can also be set directly with
+instalments on or after a given date while leaving earlier slots and user-fixed slots untouched (and
+leaves the account unchanged on error). Callers fix and unfix individual slots explicitly with
+[`fix_instalment`](crate::AccountTypeRuntime::fix_instalment) and
+[`unfix_instalment`](crate::AccountTypeRuntime::unfix_instalment); `adjust_last_payment` adjusts the
+final instalment without marking it fixed, so re-solving recalculates it cleanly. If every slot from
+the solve date to maturity is fixed, solving leaves the slots unchanged and succeeds when the
+projected closing balance is under one cent, or returns `Error::UnsolvablePayment` naming the
+projected closing balance otherwise. [`instalments`](crate::AccountTypeRuntime::instalments) returns
+the current payment dates, amounts and fixed flags; unfixed instalments can also be set directly with
 [`AccountTypeRuntime::apply_calculated_instalment`](crate::AccountTypeRuntime::apply_calculated_instalment).
 
 ## Products as JSON
@@ -201,14 +207,19 @@ compiled lookups) is not saved, so a loaded forecast account must go through
 prefer [`save_state`](crate::AccountTypeRuntime::save_state) and
 [`load_state`](crate::AccountTypeRuntime::load_state); a directly deserialised
 [`LiveAccount`](crate::LiveAccount) (including a 0.2 live `Account` JSON) can be restored with
-[`reopen_live`](crate::AccountTypeRuntime::reopen_live). Per-account objects
+[`reopen_live`](crate::AccountTypeRuntime::reopen_live). Accounts use serde `flatten`, so 0.3
+supports self-describing formats such as JSON (not non-self-describing binary formats such as
+`bincode`); always deserialise into the matching type, as reading a serialised `LiveAccount` as a
+`ForecastAccount` drops its live state. Per-account objects
 ([`ForecastAccount::insert_extension`](crate::ForecastAccount::insert_extension) /
 [`LiveAccount::insert_extension`](crate::LiveAccount::insert_extension)) are not saved either;
 attach them again after loading.
 
-An account records the name of the product that opened it. Every runtime method rejects an account
-from another product, and `reopen` / `reopen_live` rejects one whose product has since gained or
-lost positions, properties, dates, schedules or transaction types.
+An account records the name and runtime id of the runtime that opened or reopened it. Every
+runtime method (including `position`, `schedule`, `evaluate` and `resolved_on`, which returns
+`Result<Resolved, Error>`) rejects an account from another product or runtime, and `reopen` /
+`reopen_live` rejects one whose product has since gained or lost positions, properties, dates,
+schedules or transaction types.
 
 ```rust
 # use transaction_rules::*;
@@ -260,13 +271,15 @@ between calls ([`AccountTypeRuntime::open_live`](crate::AccountTypeRuntime::open
 * **Back-valuation.** [`post_back_valued`](crate::AccountTypeRuntime::post_back_valued) posts a
   transaction with a value date up to `max_back_value_days` before the open day. The account keeps
   the positions at the start of each of those days (snapshots). The engine restores the snapshot of
-  the value date and re-runs each day to the open day with the transaction included, re-posting the
-  stored external postings, which the caller passes as `history`. Scheduled and triggered postings
-  are recomputed, except those of *frozen* types (capitalisation, tax, fees): a re-run posts exactly
-  what `history` holds for them, so a closed period stays closed. Wherever a recomputed type's
-  total for a value date differs from the stored total, the engine returns an **adjustment**
-  posting for the difference. Stored with the other postings, adjustments keep the stored totals
-  equal to the account's current view, so a later back-dated posting adjusts only by its own effect.
+  the value date, checks the transaction type's validations against the account state on the value
+  date immediately before posting the new transaction, and re-runs each day to the open day with the
+  transaction included, re-posting the stored external postings passed in `history`. Scheduled and
+  triggered postings are recomputed, except those of *frozen* types (capitalisation, tax, fees): a
+  re-run posts exactly what `history` holds for them, so a closed period stays closed. Wherever a
+  recomputed type's total for a value date differs from the stored total, the engine returns an
+  **adjustment** posting for the difference. Stored with the other postings, adjustments keep the
+  stored totals equal to the account's current view, so a later back-dated posting adjusts only by its
+  own effect.
 * **A day-end computed in advance.** [`pending`](crate::AccountTypeRuntime::pending) computes
   the open day's day-end now, as if nothing else is posted that day, without changing the
   account: its postings, the positions after them and the next day's snapshot, as a serialisable
@@ -398,9 +411,10 @@ assert!(rt.resolved_on(&acc, date(2027, 3, 31))?.scheduled_transactions.is_empty
   (`effective_from` for `Attach`, the new `effective_to` for `Close`, `from` for `Date` and
   `Property`); the batch's affected-from date `A` is the earliest of them:
   * **Forward or open-day change (`A >= open_day`):** no recompute (`history` is ignored). The new
-    terms apply from now on — later external postings today, today's end of day and all later days.
-    What today's start of day or earlier postings already posted is not revisited. `Pending`
-    carries `terms_hash`, so `roll` still refuses any `Pending` computed before the change.
+    terms apply from now on — later external postings today, today's end of day and all later days
+    (and remain in effect if a later back-dated posting replays `open_day`). What today's start of
+    day or earlier postings already posted is not revisited. `Pending` carries `terms_hash`, so
+    `roll` still refuses any `Pending` computed before the change.
   * **Back-dated change (`A < open_day`):** re-runs from `A` through the open day through the
     back-valuation path (within `max_back_value_days`, using `history` for `A..=open_day`) and
     emits adjustment postings (with `parent: None`) wherever a non-frozen type's daily total
@@ -437,17 +451,18 @@ assert!(rt.resolved_on(&acc, date(2027, 3, 31))?.scheduled_transactions.is_empty
   `apply_changes` never rejects on constraints. Write debiting account rules (such as standing
   orders) with a balance cap — e.g. `min(250, max(0, account.balance))` — so a scheduled debit
   cannot push an account below a `balance >= 0` constraint and cause later deposits to be rejected.
-* **Instalment re-solving (forecast only).** Instalments remain forecast-only (`open_live` and
-  `load_state` refuse products with an instalment). On a forecast account with an instalment,
-  `apply_changes` re-derives the instalment slots from the resolved schedule and re-solves from `A`
-  via [`calculate_payment_from`](crate::AccountTypeRuntime::calculate_payment_from), keeping slots
-  before `A` fixed and targeting the latest value of the maturity date; the result is returned in
-  [`Applied::solved`](crate::Applied::solved) and can be inspected with
+* **Instalment re-solving (forecast only).** Instalments remain forecast-only (`open_live`,
+  `load_state` and `reopen_live` refuse products with an instalment). On a forecast account with an
+  instalment, `apply_changes` re-derives the instalment slots from the resolved schedule and
+  re-solves from `A` via
+  [`calculate_payment_from`](crate::AccountTypeRuntime::calculate_payment_from), leaving earlier
+  slots and user-fixed slots alone and targeting the latest value of the maturity date; the result is
+  returned in [`Applied::solved`](crate::Applied::solved) and can be inspected with
   [`instalments`](crate::AccountTypeRuntime::instalments). Payment holidays, maturity extensions,
   rate replacements and dated-property margin changes all re-solve in one batch. If a batch makes
-  the loan unsolvable (such as moving the maturity before `A` or leaving no instalment on or after
-  `A` while maturity is on or after `A`), `apply_changes` returns an error and leaves the account
-  unchanged.
+  the loan unsolvable (such as moving the maturity before `A` or leaving no unfixed instalment on or
+  after `A` with a non-zero projected balance), `apply_changes` returns an error and leaves the
+  account unchanged.
 * **Inspection, upgrades and expression caching.** Use [`rules`](crate::AccountTypeRuntime::rules)
   to read attached versions, [`resolved_on`](crate::AccountTypeRuntime::resolved_on) to inspect the
   effective rules on a day ([`Resolved`](crate::Resolved), [`Source`](crate::Source)), and
@@ -471,10 +486,10 @@ such as [`Error::StalePending`](crate::Error::StalePending) (with
 |-------------------------------|----------|---------------------------------------------------------------------------|
 | building the runtime          | `Formula`, `InvalidProduct` | unknown names or wrong argument counts in a formula; duplicate rule names; unsupported business-day adjustment; reserved `accountRate` namespace; a trigger cycle |
 | opening an account            | `InvalidParams`, `InvalidRule`, `InvalidProduct`, `Formula` | missing `start_date` or property; unknown property or date; a schedule interval below 1; unsupported business-day adjustment; invalid `OpenParams::rules`; live product with an instalment |
-| live accounts                 | `InvalidParams`, `UntakenPostings`, `OutsideBackValueWindow`, `StalePending`, `AccountMismatch`, `InvalidRule`, `Arithmetic` | a value date that isn't the open day (`post`) or is outside the back-valuation window; postings not taken before `post_back_valued`, `apply_changes` or `save_state`; a stale `Pending` in `roll`; a state saved under another product, version, shape, unsupported business-day adjustment or incompatible rules |
+| live accounts                 | `InvalidParams`, `UntakenPostings`, `OutsideBackValueWindow`, `StalePending`, `AccountMismatch`, `InvalidRule`, `Arithmetic` | a value date that isn't the open day (`post`) or is outside the back-valuation window; postings not taken before `post_back_valued`, `apply_changes` or `save_state`; a stale `Pending` in `roll` (`PendingStaleReason::DayMismatch(day)` etc.); a state whose `open_day` is before `start_date`, saved under another product, version, shape, unsupported business-day adjustment or incompatible rules |
 | account changes               | `InvalidRule`, `InvalidParams`, `UntakenPostings`, `OutsideBackValueWindow`, `UnsolvablePayment` | overlapping rule periods; unknown target rule or `accountRate` table; uncovered `accountRate` reader; trigger cycle or kind conflict; unsolvable loan batch |
-| forecasting                   | `Formula`, `InvalidParams`, `Arithmetic` | a formula fails on a date (`error calculating accrual on 2025-01-01: division by zero`); an external transaction of an unknown type; no rate tier for an amount; checked position overflow |
-| solving                       | `UnsolvablePayment`, `Formula` | the product has no instalment; no unfixed instalment on or before the maturity; Brent's method finds no sign change |
+| forecasting                   | `Formula`, `InvalidParams`, `Arithmetic` | a formula fails on a date (`error calculating accrual on 2025-01-01: division by zero`), including a missing rate tier inside an expression (`Formula`; direct `RateType::get_rate`/`get_fee` returns `InvalidParams`); an external transaction of an unknown type; checked position or fee arithmetic overflow (`Arithmetic`) |
+| solving                       | `UnsolvablePayment`, `Formula` | the product has no instalment; all remaining instalments are fixed with a non-zero projected balance; Brent's method finds no sign change |
 | any runtime method            | `AccountMismatch` | the account belongs to another product or runtime, or must be reopened after loading |
 
 A failed forecast leaves the account part-way through; forecast it again after fixing the cause.

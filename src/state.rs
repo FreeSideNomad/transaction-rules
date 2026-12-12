@@ -92,32 +92,9 @@ impl Fnv {
     }
 
     fn decimal(&mut self, value: Decimal) {
-        use std::fmt::Write as _;
-
-        struct StackBuf {
-            buf: [u8; 64],
-            len: usize,
-        }
-        impl std::fmt::Write for StackBuf {
-            fn write_str(&mut self, s: &str) -> std::fmt::Result {
-                let bytes = s.as_bytes();
-                let end = self.len + bytes.len();
-                if end > self.buf.len() {
-                    return Err(std::fmt::Error);
-                }
-                self.buf[self.len..end].copy_from_slice(bytes);
-                self.len = end;
-                Ok(())
-            }
-        }
-
-        let mut buf = StackBuf {
-            buf: [0; 64],
-            len: 0,
-        };
-        write!(&mut buf, "{}", value.normalize()).expect("formatted decimal fits in 64 bytes");
-        self.bytes(&buf.buf[..buf.len]);
-        self.byte(0xff);
+        let d = value.normalize();
+        self.bytes(&d.mantissa().to_le_bytes());
+        self.bytes(&d.scale().to_le_bytes());
     }
 
     fn dated<T: Copy>(&mut self, slots: &[Option<BTreeMap<Date, T>>], encode: fn(&mut Self, T)) {
@@ -368,11 +345,6 @@ pub(crate) fn load(
     let lengths = [
         (s.positions.len(), p.positions.len(), "positions"),
         (s.properties.len(), p.properties.len(), "properties"),
-        (
-            s.dated_properties.len(),
-            p.properties.len(),
-            "value-dated property slots",
-        ),
         (s.dates.len(), p.dates.len(), "dates"),
         (s.schedules.len(), p.schedule_types.len(), "schedules"),
     ];
@@ -380,6 +352,14 @@ pub(crate) fn load(
         return Err(Error::AccountMismatch(format!(
             "state has {has} {what} but product '{}' has {wants}",
             p.name
+        )));
+    }
+    if !s.dated_properties.is_empty() && s.dated_properties.len() != p.properties.len() {
+        return Err(Error::AccountMismatch(format!(
+            "state has {} value-dated property slots but product '{}' has {}",
+            s.dated_properties.len(),
+            p.name,
+            p.properties.len()
         )));
     }
     if s.open_day < s.start_date {
@@ -458,23 +438,19 @@ mod tests {
     }
 
     #[test]
-    fn decimal_fnv_matches_string_encoding() {
-        for value in [
-            Decimal::ZERO,
-            dec!(-0.0),
-            dec!(0.0730),
-            dec!(0.073),
-            dec!(1000000000000.00),
-            dec!(-1234567890.1234567890),
-            Decimal::MAX,
-            Decimal::MIN,
-        ] {
-            let mut a = Fnv::new();
-            a.decimal(value);
-            let mut b = Fnv::new();
-            b.str(&value.normalize().to_string());
-            assert_eq!(a.0, b.0, "mismatch for {value}");
-        }
+    fn decimal_fnv_normalises_equivalent_decimals() {
+        let hash = |d: Decimal| {
+            let mut h = Fnv::new();
+            h.decimal(d);
+            h.0
+        };
+        assert_eq!(hash(Decimal::ZERO), hash(dec!(-0.0)));
+        assert_eq!(hash(dec!(0.0730)), hash(dec!(0.073)));
+        assert_eq!(hash(dec!(100.00)), hash(dec!(100)));
+        assert_eq!(hash(Decimal::MAX), hash(Decimal::MAX));
+        assert_eq!(hash(Decimal::MIN), hash(Decimal::MIN));
+        assert_ne!(hash(dec!(0.073)), hash(dec!(0.074)));
+        assert_ne!(hash(dec!(1)), hash(dec!(-1)));
     }
 
     #[test]

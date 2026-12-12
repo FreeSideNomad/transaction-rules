@@ -41,6 +41,16 @@ pub struct Calendar {
     lookup: HashSet<Date>,
 }
 
+impl PartialEq for Calendar {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name
+            && self.is_default == other.is_default
+            && self.holidays == other.holidays
+    }
+}
+
+impl Eq for Calendar {}
+
 #[derive(Serialize, Deserialize)]
 struct CalendarData {
     name: String,
