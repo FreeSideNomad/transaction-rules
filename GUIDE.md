@@ -10,7 +10,7 @@ A **product** ([`AccountType`](crate::AccountType)) is plain data that describes
 |-------------------------|----------------------------------------------------------------------------|
 | positions               | named balances, e.g. `principal`, `accrued`; all start at zero             |
 | properties              | numbers supplied per account, plain or value-dated, e.g. `advance`        |
-| dates                   | dates supplied per account, e.g. `end_date` (default: the start date)     |
+| dates                   | dates supplied per account, plain or value-dated, e.g. `end_date` (default: the start date) |
 | rate tables             | tiered rates, value-dated, e.g. `interest`                                |
 | transaction types       | how an amount moves positions: credit (add), debit (subtract) or set     |
 | schedules               | recurring dates, computed from expressions when an account opens         |
@@ -41,6 +41,7 @@ read:
 | `accountType.<rate>.get_rate(date, amount)` | the rate of the tier containing `amount` on `date`     |
 | `accountType.<rate>.get_fee(date, from, to)` | the fee for the band `from..to`, tier by tier         |
 | `accountType.<rate>.get_daily_fee(n, date)` | the monthly fee for `n` spread over the month's days   |
+| `accountRate.<rate>.<method>(...)`     | in account-rule expressions only, an account-added rate table |
 | `transaction.amount`                   | in a triggered transaction, the triggering amount           |
 
 ## A day in a forecast
@@ -145,8 +146,12 @@ brings the instalment's position to zero on its solve date:
 3. With `adjust_last_payment`, the final instalment on or before the solve date is reduced by the
    overpayment, so the position ends at exactly zero.
 
-The account keeps the solved instalments; its positions are reset, ready to forecast. Instalments
-can also be set directly with [`Account::apply_calculated_instalment`](crate::Account::apply_calculated_instalment).
+The account keeps the solved instalments; its positions are reset, ready to forecast.
+[`calculate_payment_from`](crate::AccountTypeRuntime::calculate_payment_from) solves only the
+instalments on or after a given date while keeping earlier slots fixed (and leaves the account
+unchanged on error); [`instalments`](crate::AccountTypeRuntime::instalments) returns the current
+payment dates and amounts. Instalments can also be set directly with
+[`Account::apply_calculated_instalment`](crate::Account::apply_calculated_instalment).
 
 ## Products as JSON
 
@@ -250,13 +255,14 @@ between calls ([`AccountTypeRuntime::open_live`](crate::AccountTypeRuntime::open
   [`Pending`](crate::Pending). [`roll`](crate::AccountTypeRuntime::roll) later closes the day with
   exactly those figures and evaluates nothing: the account ends as `advance` to the next day would
   leave it, and the next `take_postings` returns the postings. `roll` refuses a `Pending` for
-  another day, one computed before the account last changed, or one computed under another
-  product version.
+  another day, one computed before the account last changed, one computed under another product
+  version, or one computed under other account rules or terms (`terms_hash`).
 * **State.** [`save_state`](crate::AccountTypeRuntime::save_state) gives an
-  [`AccountState`](crate::AccountState): positions, properties, dates, schedules, the open day, the
-  next sequence and the snapshots, with no posting history. Loading checks the product's name,
-  `version` and shape (names, order and kinds of positions, properties, dates, schedules and
-  transaction types); a product that changed shape must list the old version in
+  [`AccountState`](crate::AccountState): positions, properties, dates (including value-dated
+  dates), account rules, schedules, the open day, the next sequence and the snapshots, with no
+  posting history. Loading checks the product's name, `version`, shape (names, order and kinds of
+  positions, properties, dates, schedules and transaction types) and re-checks the account's rules
+  against the runtime; a product that changed shape must list the old version in
   `compatible_versions`.
 
 ```
@@ -299,16 +305,152 @@ assert_eq!(rt.position(&acc, "balance")?, dec!(2000));
 # Ok::<(), transaction_rules::Error>(())
 ```
 
+## Account rules
+
+An account can hold its own effective-dated rules and dated terms without changing the product.
+Every product schedule, scheduled transaction, trigger and rate table has a unique name within its
+kind; account rules target product rules by `(kind, name)`.
+
+* **Kinds and actions.** A rule ([`AccountRule`](crate::AccountRule)) has one of four kinds
+  ([`RuleKind`](crate::RuleKind)) — `Schedule`, `ScheduledTransaction`, `Trigger` or `Rate` — and
+  one of three actions ([`RuleAction`](crate::RuleAction)):
+  * **`Add`** adds a rule in the **account's own namespace**, so it can never collide with a product
+    rule (even one added in a later product version). Account-added scheduled transactions reference
+    an account-added schedule as `account:<name>`.
+  * **`Replace`** replaces a named product rule for a period, keeping its slot and identity (same
+    `transaction_type` and `timing`, or same `trigger` and `generated` types).
+  * **`Suppress`** turns off a named product rule for a period. Outside the period the product rule
+    applies again. Rate tables cannot be suppressed (use a replacement with a zero tier instead).
+* **Periods.** Each rule version has an `id` (unique within the account), `effective_from`
+  (inclusive), `effective_to` (**exclusive**, the first day it no longer applies; `None` means
+  open-ended) and `recorded_on` (the action date, stored for audit and not used in calculation).
+  Closing a version at date `D` and attaching a new version from `D` leaves no gap and no overlap.
+  Setting `effective_to == effective_from` cancels a version so it never applies. Versions of the
+  same target or account name may not overlap.
+
+```rust
+use transaction_rules::*;
+use rust_decimal_macros::dec;
+
+let date = |y, m, d| Date::new(y, m, d).unwrap();
+let mut product = AccountType::new("checking");
+product.add_position_type("balance");
+product.add_transaction_type("deposit", false).credit("balance");
+product.add_transaction_type("monthly_fee", false).debit("balance").frozen();
+product.add_schedule_type(ScheduleType::new(
+    "month_end", Frequency::MonthEnd, EndType::NoEnd, "1", "account.start_date",
+));
+product.add_scheduled_transaction("monthly_fee", "month_end", Timing::EndOfDay, "monthly_fee", "5");
+
+let rt = AccountTypeRuntime::new(product)?;
+let mut acc = rt.open_live(OpenParams { start_date: Some(date(2027, 1, 1)), ..Default::default() })?;
+rt.post(&mut acc, &ExternalTransaction {
+    transaction_type: "deposit".into(), amount: dec!(1000), value_date: date(2027, 1, 1),
+})?;
+rt.advance(&mut acc, date(2027, 1, 20))?;
+rt.take_postings(&mut acc);
+
+// Waive the monthly fee for February, March and April (effective_to is exclusive).
+let waiver = AccountRule {
+    id: "waiver-1".into(),
+    effective_from: date(2027, 2, 1),
+    effective_to: Some(date(2027, 5, 1)),
+    recorded_on: date(2027, 1, 20),
+    action: RuleAction::Suppress { kind: RuleKind::ScheduledTransaction, name: "monthly_fee".into() },
+};
+rt.apply_changes(&mut acc, &[AccountChange::Attach(waiver)], &[])?;
+
+rt.advance(&mut acc, date(2027, 6, 1))?;
+let fee_dates: Vec<Date> = rt.take_postings(&mut acc).into_iter()
+    .filter(|t| rt.product().transaction_type_name(t.transaction_type) == Some("monthly_fee"))
+    .map(|t| t.value_date)
+    .collect();
+// Fee posted on 31 Jan and 31 May; skipped on 28 Feb, 31 Mar and 30 Apr.
+assert_eq!(fee_dates, vec![date(2027, 1, 31), date(2027, 5, 31)]);
+assert_eq!(rt.rules(&acc).len(), 1);
+assert!(rt.resolved_on(&acc, date(2027, 3, 31)).scheduled_transactions.is_empty());
+# Ok::<(), transaction_rules::Error>(())
+```
+
+* **Batches and `apply_changes`.** [`apply_changes`](crate::AccountTypeRuntime::apply_changes)
+  takes a batch of [`AccountChange`](crate::AccountChange) items (`Attach`, `Close`, `Date`,
+  `Property`) and applies them atomically on a clone: if any check, recompute or payment re-solve
+  fails, the account is unchanged. A supersede (close `v1` at `D`, attach `v2` from `D`) goes in
+  one batch so the overlap check sees the final periods. Every change has an affected-from date
+  (`effective_from` for `Attach`, the new `effective_to` for `Close`, `from` for `Date` and
+  `Property`); the batch's affected-from date `A` is the earliest of them:
+  * **Forward or open-day change (`A >= open_day`):** no recompute (`history` is ignored). The new
+    terms apply from now on — later external postings today, today's end of day and all later days.
+    What today's start of day or earlier postings already posted is not revisited. `Pending`
+    carries `terms_hash`, so `roll` still refuses any `Pending` computed before the change.
+  * **Back-dated change (`A < open_day`):** re-runs from `A` through the open day through the
+    back-valuation path (within `max_back_value_days`, using `history` for `A..=open_day`) and
+    emits adjustment postings (with `parent: None`) wherever a non-frozen type's daily total
+    changed. Product constraints never reject a change.
+* **Frozen types.** During a back-dated re-run (`apply_changes` or `post_back_valued`), a frozen
+  type always re-posts exactly what `history` holds for `(day, type)` at its scheduled slot,
+  whether or not the rule is still active or due on that day under the new rules. A back-dated
+  waiver of a frozen fee therefore leaves already-posted fees untouched (no adjustment).
+* **Account rate tables and `accountRate`.**
+  * A `Replace` of kind `Rate` ([`RuleBody::Rate`](crate::RuleBody::Rate)) substitutes the
+    account's own undated tier set for a product rate table during its period. On attach, its top
+    tier must reach at least the product table's top tier in effect on `effective_from`. On day
+    `d`, the evaluation's `value_date` selects the active version and passes the whole table to the
+    rate method unchanged, so every built-in or registered rate method sees the replacement tiers.
+  * An `Add` of kind `Rate` creates an account-local rate table read only by account-rule
+    expressions as `accountRate.<name>.<method>(...)` (with the same methods as `accountType`).
+    Product expressions cannot reference `accountRate` (`accountRate` is a reserved namespace root).
+    Every account rule reading `accountRate.<name>` must be covered for its whole period by versions
+    of that table; closing a table version that would leave a reader uncovered is refused.
+* **Dated dates and properties.** [`OpenParams::dates`](crate::OpenParams::dates) takes
+  [`DateValue`](crate::DateValue) (plain or value-dated, mirroring
+  [`PropertyValue`](crate::PropertyValue)). `AccountChange::Date` and `AccountChange::Property`
+  record a new value from `from`, promoting a plain value to a series with its opening value on
+  `start_date`. In formulas, `account.<property>` and `account.<date>` read the value in effect on
+  `value_date` (the latest entry `<= value_date`), and `account.<name>[d]` reads on `d`.
+* **Anchor product schedules on `account.start_date`, not `value_date`.** Whenever an account has
+  dated dates, each product schedule is evaluated into derived segments — one per boundary date
+  (`start_date` plus every dated-date entry), evaluated with `value_date` set to that boundary —
+  so a schedule ending at `account.end_date` automatically follows maturity changes. Anchor product
+  schedule start expressions on `account.start_date`, not `value_date`, or each segment will shift
+  the schedule's anchor date. Supplied schedules (`OpenParams::schedules`) and account-added
+  schedules are not re-evaluated on date boundaries.
+* **Cap debiting rules.** Scheduled postings are not checked against product constraints, and
+  `apply_changes` never rejects on constraints. Write debiting account rules (such as standing
+  orders) with a balance cap — e.g. `min(250, max(0, account.balance))` — so a scheduled debit
+  cannot push an account below a `balance >= 0` constraint and cause later deposits to be rejected.
+* **Instalment re-solving (forecast only).** Instalments remain forecast-only (`open_live` and
+  `load_state` refuse products with an instalment). On a forecast account with an instalment,
+  `apply_changes` re-derives the instalment slots from the resolved schedule and re-solves from `A`
+  via [`calculate_payment_from`](crate::AccountTypeRuntime::calculate_payment_from), keeping slots
+  before `A` fixed and targeting the latest value of the maturity date; the result is returned in
+  [`Applied::solved`](crate::Applied::solved) and can be inspected with
+  [`instalments`](crate::AccountTypeRuntime::instalments). Payment holidays, maturity extensions,
+  rate replacements and dated-property margin changes all re-solve in one batch. If a batch makes
+  the loan unsolvable (such as moving the maturity before `A` or leaving no instalment on or after
+  `A` while maturity is on or after `A`), `apply_changes` returns an error and leaves the account
+  unchanged.
+* **Inspection, upgrades and expression caching.** Use [`rules`](crate::AccountTypeRuntime::rules)
+  to read attached versions, [`resolved_on`](crate::AccountTypeRuntime::resolved_on) to inspect the
+  effective rules on a day ([`Resolved`](crate::Resolved), [`Source`](crate::Source)), and
+  [`check_rules`](crate::AccountTypeRuntime::check_rules) to validate stored accounts' rules
+  against a candidate product version before deploying it. Account-rule expressions are compiled
+  through a bounded runtime-wide cache keyed by text
+  ([`RuntimeBuilder::expression_cache_capacity`](crate::RuntimeBuilder::expression_cache_capacity));
+  plain decimal literals skip compilation and caching.
+
 ## When errors happen
 
 | Stage                         | Examples                                                                  |
 |-------------------------------|---------------------------------------------------------------------------|
-| building the runtime          | unknown names or wrong argument counts in a formula; a trigger cycle      |
-| opening an account            | missing `start_date` or property; unknown property or date; a schedule interval below 1 |
-| live accounts                 | a value date that isn't the open day (`post`) or is outside the back-valuation window; postings not taken before `post_back_valued` or `save_state`; a state saved under another product, version or shape |
+| building the runtime          | unknown names or wrong argument counts in a formula; duplicate rule names; reserved `accountRate` namespace; a trigger cycle |
+| opening an account            | missing `start_date` or property; unknown property or date; a schedule interval below 1; invalid `OpenParams::rules` |
+| live accounts                 | a value date that isn't the open day (`post`) or is outside the back-valuation window; postings not taken before `post_back_valued`, `apply_changes` or `save_state`; a state saved under another product, version, shape or incompatible rules |
+| account changes               | overlapping rule periods; unknown target rule or `accountRate` table; uncovered `accountRate` reader; trigger cycle or kind conflict; unsolvable loan batch |
 | forecasting                   | a formula fails on a date (`error calculating accrual on 2025-01-01: division by zero`); an external transaction of an unknown type; no rate tier for an amount |
-| solving                       | the product has no instalment; Brent's method finds no sign change        |
+| solving                       | the product has no instalment; no unfixed instalment on or before the maturity; Brent's method finds no sign change |
 | any runtime method            | the account belongs to another product, or must be reopened after loading |
 
 A failed forecast leaves the account part-way through; forecast it again after fixing the cause.
-A failed live call (`advance`, `post`, `post_back_valued`) leaves the account unchanged.
+A failed live call (`advance`, `post`, `post_back_valued`), `apply_changes` or `calculate_payment`
+leaves the account unchanged.

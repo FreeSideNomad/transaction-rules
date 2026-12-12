@@ -39,7 +39,7 @@ JSON product format ([sample](examples/products/mortgage.json)) and saving accou
   instalment adjusted so the balance ends at exactly zero.
 - **Exact arithmetic:** decimal throughout; every posting is rounded to the cent (banker's
   rounding) unless its transaction type keeps maximum precision.
-- **Tiered, value-dated rates and properties;** holiday calendars and business-day calculations.
+- **Tiered, value-dated rates, properties and account dates;** holiday calendars and business-day calculations.
 - **Extensible without forking:** register functions, variables, shared objects, per-account
   objects and rate-table methods on `AccountTypeRuntime::builder`.
 - **Checked up front:** unknown names and wrong argument counts in product formulas, and trigger
@@ -50,6 +50,12 @@ JSON product format ([sample](examples/products/mortgage.json)) and saving accou
   posting within a window (frozen types keep closed periods closed; differences come back as
   adjustment postings), and store compact versioned state. See the
   [guide](GUIDE.md#live-accounts).
+- **Account rules (0.3):** attach effective-dated rules per account — add, replace or suppress
+  schedules, scheduled transactions, triggers and rate tables (with `accountRate` for account-local
+  tables) — plus value-dated account dates, atomic change batches (`apply_changes`) with back-dated
+  recompute or forecast instalment re-solving (`calculate_payment_from`), `Pending` rule-version
+  checks (`terms_hash`), pre-deploy `check_rules` and cached rule compilation. See the
+  [guide](GUIDE.md#account-rules).
 
 ## Performance
 
