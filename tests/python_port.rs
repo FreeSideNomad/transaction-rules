@@ -169,7 +169,7 @@ mod test_loan_given {
         let start = d(2013, 3, 8);
         let mut params = loan_params(start, start + 25.years());
         params.properties.clear();
-        assert!(rt.open(params).is_err());
+        assert!(matches!(rt.open(params), Err(Error::InvalidParams(_))));
     }
 
     #[test]

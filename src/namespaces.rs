@@ -8,9 +8,10 @@
 //! | `account`     | positions, properties (`[date]` for value-dated), dates, `start_date` |
 //! | `accountType` | rate tables, with methods from a [`RateMethods`] registry         |
 use crate::account::AccountCore;
-use crate::model::{AccountType, RateType, err};
+use crate::error::Error;
+use crate::model::{AccountType, RateType};
 use safe_expr::{
-    Arity, Environment, Error, IndexReader, MethodCall, MethodRegistry, Namespace, ObjectNamespace,
+    Arity, Environment, IndexReader, MethodCall, MethodRegistry, Namespace, ObjectNamespace,
     Reader, Value,
 };
 use std::collections::{HashMap, HashSet};
@@ -24,19 +25,22 @@ pub(crate) type RateMethods = MethodRegistry<RateType>;
 pub(crate) fn standard_rate_methods() -> RateMethods {
     let mut m = RateMethods::new();
     m.register("get_rate", Arity::Exact(2), |r, a| {
-        Ok(Value::Num(r.get_rate(a[0].as_date()?, a[1].as_num()?)?))
+        let rate = r
+            .get_rate(a[0].as_date()?, a[1].as_num()?)
+            .map_err(Error::into_safe_expr)?;
+        Ok(Value::Num(rate))
     });
     m.register("get_fee", Arity::Exact(3), |r, a| {
-        Ok(Value::Num(r.get_fee(
-            a[0].as_date()?,
-            a[1].as_num()?,
-            a[2].as_num()?,
-        )?))
+        let fee = r
+            .get_fee(a[0].as_date()?, a[1].as_num()?, a[2].as_num()?)
+            .map_err(Error::into_safe_expr)?;
+        Ok(Value::Num(fee))
     });
     m.register("get_daily_fee", Arity::Exact(2), |r, a| {
-        Ok(Value::Num(
-            r.get_daily_fee(a[0].as_num()?, a[1].as_date()?)?,
-        ))
+        let fee = r
+            .get_daily_fee(a[0].as_num()?, a[1].as_date()?)
+            .map_err(Error::into_safe_expr)?;
+        Ok(Value::Num(fee))
     });
     m
 }
@@ -77,7 +81,9 @@ impl Namespace<AccountCore> for TransactionNamespace {
         match rest {
             ["amount"] => Some(Arc::new(|a: &AccountCore| match a.transaction_amount() {
                 Some(x) => Ok(Value::Num(x)),
-                None => err("transaction.amount is only available in triggered transactions"),
+                None => Err(safe_expr::Error::new(
+                    "transaction.amount is only available in triggered transactions",
+                )),
             })),
             _ => None,
         }
@@ -258,7 +264,7 @@ impl Namespace<AccountCore> for AccountRateNamespace {
             Arc::new(move |acc: &AccountCore, args: &[Value]| {
                 let date = acc.value_date();
                 let table = acc.plan.added_rate(&rate, date).ok_or_else(|| {
-                    Error::new(format!("no account rate table '{rate}' on {date}"))
+                    safe_expr::Error::new(format!("no account rate table '{rate}' on {date}"))
                 })?;
                 f(table, args)
             }),
@@ -293,7 +299,9 @@ impl ReservedRateRoot {
     }
 
     pub(crate) fn error() -> Error {
-        Error::new("the namespace root 'accountRate' is reserved for account rate tables")
+        Error::InvalidProduct(
+            "the namespace root 'accountRate' is reserved for account rate tables".into(),
+        )
     }
 }
 

@@ -51,12 +51,16 @@ fn rates_outside_the_tiers() {
         dec!(0),
         "negative balances earn nothing"
     );
+    let err = r.get_rate(day, dec!(5000.01)).unwrap_err();
+    assert!(matches!(err, Error::InvalidParams(_)));
     assert_eq!(
-        r.get_rate(day, dec!(5000.01)).unwrap_err().message(),
+        err.message(),
         "no rate tier for amount 5000.01 on 2025-03-01 in interest"
     );
+    let err = r.get_rate(d(2024, 12, 31), dec!(1)).unwrap_err();
+    assert!(matches!(err, Error::InvalidParams(_)));
     assert_eq!(
-        r.get_rate(d(2024, 12, 31), dec!(1)).unwrap_err().message(),
+        err.message(),
         "no rate tiers for 2024-12-31 in rate table interest"
     );
 }

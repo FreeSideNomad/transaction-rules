@@ -58,8 +58,10 @@ fn a_dated_series_must_cover_the_start_date() {
         d(2055, 1, 15),
     )])));
     params.properties[0].1 = dec!(1).into();
+    let err = rt.open(params).unwrap_err();
+    assert!(matches!(err, Error::InvalidParams(_)));
     assert_eq!(
-        rt.open(params).unwrap_err().message(),
+        err.message(),
         "date end_date has no value on the start date 2025-01-15"
     );
 }

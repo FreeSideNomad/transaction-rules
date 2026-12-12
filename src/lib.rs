@@ -82,6 +82,11 @@
 //! day-by-day live processing. Both dereference to [`AccountCore`] for read-only getters
 //! (`start_date()`, `positions()`, `transactions()`, ...) and shared runtime queries (`position`,
 //! `rules`, `resolved_on`, `evaluate`, `schedule`); every runtime method checks account ownership.
+//!
+//! Fallible operations return the crate-owned [`Error`] enum (with [`PendingStaleReason`] for
+//! stale [`Pending`] day-ends), so callers can match retryable or structured failures such as
+//! [`Error::StalePending`], [`Error::UntakenPostings`] and [`Error::OutsideBackValueWindow`]
+//! without parsing strings.
 #![warn(missing_docs)]
 
 #[doc = include_str!("../GUIDE.md")]
@@ -90,6 +95,7 @@ pub mod guide {}
 mod account;
 mod calendar;
 mod diff;
+mod error;
 mod expressions;
 mod forecast;
 mod live;
@@ -105,6 +111,7 @@ mod state;
 pub use account::{AccountCore, ForecastAccount, LiveAccount, OpenParams, PropertyValue};
 pub use calendar::{BusinessDayCalculation, Calendar, HolidayDate};
 pub use diff::{TransactionDifference, valuation_difference};
+pub use error::{Error, PendingStaleReason};
 pub use expressions::Expressions;
 pub use forecast::group_by_date;
 pub use live::{Pending, PostOutcome};
@@ -125,5 +132,5 @@ pub use state::AccountState;
 
 /// Re-exported so applications need only this crate for registrations.
 pub use safe_expr::{
-    Arity, Date, Environment, Error, MethodRegistry, Namespace, ObjectNamespace, Value, jiff,
+    self, Arity, Date, Environment, MethodRegistry, Namespace, ObjectNamespace, Value, jiff,
 };

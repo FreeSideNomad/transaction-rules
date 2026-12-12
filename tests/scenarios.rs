@@ -117,14 +117,18 @@ fn a_transaction_type_can_trigger_several_others() {
 fn a_trigger_cycle_is_rejected_when_the_runtime_is_built() {
     let mut p = deposit_product();
     p.add_trigger_transaction("tax_fee", "tax", "fee", "1");
+    let e = AccountTypeRuntime::new(p).unwrap_err();
+    assert!(matches!(e, Error::InvalidProduct(_)));
     assert_eq!(
-        AccountTypeRuntime::new(p).unwrap_err().message(),
+        e.message(),
         "triggered transactions form a cycle: fee -> tax -> fee"
     );
     let mut p = deposit_product();
     p.add_trigger_transaction("bonus_bonus", "bonus", "bonus", "1");
+    let e = AccountTypeRuntime::new(p).unwrap_err();
+    assert!(matches!(e, Error::InvalidProduct(_)));
     assert_eq!(
-        AccountTypeRuntime::new(p).unwrap_err().message(),
+        e.message(),
         "triggered transactions form a cycle: bonus -> bonus"
     );
 }
@@ -161,12 +165,11 @@ fn an_external_transaction_of_an_unknown_type_is_an_error() {
         amount: dec!(1),
         value_date: d(2025, 1, 5),
     }]);
-    assert_eq!(
-        rt.forecast_with_external(&mut acc, d(2025, 1, 10), &external)
-            .unwrap_err()
-            .message(),
-        "unknown transaction type 'withdrawal'"
-    );
+    let e = rt
+        .forecast_with_external(&mut acc, d(2025, 1, 10), &external)
+        .unwrap_err();
+    assert!(matches!(e, Error::InvalidParams(_)));
+    assert_eq!(e.message(), "unknown transaction type 'withdrawal'");
 }
 
 #[test]
@@ -175,7 +178,9 @@ fn open_checks_its_parameters() {
     let open = |f: &dyn Fn(&mut OpenParams)| {
         let mut p = params(dec!(0));
         f(&mut p);
-        rt.open(p).unwrap_err().message().to_string()
+        let e = rt.open(p).unwrap_err();
+        assert!(matches!(e, Error::InvalidParams(_)));
+        e.message().to_string()
     };
     assert_eq!(open(&|p| p.start_date = None), "start_date is required");
     assert_eq!(
@@ -197,8 +202,10 @@ fn a_schedule_that_does_not_move_forward_is_rejected_at_open() {
     let mut p = deposit_product();
     p.schedule_types[0].interval_expression = "0".into();
     let rt = AccountTypeRuntime::new(p).unwrap();
+    let e = rt.open(params(dec!(0))).unwrap_err();
+    assert!(matches!(e, Error::InvalidParams(_)));
     assert_eq!(
-        rt.open(params(dec!(0))).unwrap_err().message(),
+        e.message(),
         "schedule 'daily' interval must be at least 1, got 0"
     );
 }
@@ -209,8 +216,10 @@ fn errors_in_scheduled_amounts_name_the_transaction_and_date() {
     p.scheduled_transactions[0].amount_expression = "account.balance / 0".into();
     let rt = AccountTypeRuntime::new(p).unwrap();
     let mut acc = rt.open(params(dec!(0))).unwrap();
+    let e = rt.forecast(&mut acc, d(2025, 1, 2)).unwrap_err();
+    assert!(matches!(e, Error::Formula(_)));
     assert_eq!(
-        rt.forecast(&mut acc, d(2025, 1, 2)).unwrap_err().message(),
+        e.message(),
         "error calculating accrual on 2025-01-01: division by zero"
     );
 }
@@ -230,12 +239,9 @@ fn a_per_account_object_can_be_replaced() {
         .unwrap();
     let mut acc = rt.open(params(dec!(0))).unwrap();
     let day = d(2025, 1, 1);
-    assert_eq!(
-        rt.evaluate(&acc, "promotion.bonus", day)
-            .unwrap_err()
-            .message(),
-        "no 'promotion' object is available here"
-    );
+    let e = rt.evaluate(&acc, "promotion.bonus", day).unwrap_err();
+    assert!(matches!(e, Error::Formula(_)));
+    assert_eq!(e.message(), "no 'promotion' object is available here");
     acc.insert_extension(Promotion { bonus: dec!(5) });
     acc.insert_extension(Promotion { bonus: dec!(7) });
     assert_eq!(acc.extension::<Promotion>().unwrap().bonus, dec!(7));

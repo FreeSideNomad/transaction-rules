@@ -1,9 +1,10 @@
 //! A product's expressions, compiled once with safe-expr.
 use crate::account::AccountCore;
+use crate::error::Error;
 use crate::model::AccountType;
 use crate::plan::Expr;
 use rust_decimal::Decimal;
-use safe_expr::{Environment, Error, Program, ProgramCache, Value};
+use safe_expr::{Environment, Program, ProgramCache, Value};
 use std::collections::HashMap;
 use std::str::FromStr;
 use std::sync::{Arc, RwLock};
@@ -38,9 +39,9 @@ impl Expressions {
             if ids.contains_key(src) {
                 continue; // identical source compiles once
             }
-            let p = env
-                .compile(src)
-                .map_err(|e| Error::new(format!("in expression `{src}`: {e}")))?;
+            let p = env.compile(src).map_err(|e| {
+                Error::Formula(safe_expr::Error::new(format!("in expression `{src}`: {e}")))
+            })?;
             ids.insert(src.to_string(), programs.len());
             programs.push(p);
         }
@@ -64,12 +65,12 @@ impl Expressions {
     /// Evaluate the product expression `id` against `account`.
     #[inline]
     pub fn eval(&self, id: usize, account: &AccountCore) -> Result<Value, Error> {
-        self.programs[id].eval(account)
+        Ok(self.programs[id].eval(account)?)
     }
 
     /// Evaluate an ad-hoc expression against the account's current frame (compiled once, cached).
     pub fn evaluate(&self, src: &str, account: &AccountCore) -> Result<Value, Error> {
-        self.adhoc.get_or_compile(src, &self.env)?.eval(account)
+        Ok(self.adhoc.get_or_compile(src, &self.env)?.eval(account)?)
     }
 }
 
@@ -123,8 +124,9 @@ impl AccountExpressions {
         env: &Environment<AccountCore>,
         src: &str,
     ) -> Result<Program<AccountCore>, Error> {
-        env.compile(src)
-            .map_err(|e| Error::new(format!("in expression `{src}`: {e}")))
+        env.compile(src).map_err(|e| {
+            Error::Formula(safe_expr::Error::new(format!("in expression `{src}`: {e}")))
+        })
     }
 }
 

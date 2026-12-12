@@ -1,13 +1,9 @@
 //! Product configuration types, rate tables, transaction data and product validation.
+use crate::error::Error;
 use jiff::civil::Date;
 use rust_decimal::Decimal;
-use safe_expr::Error;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-
-pub(crate) fn err<T>(msg: impl Into<String>) -> Result<T, Error> {
-    Err(Error::new(msg.into()))
-}
 
 // ---- configuration (mirrors accounts.metadata) ----------------------------------
 
@@ -129,7 +125,7 @@ impl RateType {
             .next_back()
             .map(|(_, t)| t.as_slice())
             .ok_or_else(|| {
-                Error::new(format!(
+                Error::InvalidParams(format!(
                     "no rate tiers for {value_date} in rate table {}",
                     self.name
                 ))
@@ -145,10 +141,10 @@ impl RateType {
         {
             Some(t) => Ok(t.rate),
             None if amount < Decimal::ZERO => Ok(Decimal::ZERO),
-            None => err(format!(
+            None => Err(Error::InvalidParams(format!(
                 "no rate tier for amount {amount} on {value_date} in {}",
                 self.name
-            )),
+            ))),
         }
     }
 
@@ -422,7 +418,14 @@ pub(crate) fn index_of(names: &[String], name: &str, what: &str) -> Result<usize
     names
         .iter()
         .position(|n| n == name)
-        .ok_or_else(|| Error::new(format!("unknown {what} '{name}'")))
+        .ok_or_else(|| Error::InvalidParams(format!("unknown {what} '{name}'")))
+}
+
+pub(crate) fn product_index_of(names: &[String], name: &str, what: &str) -> Result<usize, Error> {
+    names
+        .iter()
+        .position(|n| n == name)
+        .ok_or_else(|| Error::InvalidProduct(format!("unknown {what} '{name}'")))
 }
 
 /// Builder methods.
@@ -550,13 +553,25 @@ impl AccountType {
         self.transaction_types
             .iter()
             .position(|t| t.name == name)
-            .ok_or_else(|| Error::new(format!("unknown transaction type '{name}'")))
+            .ok_or_else(|| Error::InvalidParams(format!("unknown transaction type '{name}'")))
+    }
+    pub(crate) fn product_transaction_type(&self, name: &str) -> Result<usize, Error> {
+        self.transaction_types
+            .iter()
+            .position(|t| t.name == name)
+            .ok_or_else(|| Error::InvalidProduct(format!("unknown transaction type '{name}'")))
     }
     pub(crate) fn schedule_type(&self, name: &str) -> Result<usize, Error> {
         self.schedule_types
             .iter()
             .position(|t| t.name == name)
-            .ok_or_else(|| Error::new(format!("unknown schedule '{name}'")))
+            .ok_or_else(|| Error::InvalidParams(format!("unknown schedule '{name}'")))
+    }
+    pub(crate) fn product_schedule_type(&self, name: &str) -> Result<usize, Error> {
+        self.schedule_types
+            .iter()
+            .position(|t| t.name == name)
+            .ok_or_else(|| Error::InvalidProduct(format!("unknown schedule '{name}'")))
     }
 }
 
@@ -605,9 +620,9 @@ pub(crate) fn check_business_day_adjustment(
     adjustment: BusinessDayAdjustment,
 ) -> Result<(), Error> {
     if adjustment != BusinessDayAdjustment::NoAdjustment {
-        return err(format!(
+        return Err(Error::InvalidParams(format!(
             "schedule '{schedule}' uses unsupported business-day adjustment {adjustment:?}; only NoAdjustment is supported"
-        ));
+        )));
     }
     Ok(())
 }
@@ -615,7 +630,12 @@ pub(crate) fn check_business_day_adjustment(
 /// Reject product schedules with unsupported business-day adjustments.
 pub(crate) fn check_schedule_adjustments(p: &AccountType) -> Result<(), Error> {
     for s in &p.schedule_types {
-        check_business_day_adjustment(&s.name, s.business_day_adjustment)?;
+        if s.business_day_adjustment != BusinessDayAdjustment::NoAdjustment {
+            return Err(Error::InvalidProduct(format!(
+                "schedule '{}' uses unsupported business-day adjustment {:?}; only NoAdjustment is supported",
+                s.name, s.business_day_adjustment
+            )));
+        }
     }
     Ok(())
 }
@@ -626,7 +646,9 @@ pub(crate) fn check_names(p: &AccountType) -> Result<(), Error> {
         let mut seen = std::collections::HashSet::new();
         for name in names {
             if !seen.insert(name) {
-                return err(format!("two {kind} are named '{name}'"));
+                return Err(Error::InvalidProduct(format!(
+                    "two {kind} are named '{name}'"
+                )));
             }
         }
         Ok(())
@@ -653,10 +675,10 @@ pub(crate) fn check_trigger_cycles(p: &AccountType) -> Result<(), Error> {
         if let Some(i) = path.iter().position(|x| *x == t) {
             let mut cycle = path[i..].to_vec();
             cycle.push(t);
-            return err(format!(
+            return Err(Error::InvalidProduct(format!(
                 "triggered transactions form a cycle: {}",
                 cycle.join(" -> ")
-            ));
+            )));
         }
         path.push(t);
         for g in p.triggered_transactions.iter().filter(|g| g.trigger == t) {
@@ -677,10 +699,10 @@ pub(crate) fn check_trigger_cycles(p: &AccountType) -> Result<(), Error> {
 pub(crate) fn check_kinds(p: &AccountType) -> Result<(), Error> {
     for t in &p.transaction_types {
         if t.frozen && t.internal {
-            return err(format!(
+            return Err(Error::InvalidProduct(format!(
                 "transaction type '{}' cannot be both frozen and internal",
                 t.name
-            ));
+            )));
         }
     }
     for t in p.transaction_types.iter().filter(|t| t.frozen) {
@@ -690,10 +712,10 @@ pub(crate) fn check_kinds(p: &AccountType) -> Result<(), Error> {
             .filter(|s| s.transaction_type == t.name)
             .count();
         if n > 1 {
-            return err(format!(
+            return Err(Error::InvalidProduct(format!(
                 "frozen type '{}' is scheduled {n} times; a frozen type may be scheduled at most once",
                 t.name
-            ));
+            )));
         }
     }
     let kind = |name: &str| {
@@ -707,22 +729,22 @@ pub(crate) fn check_kinds(p: &AccountType) -> Result<(), Error> {
             continue; // unknown names are reported when the plan is built
         };
         if tf && !gf {
-            return err(format!(
+            return Err(Error::InvalidProduct(format!(
                 "frozen type '{}' may trigger only frozen types; it triggers '{}'",
                 g.trigger, g.generated
-            ));
+            )));
         }
         if gf && !tf {
-            return err(format!(
+            return Err(Error::InvalidProduct(format!(
                 "frozen type '{}' may be triggered only by frozen types; '{}' triggers it",
                 g.generated, g.trigger
-            ));
+            )));
         }
         if ti && !gi {
-            return err(format!(
+            return Err(Error::InvalidProduct(format!(
                 "internal type '{}' may trigger only internal types; it triggers '{}'",
                 g.trigger, g.generated
-            ));
+            )));
         }
     }
     Ok(())

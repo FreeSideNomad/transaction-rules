@@ -188,10 +188,12 @@ fn rate_attach_checks() {
         None,
         RuleAction::Replace(rate("interest", &[(dec!(0), dec!(50000), dec!(0.07))])),
     );
+    let err = rt
+        .apply_changes(&mut acc, &[AccountChange::Attach(short)], &[])
+        .unwrap_err();
+    assert!(matches!(err, Error::InvalidRule(_)));
     assert_eq!(
-        rt.apply_changes(&mut acc, &[AccountChange::Attach(short)], &[])
-            .unwrap_err()
-            .message(),
+        err.message(),
         "rule s: rate table 'interest' reaches 50000 but must reach at least 1000000000000"
     );
 
@@ -200,6 +202,7 @@ fn rate_attach_checks() {
     let unknown = rt
         .apply_changes(&mut acc, &[AccountChange::Attach(reader.clone())], &[])
         .unwrap_err();
+    assert!(matches!(unknown, Error::InvalidRule(_)));
     assert!(unknown.message().starts_with("rule b:"));
     assert!(
         unknown
@@ -208,17 +211,19 @@ fn rate_attach_checks() {
     );
 
     let bonus = bonus_rule(start);
-    assert_eq!(
-        rt.apply_changes(
+    let err = rt
+        .apply_changes(
             &mut acc,
             &[
                 AccountChange::Attach(bonus.clone()),
-                AccountChange::Attach(reader)
+                AccountChange::Attach(reader),
             ],
             &[],
         )
-        .unwrap_err()
-        .message(),
+        .unwrap_err();
+    assert!(matches!(err, Error::InvalidRule(_)));
+    assert_eq!(
+        err.message(),
         "rule b: account rate table 'bonus' does not cover the rule's effective period"
     );
 
@@ -229,8 +234,8 @@ fn rate_attach_checks() {
         &[],
     )
     .unwrap();
-    assert_eq!(
-        rt.apply_changes(
+    let err = rt
+        .apply_changes(
             &mut acc,
             &[AccountChange::Close {
                 id: "t".into(),
@@ -238,8 +243,10 @@ fn rate_attach_checks() {
             }],
             &[],
         )
-        .unwrap_err()
-        .message(),
+        .unwrap_err();
+    assert!(matches!(err, Error::InvalidRule(_)));
+    assert_eq!(
+        err.message(),
         "rule b2: account rate table 'bonus' does not cover the rule's effective period"
     );
 }

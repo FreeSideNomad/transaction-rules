@@ -335,14 +335,14 @@ fn a_failed_batch_leaves_the_account_byte_identical() {
         None,
         suppress(RuleKind::ScheduledTransaction, "monthly_fee"),
     );
-    assert!(
+    assert!(matches!(
         rt.apply_changes(
             &mut acc,
             &[AccountChange::Attach(ok), AccountChange::Attach(bad)],
             &[]
-        )
-        .is_err()
-    );
+        ),
+        Err(Error::InvalidRule(_))
+    ));
     assert_eq!(
         serde_json::to_string(&rt.save_state(&acc).unwrap()).unwrap(),
         before
@@ -390,8 +390,15 @@ fn back_dated_change_outside_the_window_is_refused() {
         .apply_changes(&mut acc, &[AccountChange::Attach(w)], &[])
         .unwrap_err();
     assert_eq!(
+        e,
+        Error::OutsideBackValueWindow {
+            value_date: d(2027, 1, 2),
+            earliest: d(2027, 2, 3),
+        }
+    );
+    assert_eq!(
         e.message(),
-        "value date 2027-01-02 is more than 40 days before the open day 2027-03-15"
+        "value date 2027-01-02 is before the earliest back-valuation date 2027-02-03"
     );
 }
 
@@ -514,10 +521,8 @@ fn untaken_postings_block_forward_changes() {
     let err = rt
         .apply_changes(&mut acc, &[AccountChange::Attach(waiver)], &[])
         .unwrap_err();
-    assert_eq!(
-        err.message(),
-        "take the postings of earlier calls before apply_changes"
-    );
+    assert_eq!(err, Error::UntakenPostings);
+    assert_eq!(err.message(), "take the postings of earlier calls first");
     assert!(rt.rules(&acc).is_empty());
     assert_eq!(
         by_type(&rt, &rt.take_postings(&mut acc), "deposit"),
@@ -550,6 +555,7 @@ fn a_replay_formula_error_leaves_the_account_unchanged() {
             &since(&stored, from),
         )
         .unwrap_err();
+    assert!(matches!(err, Error::Formula(_)));
     assert!(
         err.message()
             .contains("error calculating monthly_fee on 2027-01-31")
@@ -571,8 +577,16 @@ fn a_forward_change_makes_pending_stale() {
     );
     rt.apply_changes(&mut acc, &[AccountChange::Attach(waiver)], &[])
         .unwrap();
+    let err = rt.roll(&mut acc, &pending).unwrap_err();
     assert_eq!(
-        rt.roll(&mut acc, &pending).unwrap_err().message(),
+        err,
+        Error::StalePending {
+            day: d(2027, 1, 30),
+            reason: PendingStaleReason::TermsChanged,
+        }
+    );
+    assert_eq!(
+        err.message(),
         "the pending day-end for 2027-01-30 was computed under other account rules"
     );
     let fresh = rt.pending(&acc).unwrap();
@@ -638,16 +652,16 @@ fn a_product_that_removes_a_targeted_rule_fails_to_load_the_account() {
     product.add_scheduled_transaction("extra", "daily", Timing::EndOfDay, "monthly_fee", "0");
     let changed = AccountTypeRuntime::new(product).unwrap();
     let expected = "rule w: the product has no scheduled transaction 'monthly_fee'";
-    assert_eq!(
-        changed.check_rules(&state.rules).unwrap_err().message(),
-        expected
-    );
-    assert_eq!(changed.load_state(state).unwrap_err().message(), expected);
+    let err = changed.check_rules(&state.rules).unwrap_err();
+    assert!(matches!(err, Error::InvalidRule(_)));
+    assert_eq!(err.message(), expected);
+    let err = changed.load_state(state).unwrap_err();
+    assert!(matches!(err, Error::InvalidRule(_)));
+    assert_eq!(err.message(), expected);
     let stored_account = serde_json::from_str(&serde_json::to_string(&acc).unwrap()).unwrap();
-    assert_eq!(
-        changed.reopen(stored_account).unwrap_err().message(),
-        expected
-    );
+    let err = changed.reopen(stored_account).unwrap_err();
+    assert!(matches!(err, Error::InvalidRule(_)));
+    assert_eq!(err.message(), expected);
 }
 
 #[test]
@@ -723,12 +737,15 @@ fn restored_dated_dates_rebuild_segments_without_changing_supplied_schedules() {
         )
         .unwrap();
         let mut loaded = rt.load_state(rt.save_state(&acc).unwrap()).unwrap();
-        assert!(
-            rt.roll(&mut loaded, &pending)
-                .unwrap_err()
-                .message()
-                .contains("other account rules")
+        let err = rt.roll(&mut loaded, &pending).unwrap_err();
+        assert_eq!(
+            err,
+            Error::StalePending {
+                day: start,
+                reason: PendingStaleReason::TermsChanged,
+            }
         );
+        assert!(err.message().contains("other account rules"));
         rt.advance(&mut loaded, d(2027, 3, 1)).unwrap();
         let expected = if supply_schedule {
             vec![
@@ -798,12 +815,15 @@ fn terms_hash_normalises_decimals_and_ignores_recorded_on() {
         .unwrap()
         .insert(from, dec!(0.02));
     let mut loaded = rt.load_state(state).unwrap();
-    assert!(
-        rt.roll(&mut loaded, &pending)
-            .unwrap_err()
-            .message()
-            .contains("other account rules")
+    let err = rt.roll(&mut loaded, &pending).unwrap_err();
+    assert_eq!(
+        err,
+        Error::StalePending {
+            day: start,
+            reason: PendingStaleReason::TermsChanged,
+        }
     );
+    assert!(err.message().contains("other account rules"));
 }
 
 #[test]
@@ -825,7 +845,7 @@ fn pending_is_refused_after_every_change_kind_and_kept_after_failed_batch() {
 
     // Failed batch must leave cached terms_hash untouched so earlier Pending still rolls.
     let before_fail = rt.pending(&acc).unwrap();
-    assert!(
+    assert!(matches!(
         rt.apply_changes(
             &mut acc,
             &[
@@ -841,9 +861,9 @@ fn pending_is_refused_after_every_change_kind_and_kept_after_failed_batch() {
                 },
             ],
             &[],
-        )
-        .is_err()
-    );
+        ),
+        Err(Error::InvalidRule(_))
+    ));
     let mut probe = acc.clone();
     rt.roll(&mut probe, &before_fail).unwrap();
 
@@ -873,12 +893,15 @@ fn pending_is_refused_after_every_change_kind_and_kept_after_failed_batch() {
     for change in changes {
         let stale = rt.pending(&acc).unwrap();
         rt.apply_changes(&mut acc, &[change], &[]).unwrap();
-        assert!(
-            rt.roll(&mut acc, &stale)
-                .unwrap_err()
-                .message()
-                .contains("other account rules")
+        let err = rt.roll(&mut acc, &stale).unwrap_err();
+        assert_eq!(
+            err,
+            Error::StalePending {
+                day: start,
+                reason: PendingStaleReason::TermsChanged,
+            }
         );
+        assert!(err.message().contains("other account rules"));
     }
     let fresh = rt.pending(&acc).unwrap();
     rt.roll(&mut acc, &fresh).unwrap();

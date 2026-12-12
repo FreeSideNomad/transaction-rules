@@ -31,6 +31,7 @@ fn duplicate_names_are_refused_per_kind() {
     p.add_scheduled_transaction("x", "monthly", Timing::EndOfDay, "fee", "5");
     p.add_scheduled_transaction("x", "monthly", Timing::EndOfDay, "tax", "1");
     let e = AccountTypeRuntime::new(p).unwrap_err();
+    assert!(matches!(e, Error::InvalidProduct(_)));
     assert_eq!(e.message(), "two scheduled transactions are named 'x'");
 
     let mut p = base();
@@ -41,26 +42,23 @@ fn duplicate_names_are_refused_per_kind() {
         "1",
         "account.start_date",
     ));
-    assert_eq!(
-        AccountTypeRuntime::new(p).unwrap_err().message(),
-        "two schedules are named 'monthly'"
-    );
+    let e = AccountTypeRuntime::new(p).unwrap_err();
+    assert!(matches!(e, Error::InvalidProduct(_)));
+    assert_eq!(e.message(), "two schedules are named 'monthly'");
 
     let mut p = base();
     p.add_trigger_transaction("t", "fee", "tax", "1");
     p.add_trigger_transaction("t", "tax", "fee", "1");
-    assert_eq!(
-        AccountTypeRuntime::new(p).unwrap_err().message(),
-        "two triggered transactions are named 't'"
-    );
+    let e = AccountTypeRuntime::new(p).unwrap_err();
+    assert!(matches!(e, Error::InvalidProduct(_)));
+    assert_eq!(e.message(), "two triggered transactions are named 't'");
 
     let mut p = base();
     p.add_rate_type("interest");
     p.add_rate_type("interest");
-    assert_eq!(
-        AccountTypeRuntime::new(p).unwrap_err().message(),
-        "two rate tables are named 'interest'"
-    );
+    let e = AccountTypeRuntime::new(p).unwrap_err();
+    assert!(matches!(e, Error::InvalidProduct(_)));
+    assert_eq!(e.message(), "two rate tables are named 'interest'");
 
     // The same name in different kinds is fine.
     let mut p = base();

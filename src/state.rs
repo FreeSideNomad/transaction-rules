@@ -1,12 +1,12 @@
 //! Compact account state for storage (E16).
 use crate::account::{AccountCore, LiveAccount};
-use crate::model::{AccountType, BusinessDayAdjustment, EndType, Frequency, Timing, err};
+use crate::error::Error;
+use crate::model::{AccountType, BusinessDayAdjustment, EndType, Frequency, Timing};
 use crate::plan::Plan;
 use crate::rules::{AccountRule, RuleAction, RuleBody, RuleKind};
 use crate::schedule::Schedule;
 use jiff::civil::Date;
 use rust_decimal::Decimal;
-use safe_expr::Error;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -309,7 +309,7 @@ pub(crate) fn save(
     acc: &LiveAccount,
 ) -> Result<AccountState, Error> {
     if !acc.core.transactions.is_empty() {
-        return err("take the untaken postings before saving the state");
+        return Err(Error::UntakenPostings);
     }
     Ok(AccountState {
         product: p.name.clone(),
@@ -341,26 +341,28 @@ pub(crate) fn load(
     s: AccountState,
 ) -> Result<LiveAccount, Error> {
     if p.instalment.is_some() {
-        return err("live accounts do not support instalments");
+        return Err(Error::InvalidProduct(
+            "live accounts do not support instalments".into(),
+        ));
     }
     if s.product != p.name {
-        return err(format!(
+        return Err(Error::AccountMismatch(format!(
             "state belongs to product '{}', not '{}'",
             s.product, p.name
-        ));
+        )));
     }
     if !p.compatible_versions.contains(&s.version) {
         if s.version != p.version {
-            return err(format!(
+            return Err(Error::AccountMismatch(format!(
                 "state was saved under version {} of product '{}'; version {} does not declare it compatible",
                 s.version, p.name, p.version
-            ));
+            )));
         }
         if s.shape != shape_hash {
-            return err(format!(
+            return Err(Error::AccountMismatch(format!(
                 "state's product shape differs from product '{}' version {}",
                 p.name, p.version
-            ));
+            )));
         }
     }
     let lengths = [
@@ -375,25 +377,25 @@ pub(crate) fn load(
         (s.schedules.len(), p.schedule_types.len(), "schedules"),
     ];
     if let Some((has, wants, what)) = lengths.into_iter().find(|(a, b, _)| a != b) {
-        return err(format!(
+        return Err(Error::AccountMismatch(format!(
             "state has {has} {what} but product '{}' has {wants}",
             p.name
-        ));
+        )));
     }
     if let Some((d, _)) = s
         .snapshots
         .iter()
         .find(|(_, v)| v.len() != p.positions.len())
     {
-        return err(format!(
+        return Err(Error::AccountMismatch(format!(
             "state's snapshot for {d} has the wrong number of positions"
-        ));
+        )));
     }
     if s.open_day < s.start_date {
-        return err(format!(
+        return Err(Error::InvalidParams(format!(
             "state's open day {} is before its start date {}",
             s.open_day, s.start_date
-        ));
+        )));
     }
     Ok(LiveAccount::from_state(p, plan, s))
 }

@@ -22,6 +22,13 @@ fn a_0_2_pending_is_refused_once() {
     assert_eq!(old.terms_hash, 0);
     let err = rt.roll(&mut acc, &old).unwrap_err();
     assert_eq!(
+        err,
+        Error::StalePending {
+            day: d(2027, 1, 5),
+            reason: PendingStaleReason::TermsChanged,
+        }
+    );
+    assert_eq!(
         err.message(),
         "the pending day-end for 2027-01-05 was computed under other account rules"
     );
@@ -79,7 +86,13 @@ fn a_0_2_serialised_live_account_reopens_with_valid_terms_hash() {
         serde_json::from_str(include_str!("fixtures/0.2/account_state.json")).unwrap();
     let loaded = rt.load_state(state).unwrap();
     let old: Pending = serde_json::from_str(include_str!("fixtures/0.2/pending.json")).unwrap();
-    assert!(rt.roll(&mut reopened, &old).is_err());
+    assert_eq!(
+        rt.roll(&mut reopened, &old).unwrap_err(),
+        Error::StalePending {
+            day: d(2027, 1, 5),
+            reason: PendingStaleReason::TermsChanged,
+        }
+    );
     let from_reopened = rt.pending(&reopened).unwrap();
     let from_loaded = rt.pending(&loaded).unwrap();
     assert_ne!(from_reopened.terms_hash, 0);
@@ -127,19 +140,18 @@ fn reopen_live_checks_product_instalments_snapshots_and_open_day() {
     let mut as_mortgage = raw_json.clone();
     as_mortgage["product"] = serde_json::json!("mortgage");
     let raw_mortgage: LiveAccount = serde_json::from_value(as_mortgage).unwrap();
-    assert_eq!(
-        mortgage_rt.reopen_live(raw_mortgage).unwrap_err().message(),
-        "live accounts do not support instalments"
-    );
+    let err = mortgage_rt.reopen_live(raw_mortgage).unwrap_err();
+    assert!(matches!(err, Error::InvalidProduct(_)));
+    assert_eq!(err.message(), "live accounts do not support instalments");
 
     // Rejects a snapshot with the wrong number of positions.
     let mut bad_snap = raw_json.clone();
     bad_snap["snapshots"][0][1] = serde_json::json!(["0"]);
     let raw_snap: LiveAccount = serde_json::from_value(bad_snap).unwrap();
+    let err = rt.reopen_live(raw_snap).unwrap_err();
+    assert!(matches!(err, Error::AccountMismatch(_)));
     assert!(
-        rt.reopen_live(raw_snap)
-            .unwrap_err()
-            .message()
+        err.message()
             .contains("snapshot for 2027-01-01 has the wrong number of positions")
     );
 
@@ -147,8 +159,10 @@ fn reopen_live_checks_product_instalments_snapshots_and_open_day() {
     let mut bad_day = raw_json;
     bad_day["open_day"] = serde_json::json!("2026-12-31");
     let raw_day: LiveAccount = serde_json::from_value(bad_day).unwrap();
+    let err = rt.reopen_live(raw_day).unwrap_err();
+    assert!(matches!(err, Error::InvalidParams(_)));
     assert_eq!(
-        rt.reopen_live(raw_day).unwrap_err().message(),
+        err.message(),
         "account's open day 2026-12-31 is before its start date 2027-01-01"
     );
 }

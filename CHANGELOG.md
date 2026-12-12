@@ -40,6 +40,15 @@ Account-level rules, value-dated account dates, atomic change batches and instal
 
 Breaking:
 
+- `Error` is now a crate-owned `#[non_exhaustive]` enum (`Display`, `std::error::Error`,
+  `From<safe_expr::Error>`, `Error::message`) replacing `pub use safe_expr::Error`, with variants
+  `Formula(safe_expr::Error)`, `InvalidProduct(String)`, `InvalidParams(String)`,
+  `InvalidRule(String)`, `AccountMismatch(String)`,
+  `StalePending { day: Date, reason: PendingStaleReason }` (`DayMismatch`, `TermsChanged`,
+  `ProductChanged`, `AccountChanged`, `ShapeMismatch`), `UntakenPostings`,
+  `OutsideBackValueWindow { value_date: Date, earliest: Date }`, `UnsolvablePayment(String)` and
+  `Arithmetic(String)`. `safe_expr` is re-exported for callers implementing custom `Namespace` /
+  `ObjectNamespace` registrations.
 - `Account` is split into `ForecastAccount` (`open`, `reopen`, `forecast`,
   `forecast_with_external`, `calculate_payment`, `calculate_payment_from`, `instalments`,
   `apply_calculated_instalment`, `schedule_dates`, `apply_changes`) and `LiveAccount` (`open_live`,

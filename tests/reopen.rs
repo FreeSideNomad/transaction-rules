@@ -15,30 +15,16 @@ fn a_loaded_account_must_be_reopened_before_it_is_forecast_or_solved() {
     let rt = AccountTypeRuntime::new(mortgage::product()).unwrap();
     let mut loaded = round_trip(&rt.open(mortgage::params()).unwrap());
     let msg = "account must be reopened with AccountTypeRuntime::reopen after loading";
-    assert_eq!(
-        rt.forecast(&mut loaded, mortgage::END)
-            .unwrap_err()
-            .message(),
-        msg
-    );
-    assert_eq!(
-        rt.calculate_payment(&mut loaded, true)
-            .unwrap_err()
-            .message(),
-        msg
-    );
-    assert_eq!(
-        rt.schedule_dates(&loaded, "redemption")
-            .unwrap_err()
-            .message(),
-        msg
-    );
-    assert_eq!(
+    for err in [
+        rt.forecast(&mut loaded, mortgage::END).unwrap_err(),
+        rt.calculate_payment(&mut loaded, true).unwrap_err(),
+        rt.schedule_dates(&loaded, "redemption").unwrap_err(),
         rt.apply_calculated_instalment(&mut loaded, dec!(2761.69))
-            .unwrap_err()
-            .message(),
-        msg
-    );
+            .unwrap_err(),
+    ] {
+        assert!(matches!(err, Error::AccountMismatch(_)));
+        assert_eq!(err.message(), msg);
+    }
 }
 
 #[test]
@@ -80,39 +66,19 @@ fn an_account_cannot_be_used_with_another_products_runtime() {
     assert_eq!(acc.product(), "mortgage");
 
     let msg = "account was opened with product 'mortgage', not 'Loan'";
-    assert_eq!(
-        loan_rt
-            .forecast(&mut acc, mortgage::END)
-            .unwrap_err()
-            .message(),
-        msg
-    );
-    assert_eq!(
-        loan_rt
-            .calculate_payment(&mut acc, false)
-            .unwrap_err()
-            .message(),
-        msg
-    );
-    assert_eq!(
-        loan_rt.position(&acc, "principal").unwrap_err().message(),
-        msg
-    );
-    assert_eq!(
-        loan_rt
-            .evaluate(&acc, "1", mortgage::END)
-            .unwrap_err()
-            .message(),
-        msg
-    );
-    assert_eq!(
+    for err in [
+        loan_rt.forecast(&mut acc, mortgage::END).unwrap_err(),
+        loan_rt.calculate_payment(&mut acc, false).unwrap_err(),
+        loan_rt.position(&acc, "principal").unwrap_err(),
+        loan_rt.evaluate(&acc, "1", mortgage::END).unwrap_err(),
         loan_rt
             .apply_calculated_instalment(&mut acc, dec!(2761.69))
-            .unwrap_err()
-            .message(),
-        msg
-    );
-    assert_eq!(loan_rt.reopen(acc).unwrap_err().message(), msg);
+            .unwrap_err(),
+        loan_rt.reopen(acc).unwrap_err(),
+    ] {
+        assert!(matches!(err, Error::AccountMismatch(_)));
+        assert_eq!(err.message(), msg);
+    }
 }
 
 #[test]
@@ -122,8 +88,10 @@ fn an_account_cannot_be_reopened_after_its_product_changed_shape() {
     let mut changed = mortgage::product();
     changed.add_position_type("fees");
     let changed_rt = AccountTypeRuntime::new(changed).unwrap();
+    let err = changed_rt.reopen(loaded).unwrap_err();
+    assert!(matches!(err, Error::AccountMismatch(_)));
     assert_eq!(
-        changed_rt.reopen(loaded).unwrap_err().message(),
+        err.message(),
         "account has 3 positions but product 'mortgage' has 4; it was opened with a different version of the product"
     );
 }

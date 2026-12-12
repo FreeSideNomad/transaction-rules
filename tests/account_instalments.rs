@@ -94,10 +94,10 @@ fn calculate_payment_from_failure_leaves_the_account_unchanged() {
     let rt = rt();
     let mut acc = open(&rt);
     let before = serde_json::to_string(&acc).unwrap();
-    assert!(
-        rt.calculate_payment_from(&mut acc, d(2055, 2, 1), true)
-            .is_err()
-    );
+    assert!(matches!(
+        rt.calculate_payment_from(&mut acc, d(2055, 2, 1), true),
+        Err(Error::UnsolvablePayment(_))
+    ));
     assert_eq!(serde_json::to_string(&acc).unwrap(), before);
 }
 
@@ -228,7 +228,9 @@ fn an_unsolvable_batch_leaves_the_account_unchanged() {
         }],
         &[],
     );
-    let e = r.unwrap_err().to_string();
+    let err = r.unwrap_err();
+    assert!(matches!(err, Error::UnsolvablePayment(_)));
+    let e = err.to_string();
     assert!(
         e.contains("cannot be repaid by its maturity 2027-01-15"),
         "{e}"
@@ -249,10 +251,11 @@ fn no_instalment_left_before_the_maturity_is_refused() {
         None,
         suppress(RuleKind::Schedule, "redemption"),
     );
-    let e = rt
+    let err = rt
         .apply_changes(&mut acc, &[AccountChange::Attach(w)], &[])
-        .unwrap_err()
-        .to_string();
+        .unwrap_err();
+    assert!(matches!(err, Error::UnsolvablePayment(_)));
+    let e = err.to_string();
     assert!(e.contains("no instalment on or after"), "{e}");
     assert_eq!(serde_json::to_string(&acc).unwrap(), before);
 }

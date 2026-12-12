@@ -7,7 +7,9 @@ fn rt() -> AccountTypeRuntime {
     AccountTypeRuntime::new(fee_test_product(false)).unwrap()
 }
 fn msg(r: Result<(), Error>) -> String {
-    r.unwrap_err().message().to_string()
+    let err = r.unwrap_err();
+    assert!(matches!(err, Error::InvalidRule(_)), "unexpected {err:?}");
+    err.message().to_string()
 }
 
 #[test]
@@ -239,12 +241,9 @@ fn product_expressions_cannot_read_account_rates() {
     let mut p = fee_test_product(false);
     p.scheduled_transactions[0].amount_expression =
         "accountRate.bonus.get_rate(value_date, 1)".into();
-    assert!(
-        AccountTypeRuntime::new(p)
-            .unwrap_err()
-            .message()
-            .contains("accountRate")
-    );
+    let err = AccountTypeRuntime::new(p).unwrap_err();
+    assert!(matches!(err, Error::Formula(_)));
+    assert!(err.message().contains("accountRate"));
 }
 
 #[test]
@@ -253,6 +252,7 @@ fn the_account_rate_root_is_reserved() {
         .namespace(per_account::<u8>("accountRate"))
         .build()
         .unwrap_err();
+    assert!(matches!(e, Error::InvalidProduct(_)));
     assert_eq!(
         e.message(),
         "the namespace root 'accountRate' is reserved for account rate tables"
@@ -315,6 +315,7 @@ fn custom_environment_cannot_supply_the_reserved_root() {
         })
         .build()
         .unwrap_err();
+    assert!(matches!(error, Error::InvalidProduct(_)));
     assert_eq!(
         error.message(),
         "the namespace root 'accountRate' is reserved for account rate tables"
@@ -671,24 +672,18 @@ fn opening_with_rules_checks_the_account_start_and_rate_reach() {
         None,
         suppress(RuleKind::Schedule, "daily"),
     );
-    assert!(
-        open(before_start)
-            .unwrap_err()
-            .message()
-            .starts_with("rule early:")
-    );
+    let err = open(before_start).unwrap_err();
+    assert!(matches!(err, Error::InvalidRule(_)));
+    assert!(err.message().starts_with("rule early:"));
     let short = rule(
         "short",
         start,
         None,
         RuleAction::Replace(rate("interest", &[(dec!(0), dec!(50000), dec!(0.07))])),
     );
-    assert!(
-        open(short)
-            .unwrap_err()
-            .message()
-            .starts_with("rule short:")
-    );
+    let err = open(short).unwrap_err();
+    assert!(matches!(err, Error::InvalidRule(_)));
+    assert!(err.message().starts_with("rule short:"));
 }
 
 #[test]

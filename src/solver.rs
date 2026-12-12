@@ -1,12 +1,16 @@
 //! Instalment payment solver: Brent's root finder, whole-cent search and last-payment adjustment.
 use crate::account::{ForecastAccount, Instalment};
+use crate::error::Error;
 use crate::expressions::Expressions;
 use crate::forecast::forecast;
-use crate::model::{AccountType, err};
+use crate::model::AccountType;
 use jiff::civil::Date;
 use rust_decimal::prelude::*;
-use safe_expr::Error;
 use std::str::FromStr;
+
+fn unsolvable<T>(msg: impl Into<String>) -> Result<T, Error> {
+    Err(Error::UnsolvablePayment(msg.into()))
+}
 
 /// The result of [`AccountTypeRuntime::calculate_payment`](crate::AccountTypeRuntime::calculate_payment).
 #[derive(Debug, Clone, Copy)]
@@ -67,7 +71,7 @@ fn solve_from(
         .core
         .plan
         .instalment
-        .ok_or_else(|| Error::new("account type has no instalment"))?;
+        .ok_or_else(|| Error::UnsolvablePayment("account type has no instalment".into()))?;
     let to = acc
         .maturity()
         .expect("an account with an instalment has a maturity");
@@ -88,7 +92,7 @@ fn solve_from(
         && (from_off..=acc.core.offset(to))
             .any(|o| matches!(acc.instalments.get(o), Some(Some(i)) if !i.is_fixed));
     if !has_slot {
-        return err(format!(
+        return unsolvable(format!(
             "no instalment to solve on or after {from} and on or before the maturity {to} ({})",
             p.dates[date_idx]
         ));
@@ -125,8 +129,8 @@ fn solve_from(
     }
     let root = root?;
 
-    let rounded =
-        Decimal::from_str(&format!("{root:.2}")).map_err(|e| Error::new(e.to_string()))?;
+    let rounded = Decimal::from_str(&format!("{root:.2}"))
+        .map_err(|e| Error::UnsolvablePayment(e.to_string()))?;
     let (payment, mut balance) = smallest_repaying_cent(rounded, &mut |payment| {
         acc.apply_calculated_instalment_from(from_off, payment);
         run(acc)
@@ -139,7 +143,11 @@ fn solve_from(
         let off = (from_off..=to_off)
             .rev()
             .find(|&o| matches!(acc.instalments[o], Some(i) if !i.is_fixed))
-            .ok_or_else(|| Error::new("no instalment on or before the solve date to adjust"))?;
+            .ok_or_else(|| {
+                Error::UnsolvablePayment(
+                    "no instalment on or before the solve date to adjust".into(),
+                )
+            })?;
         acc.adjusted_last = Some(off);
         // the overpayment is taken off the last instalment; interest on it between that instalment
         // and the solve date can leave a cent, so repeat until the balance is zero
@@ -198,7 +206,7 @@ fn smallest_repaying_cent(
             at = less;
         }
     }
-    err(format!(
+    unsolvable(format!(
         "the cent search found no answer within {MAX_STEPS} cents of {start}"
     ))
 }
@@ -216,7 +224,7 @@ pub(crate) fn brentq(
     let mut fpre = f(xpre);
     let mut fcur = f(xcur);
     if fpre.is_nan() || fcur.is_nan() {
-        return err("objective returned NaN");
+        return unsolvable("objective returned NaN");
     }
     if fpre == 0.0 {
         return Ok(xpre);
@@ -225,7 +233,7 @@ pub(crate) fn brentq(
         return Ok(xcur);
     }
     if fpre.is_sign_negative() == fcur.is_sign_negative() {
-        return err("the position has the same sign at both ends of the search range");
+        return unsolvable("the position has the same sign at both ends of the search range");
     }
     for _ in 0..100 {
         if fpre != 0.0 && fcur != 0.0 && fpre.is_sign_negative() != fcur.is_sign_negative() {
@@ -277,10 +285,10 @@ pub(crate) fn brentq(
         };
         fcur = f(xcur);
         if fcur.is_nan() {
-            return err("objective returned NaN");
+            return unsolvable("objective returned NaN");
         }
     }
-    err("brentq did not converge")
+    unsolvable("brentq did not converge")
 }
 
 #[cfg(test)]
@@ -349,8 +357,10 @@ mod solver_tests {
         // a triple root at 1/3 is too flat to resolve to 1e-12 in 100 iterations
         let third = 1.0 / 3.0;
         let (r, n) = solve(|x| (x - third).powi(3), 0.0, 1.0, 1e-12);
+        let err = r.unwrap_err();
+        assert!(matches!(err, Error::UnsolvablePayment(_)));
         assert_eq!(
-            (r.unwrap_err().message(), n),
+            (err.message().as_ref(), n),
             ("brentq did not converge", 102)
         );
     }
@@ -371,7 +381,11 @@ mod solver_tests {
 
     #[test]
     fn brent_reports_bad_objectives() {
-        let msg = |r: (Result<f64, Error>, usize)| r.0.unwrap_err().message().to_string();
+        let msg = |r: (Result<f64, Error>, usize)| {
+            let err = r.0.unwrap_err();
+            assert!(matches!(err, Error::UnsolvablePayment(_)));
+            err.message().to_string()
+        };
         assert_eq!(
             msg(solve(
                 |x| if x < 0.0 { f64::NAN } else { x },
@@ -451,17 +465,22 @@ mod solver_tests {
 
     #[test]
     fn the_cent_search_gives_up_and_passes_errors_on() {
-        let never = smallest_repaying_cent(dec!(5), &mut |_| Ok(dec!(1)));
+        let never = smallest_repaying_cent(dec!(5), &mut |_| Ok(dec!(1))).unwrap_err();
+        assert!(matches!(never, Error::UnsolvablePayment(_)));
         assert_eq!(
-            never.unwrap_err().message(),
+            never.message(),
             "the cent search found no answer within 10000 cents of 5"
         );
-        let always = smallest_repaying_cent(dec!(5), &mut |_| Ok(dec!(-1)));
+        let always = smallest_repaying_cent(dec!(5), &mut |_| Ok(dec!(-1))).unwrap_err();
+        assert!(matches!(always, Error::UnsolvablePayment(_)));
         assert_eq!(
-            always.unwrap_err().message(),
+            always.message(),
             "the cent search found no answer within 10000 cents of 5"
         );
-        let failing = smallest_repaying_cent(dec!(5), &mut |_| Err(Error::new("forecast failed")));
+        let failing = smallest_repaying_cent(dec!(5), &mut |_| {
+            Err(Error::Formula(safe_expr::Error::new("forecast failed")))
+        });
+        assert!(matches!(failing, Err(Error::Formula(_))));
         assert_eq!(failing.unwrap_err().message(), "forecast failed");
     }
 }

@@ -43,6 +43,7 @@ fn validation_and_constraint_expressions_are_compiled_when_built() {
     let mut p = base();
     p.add_constraint("bad", "account.nope >= 0", "x");
     let e = AccountTypeRuntime::new(p).unwrap_err();
+    assert!(matches!(e, Error::Formula(_)));
     assert!(e.message().contains("account.nope"), "{}", e.message());
 }
 
@@ -53,8 +54,10 @@ fn a_type_cannot_be_frozen_and_internal() {
         .set("flag")
         .frozen()
         .internal();
+    let e = AccountTypeRuntime::new(p).unwrap_err();
+    assert!(matches!(e, Error::InvalidProduct(_)));
     assert_eq!(
-        AccountTypeRuntime::new(p).unwrap_err().message(),
+        e.message(),
         "transaction type 'both' cannot be both frozen and internal"
     );
 }
@@ -67,15 +70,19 @@ fn frozen_types_trigger_and_are_triggered_only_by_frozen_types() {
 
     let mut p = base();
     p.add_trigger_transaction("cap_deposit", "cap", "deposit", "1");
+    let e = AccountTypeRuntime::new(p).unwrap_err();
+    assert!(matches!(e, Error::InvalidProduct(_)));
     assert_eq!(
-        AccountTypeRuntime::new(p).unwrap_err().message(),
+        e.message(),
         "frozen type 'cap' may trigger only frozen types; it triggers 'deposit'"
     );
 
     let mut p = base();
     p.add_trigger_transaction("deposit_tax", "deposit", "tax", "1");
+    let e = AccountTypeRuntime::new(p).unwrap_err();
+    assert!(matches!(e, Error::InvalidProduct(_)));
     assert_eq!(
-        AccountTypeRuntime::new(p).unwrap_err().message(),
+        e.message(),
         "frozen type 'tax' may be triggered only by frozen types; 'deposit' triggers it"
     );
 }
@@ -84,8 +91,10 @@ fn frozen_types_trigger_and_are_triggered_only_by_frozen_types() {
 fn internal_types_trigger_only_internal_types() {
     let mut p = base();
     p.add_trigger_transaction("flag_deposit", "flag", "deposit", "1");
+    let e = AccountTypeRuntime::new(p).unwrap_err();
+    assert!(matches!(e, Error::InvalidProduct(_)));
     assert_eq!(
-        AccountTypeRuntime::new(p).unwrap_err().message(),
+        e.message(),
         "internal type 'flag' may trigger only internal types; it triggers 'deposit'"
     );
 }

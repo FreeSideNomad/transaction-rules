@@ -1,7 +1,8 @@
 //! Compiled product rules and the activity periods used to resolve plan entries.
 use crate::account::{AccountCore, evaluate_schedule, evaluate_schedule_with, expr_id};
+use crate::error::Error;
 use crate::expressions::Expressions;
-use crate::model::{AccountType, Op, RateType, Timing, index_of};
+use crate::model::{AccountType, Op, RateType, Timing, product_index_of};
 use crate::rules::{
     AccountRule, Resolved, RuleAction, RuleBody, RuleKind, Source, compile_account_expr,
 };
@@ -9,7 +10,7 @@ use crate::runtime::AccountTypeRuntime;
 use crate::schedule::Schedule;
 use jiff::civil::Date;
 use rust_decimal::Decimal;
-use safe_expr::{Error, Program, Value};
+use safe_expr::{Program, Value};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
@@ -613,7 +614,7 @@ pub(crate) fn evaluate_schedule_bodies(
         let eval =
             |src: &str| eval_expr(rt.expressions(), &compile_account_expr(rt, src)?, &scratch);
         let schedule = evaluate_schedule_with(definition, eval)
-            .map_err(|e| Error::new(format!("rule {}: {e}", rule.id)))?;
+            .map_err(|e| Error::InvalidRule(format!("rule {}: {e}", rule.id)))?;
         *evaluated = Some(schedule);
     }
     Ok(())
@@ -623,7 +624,7 @@ pub(crate) fn evaluate_schedule_bodies(
 pub(crate) fn eval_expr(b: &Expressions, expr: &Expr, acc: &AccountCore) -> Result<Value, Error> {
     match expr {
         Expr::Product(id) => b.eval(*id, acc),
-        Expr::Program(program) => program.eval(acc),
+        Expr::Program(program) => Ok(program.eval(acc)?),
         Expr::Const(amount) => Ok(Value::Num(*amount)),
     }
 }
@@ -639,7 +640,7 @@ pub(crate) fn build_product_plan(
         tx_rules.push(
             t.rules
                 .iter()
-                .map(|(op, pos)| Ok((*op, index_of(&p.positions, pos, "position")?)))
+                .map(|(op, pos)| Ok((*op, product_index_of(&p.positions, pos, "position")?)))
                 .collect::<Result<Vec<_>, Error>>()?,
         );
     }
@@ -657,9 +658,9 @@ pub(crate) fn build_product_plan(
         .collect();
     let mut triggers = vec![Vec::new(); p.transaction_types.len()];
     for (order, t) in p.triggered_transactions.iter().enumerate() {
-        let on = p.transaction_type(&t.trigger)?;
+        let on = p.product_transaction_type(&t.trigger)?;
         triggers[on].push(TriggerEntry {
-            generated: p.transaction_type(&t.generated)?,
+            generated: p.product_transaction_type(&t.generated)?,
             expr: expr(&t.amount_expression)?,
             active: Activity::Always,
             name: t.name.clone(),
@@ -671,12 +672,12 @@ pub(crate) fn build_product_plan(
     let mut scheduled_sod = Vec::new();
     let mut scheduled_eod = Vec::new();
     for s in &p.scheduled_transactions {
-        let schedule = p.schedule_type(&s.schedule)?;
+        let schedule = p.product_schedule_type(&s.schedule)?;
         let entry = ScheduledEntry {
             sched: SchedRef::Product(schedule),
             due_slot: schedule,
             timing: s.timing,
-            tt: p.transaction_type(&s.transaction_type)?,
+            tt: p.product_transaction_type(&s.transaction_type)?,
             expr: expr(&s.amount_expression)?,
             active: Activity::Always,
             name: s.name.clone(),
@@ -703,9 +704,9 @@ pub(crate) fn build_product_plan(
             None => None,
             Some(i) => Some((
                 i.timing,
-                p.transaction_type(&i.transaction_type)?,
-                index_of(&p.positions, &i.solve_for_zero_position, "position")?,
-                index_of(&p.dates, &i.solve_for_date, "date")?,
+                p.product_transaction_type(&i.transaction_type)?,
+                product_index_of(&p.positions, &i.solve_for_zero_position, "position")?,
+                product_index_of(&p.dates, &i.solve_for_date, "date")?,
             )),
         },
         tx_positions,

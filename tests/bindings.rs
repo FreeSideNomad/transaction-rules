@@ -127,10 +127,11 @@ fn missing_per_account_object_is_an_error_not_a_panic() {
         .build()
         .unwrap();
     let acc = rt.open(mortgage::params()).unwrap();
-    let e = rt
+    let err = rt
         .evaluate(&acc, "customer.discount", mortgage::START)
-        .unwrap_err()
-        .to_string();
+        .unwrap_err();
+    assert!(matches!(err, Error::Formula(_)));
+    let e = err.to_string();
     assert!(e.contains("customer"), "{e}");
 }
 
@@ -138,7 +139,9 @@ fn missing_per_account_object_is_an_error_not_a_panic() {
 fn unregistered_root_is_rejected_when_runtime_is_built() {
     let mut product = mortgage::product();
     product.scheduled_transactions[0].amount_expression = "branch.region".into();
-    let e = AccountTypeRuntime::new(product).unwrap_err().to_string();
+    let err = AccountTypeRuntime::new(product).unwrap_err();
+    assert!(matches!(err, Error::Formula(_)));
+    let e = err.to_string();
     assert!(e.contains("branch.region"), "{e}");
 }
 
@@ -149,10 +152,10 @@ fn unknown_field_on_registered_object_is_rejected() {
         .build()
         .unwrap();
     let acc = rt.open(mortgage::params()).unwrap();
-    assert!(
-        rt.evaluate(&acc, "calendar.colour", mortgage::START)
-            .is_err()
-    );
+    assert!(matches!(
+        rt.evaluate(&acc, "calendar.colour", mortgage::START),
+        Err(Error::Formula(_))
+    ));
 }
 
 #[test]

@@ -37,6 +37,7 @@ fn post_on_another_day_is_an_error() {
     let e = rt
         .post(&mut acc, &deposit(dec!(1), d(2027, 1, 2)))
         .unwrap_err();
+    assert!(matches!(e, Error::InvalidParams(_)));
     assert_eq!(
         e.message(),
         "value date 2027-01-02 is not the open day 2027-01-01: advance first, or use post_back_valued for an earlier date"
@@ -71,8 +72,10 @@ fn advance_to_the_open_day_does_nothing_and_backwards_is_an_error() {
     let mut acc = opened(&rt, d(2027, 1, 5));
     rt.advance(&mut acc, d(2027, 1, 5)).unwrap();
     assert!(rt.take_postings(&mut acc).is_empty());
+    let e = rt.advance(&mut acc, d(2027, 1, 4)).unwrap_err();
+    assert!(matches!(e, Error::InvalidParams(_)));
     assert_eq!(
-        rt.advance(&mut acc, d(2027, 1, 4)).unwrap_err().message(),
+        e.message(),
         "cannot advance to 2027-01-04: the open day is already 2027-01-05"
     );
 }
@@ -165,6 +168,7 @@ fn an_error_during_advance_leaves_the_account_unchanged() {
         .unwrap();
     let before = (acc.positions().to_vec(), acc.open_day());
     let e = rt.advance(&mut acc, d(2027, 1, 5)).unwrap_err();
+    assert!(matches!(e, Error::Formula(_)));
     assert!(
         e.message()
             .contains("error calculating accrual on 2027-01-03"),
@@ -193,5 +197,6 @@ fn live_accounts_do_not_support_instalments() {
             ..Default::default()
         })
         .unwrap_err();
+    assert!(matches!(e, Error::InvalidProduct(_)));
     assert_eq!(e.message(), "live accounts do not support instalments");
 }

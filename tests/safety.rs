@@ -41,6 +41,7 @@ fn position_overflow_is_an_error_not_a_panic() {
     let rt = AccountTypeRuntime::new(product()).unwrap();
     let mut acc = rt.open(params(Decimal::MAX)).unwrap();
     let e = rt.forecast(&mut acc, d(2025, 1, 2)).unwrap_err();
+    assert!(matches!(e, Error::Arithmetic(_)));
     assert!(
         e.message().starts_with("overflow posting deposit of"),
         "{}",
@@ -58,10 +59,12 @@ fn an_external_transaction_before_the_start_date_is_an_error() {
         amount: dec!(5),
         value_date: d(2024, 12, 31),
     }]);
+    let e = rt
+        .forecast_with_external(&mut acc, d(2025, 1, 3), &external)
+        .unwrap_err();
+    assert!(matches!(e, Error::InvalidParams(_)));
     assert_eq!(
-        rt.forecast_with_external(&mut acc, d(2025, 1, 3), &external)
-            .unwrap_err()
-            .message(),
+        e.message(),
         "external transaction value date 2024-12-31 is before the start date 2025-01-01"
     );
 }

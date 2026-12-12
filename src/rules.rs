@@ -1,9 +1,10 @@
 //! Account terms supplied independently of the product.
 use crate::account::AccountCore;
+use crate::error::Error;
 use crate::expressions::AccountExpressions;
 use crate::model::{
     AccountType, RateTier, ScheduleType, ScheduledTransaction, TriggeredTransaction,
-    check_business_day_adjustment, check_kinds, check_trigger_cycles, err, index_of,
+    check_business_day_adjustment, check_kinds, check_trigger_cycles, index_of,
 };
 use crate::namespaces::AccountRateNamespace;
 use crate::plan::{Expr, Period, account_plan, evaluate_schedule_bodies};
@@ -11,7 +12,6 @@ use crate::runtime::AccountTypeRuntime;
 use crate::schedule::Schedule;
 use jiff::civil::Date;
 use rust_decimal::Decimal;
-use safe_expr::Error;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -291,9 +291,9 @@ fn set_dated_value<T>(
     value: T,
 ) -> Result<(), Error> {
     if from < start {
-        return err(format!(
+        return Err(Error::InvalidParams(format!(
             "value date {from} is before the account's start date {start}"
-        ));
+        )));
     }
     series
         .get_or_insert_with(|| BTreeMap::from([(start, initial)]))
@@ -348,13 +348,13 @@ pub(crate) fn check_load(c: &CheckCtx<'_>, rules: &[AccountRule]) -> Result<(), 
         for pair in group.windows(2) {
             let (earlier, later) = (pair[0], pair[1]);
             if earlier.period().contains(later.effective_from) {
-                return err(format!(
+                return Err(Error::InvalidRule(format!(
                     "rule {} overlaps rule {} for {} {}",
                     later.id,
                     earlier.id,
                     later.kind().label(),
                     later.name()
-                ));
+                )));
             }
         }
     }
@@ -384,7 +384,7 @@ impl AccountRule {
     }
 
     pub(crate) fn error(&self, reason: impl std::fmt::Display) -> Error {
-        Error::new(format!("rule {}: {reason}", self.id))
+        Error::InvalidRule(format!("rule {}: {reason}", self.id))
     }
 }
 
@@ -421,7 +421,9 @@ fn check_rule(c: &CheckCtx<'_>, rule: &AccountRule, groups: &RuleGroups<'_>) -> 
     let name = rule.name();
     let kind = rule.kind();
     if kind == RuleKind::Rate && rule.body().is_none() {
-        return err("a rate table cannot be suppressed; replace it with a zero rate");
+        return Err(Error::InvalidRule(
+            "a rate table cannot be suppressed; replace it with a zero rate".into(),
+        ));
     }
 
     let scheduled = product
@@ -440,7 +442,10 @@ fn check_rule(c: &CheckCtx<'_>, rule: &AccountRule, groups: &RuleGroups<'_>) -> 
             RuleKind::Rate => product.rates.iter().any(|r| r.name == name),
         };
         if !exists {
-            return err(format!("the product has no {} '{name}'", kind.label()));
+            return Err(Error::InvalidRule(format!(
+                "the product has no {} '{name}'",
+                kind.label()
+            )));
         }
     }
 
@@ -455,10 +460,14 @@ fn check_rule(c: &CheckCtx<'_>, rule: &AccountRule, groups: &RuleGroups<'_>) -> 
         RuleBody::ScheduledTransaction(s) => {
             if let Some(account_schedule) = s.schedule.strip_prefix("account:") {
                 if !rule.is_add() {
-                    return err("a replacement scheduled transaction must name a product schedule");
+                    return Err(Error::InvalidRule(
+                        "a replacement scheduled transaction must name a product schedule".into(),
+                    ));
                 }
                 if !groups.contains_key(&(true, RuleKind::Schedule, account_schedule)) {
-                    return err(format!("no account schedule '{account_schedule}'"));
+                    return Err(Error::InvalidRule(format!(
+                        "no account schedule '{account_schedule}'"
+                    )));
                 }
             } else {
                 product.schedule_type(&s.schedule)?;
@@ -472,14 +481,14 @@ fn check_rule(c: &CheckCtx<'_>, rule: &AccountRule, groups: &RuleGroups<'_>) -> 
             };
             if let Some(reference) = reference {
                 if s.transaction_type != reference.transaction_type {
-                    return err(format!(
+                    return Err(Error::InvalidRule(format!(
                         "{context} the transaction type of scheduled transaction {name}"
-                    ));
+                    )));
                 }
                 if s.timing != reference.timing {
-                    return err(format!(
+                    return Err(Error::InvalidRule(format!(
                         "{context} the timing of scheduled transaction {name}"
-                    ));
+                    )));
                 }
             }
         }
@@ -492,14 +501,14 @@ fn check_rule(c: &CheckCtx<'_>, rule: &AccountRule, groups: &RuleGroups<'_>) -> 
             };
             if let Some(reference) = reference {
                 if t.trigger != reference.trigger {
-                    return err(format!(
+                    return Err(Error::InvalidRule(format!(
                         "{context} the triggering transaction type of trigger {name}"
-                    ));
+                    )));
                 }
                 if t.generated != reference.generated {
-                    return err(format!(
+                    return Err(Error::InvalidRule(format!(
                         "{context} the generated transaction type of trigger {name}"
-                    ));
+                    )));
                 }
             }
         }
@@ -524,15 +533,19 @@ fn check_rule(c: &CheckCtx<'_>, rule: &AccountRule, groups: &RuleGroups<'_>) -> 
 
 fn check_rate_shape(tiers: &[RateTier]) -> Result<(), Error> {
     if tiers.is_empty() {
-        return err("a rate table must have at least one tier");
+        return Err(Error::InvalidRule(
+            "a rate table must have at least one tier".into(),
+        ));
     }
     let mut from = Decimal::ZERO;
     for tier in tiers {
         if tier.from >= tier.to {
-            return err("a rate tier must have from < to");
+            return Err(Error::InvalidRule("a rate tier must have from < to".into()));
         }
         if tier.from != from {
-            return err("rate tiers must start at 0 and be contiguous");
+            return Err(Error::InvalidRule(
+                "rate tiers must start at 0 and be contiguous".into(),
+            ));
         }
         from = tier.to;
     }
@@ -624,7 +637,8 @@ pub(crate) fn check_close(
     id: &str,
     effective_to: Date,
 ) -> Result<(), Error> {
-    let rule = rule.ok_or_else(|| Error::new(format!("rule {id}: no existing rule version")))?;
+    let rule =
+        rule.ok_or_else(|| Error::InvalidRule(format!("rule {id}: no existing rule version")))?;
     if effective_to < rule.effective_from {
         return Err(rule.error("effective_to is before effective_from"));
     }
@@ -651,9 +665,9 @@ fn check_rate_reach(product: &AccountType, rule: &AccountRule) -> Result<(), Err
         .map(|tier| tier.to);
     let top = tiers.last().expect("validated tier shape").to;
     if let Some(product_top) = product_top.filter(|&product_top| top < product_top) {
-        return err(format!(
+        return Err(Error::InvalidRule(format!(
             "rate table '{name}' reaches {top} but must reach at least {product_top}"
-        ));
+        )));
     }
     Ok(())
 }
@@ -803,12 +817,14 @@ mod tests {
         let reader = reader();
         rt.check_rules(std::slice::from_ref(&reader)).unwrap();
         let unknown = check_attach(&ctx, &[], &[reader.clone(), a.clone(), b.clone()]).unwrap_err();
+        assert!(matches!(unknown, Error::InvalidRule(_)));
         assert!(unknown.message().contains("accountRate.other"));
         let final_rules = [reader, a, b, other];
         check_attach(&ctx, &[], &final_rules).unwrap();
         let mut closed = final_rules.clone();
         closed[2].effective_to = Some(date(4));
         let error = check_attach(&ctx, &final_rules, &closed).unwrap_err();
+        assert!(matches!(error, Error::InvalidRule(_)));
         assert!(error.message().starts_with("rule reader:"));
         assert!(error.message().contains("bonus"));
         closed[0].effective_to = Some(date(4));
@@ -825,14 +841,17 @@ mod tests {
             "interest",
             dec!(100),
         );
-        assert!(
-            check_close(None, "missing", date(4))
-                .unwrap_err()
-                .message()
-                .starts_with("rule missing:")
-        );
-        assert!(check_close(Some(&old), "old", date(1)).is_err());
-        assert!(check_close(Some(&old), "old", date(5)).is_err());
+        let missing = check_close(None, "missing", date(4)).unwrap_err();
+        assert!(matches!(missing, Error::InvalidRule(_)));
+        assert!(missing.message().starts_with("rule missing:"));
+        assert!(matches!(
+            check_close(Some(&old), "old", date(1)),
+            Err(Error::InvalidRule(_))
+        ));
+        assert!(matches!(
+            check_close(Some(&old), "old", date(5)),
+            Err(Error::InvalidRule(_))
+        ));
         check_close(Some(&old), "old", date(2)).unwrap();
     }
 
@@ -847,6 +866,7 @@ mod tests {
         };
         let old = rate("old", 5, None, RuleAction::Replace, "interest", dec!(100));
         let error = check_attach(&ctx, &[], std::slice::from_ref(&old)).unwrap_err();
+        assert!(matches!(error, Error::InvalidRule(_)));
         assert!(error.message().contains("200"));
         let mut closed = old.clone();
         closed.effective_to = Some(date(6));
@@ -862,6 +882,7 @@ mod tests {
             std::slice::from_ref(&old),
         )
         .unwrap_err();
+        assert!(matches!(error, Error::InvalidRule(_)));
         assert!(error.message().starts_with("rule old:"));
         let new = rate(
             "new",

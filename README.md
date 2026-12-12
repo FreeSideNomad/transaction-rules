@@ -56,8 +56,9 @@ JSON product format ([sample](examples/products/mortgage.json)) and saving accou
   schedules, scheduled transactions, triggers and rate tables (with `accountRate` for account-local
   tables) — plus value-dated account dates, atomic change batches (`apply_changes`) with back-dated
   recompute or forecast instalment re-solving (`calculate_payment_from`), `Pending` rule-version
-  checks (`terms_hash`), pre-deploy `check_rules` and cached rule compilation. See the
-  [guide](GUIDE.md#account-rules).
+  checks (`terms_hash`), pre-deploy `check_rules`, cached rule compilation, and a crate-owned
+  `Error` enum (`StalePending`, `UntakenPostings`, `OutsideBackValueWindow`, ...) for structured
+  error handling. See the [guide](GUIDE.md#account-rules).
 
 ## Performance
 

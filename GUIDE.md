@@ -225,7 +225,10 @@ runtime.calculate_payment(&mut account, true)?;
 let saved = serde_json::to_string(&account).unwrap();
 
 let mut loaded: ForecastAccount = serde_json::from_str(&saved).unwrap();
-assert!(runtime.forecast(&mut loaded, date(2055, 1, 15)).is_err()); // not reopened
+assert!(matches!(
+    runtime.forecast(&mut loaded, date(2055, 1, 15)),
+    Err(Error::AccountMismatch(_))
+)); // not reopened
 let mut loaded = runtime.reopen(loaded)?;
 runtime.forecast(&mut loaded, date(2055, 1, 15))?;
 assert!(runtime.position(&loaded, "principal")?.is_zero());
@@ -456,15 +459,23 @@ assert!(rt.resolved_on(&acc, date(2027, 3, 31)).scheduled_transactions.is_empty(
 
 ## When errors happen
 
-| Stage                         | Examples                                                                  |
-|-------------------------------|---------------------------------------------------------------------------|
-| building the runtime          | unknown names or wrong argument counts in a formula; duplicate rule names; unsupported business-day adjustment; reserved `accountRate` namespace; a trigger cycle |
-| opening an account            | missing `start_date` or property; unknown property or date; a schedule interval below 1; unsupported business-day adjustment; invalid `OpenParams::rules` |
-| live accounts                 | a value date that isn't the open day (`post`) or is outside the back-valuation window; postings not taken before `post_back_valued`, `apply_changes` or `save_state`; a state saved under another product, version, shape, unsupported business-day adjustment or incompatible rules |
-| account changes               | overlapping rule periods; unknown target rule or `accountRate` table; uncovered `accountRate` reader; trigger cycle or kind conflict; unsolvable loan batch |
-| forecasting                   | a formula fails on a date (`error calculating accrual on 2025-01-01: division by zero`); an external transaction of an unknown type; no rate tier for an amount |
-| solving                       | the product has no instalment; no unfixed instalment on or before the maturity; Brent's method finds no sign change |
-| any runtime method            | the account belongs to another product, or must be reopened after loading |
+Fallible operations return [`Error`](crate::Error) — a `#[non_exhaustive]` crate-owned enum
+implementing `Display`, `std::error::Error`, `From<safe_expr::Error>` and
+[`Error::message`](crate::Error::message) — so callers can match on structured, retryable errors
+such as [`Error::StalePending`](crate::Error::StalePending) (with
+[`PendingStaleReason`](crate::PendingStaleReason)),
+[`Error::UntakenPostings`](crate::Error::UntakenPostings) and
+[`Error::OutsideBackValueWindow`](crate::Error::OutsideBackValueWindow) without parsing strings.
+
+| Stage                         | Variants | Examples                                                                  |
+|-------------------------------|----------|---------------------------------------------------------------------------|
+| building the runtime          | `Formula`, `InvalidProduct` | unknown names or wrong argument counts in a formula; duplicate rule names; unsupported business-day adjustment; reserved `accountRate` namespace; a trigger cycle |
+| opening an account            | `InvalidParams`, `InvalidRule`, `InvalidProduct`, `Formula` | missing `start_date` or property; unknown property or date; a schedule interval below 1; unsupported business-day adjustment; invalid `OpenParams::rules`; live product with an instalment |
+| live accounts                 | `InvalidParams`, `UntakenPostings`, `OutsideBackValueWindow`, `StalePending`, `AccountMismatch`, `InvalidRule`, `Arithmetic` | a value date that isn't the open day (`post`) or is outside the back-valuation window; postings not taken before `post_back_valued`, `apply_changes` or `save_state`; a stale `Pending` in `roll`; a state saved under another product, version, shape, unsupported business-day adjustment or incompatible rules |
+| account changes               | `InvalidRule`, `InvalidParams`, `UntakenPostings`, `OutsideBackValueWindow`, `UnsolvablePayment` | overlapping rule periods; unknown target rule or `accountRate` table; uncovered `accountRate` reader; trigger cycle or kind conflict; unsolvable loan batch |
+| forecasting                   | `Formula`, `InvalidParams`, `Arithmetic` | a formula fails on a date (`error calculating accrual on 2025-01-01: division by zero`); an external transaction of an unknown type; no rate tier for an amount; checked position overflow |
+| solving                       | `UnsolvablePayment`, `Formula` | the product has no instalment; no unfixed instalment on or before the maturity; Brent's method finds no sign change |
+| any runtime method            | `AccountMismatch` | the account belongs to another product or runtime, or must be reopened after loading |
 
 A failed forecast leaves the account part-way through; forecast it again after fixing the cause.
 A failed live call (`advance`, `post`, `post_back_valued`), `apply_changes` or `calculate_payment`

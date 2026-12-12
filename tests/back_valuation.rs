@@ -36,26 +36,42 @@ fn since(ts: &[Transaction], v: Date) -> Vec<Transaction> {
 fn the_window_is_checked() {
     let rt = runtime();
     let (mut acc, ts) = ledger(&rt, d(2027, 1, 1), dec!(1000), d(2027, 1, 20));
-    let msg = |acc: &mut LiveAccount, v: Date| {
+    let err = |acc: &mut LiveAccount, v: Date| {
         rt.post_back_valued(acc, &deposit(dec!(1), v), &since(&ts, v))
             .unwrap_err()
-            .message()
-            .to_string()
     };
+    let on_open = err(&mut acc, d(2027, 1, 20));
+    assert!(matches!(on_open, Error::InvalidParams(_)));
     assert_eq!(
-        msg(&mut acc, d(2027, 1, 20)),
+        on_open.message(),
         "value date 2027-01-20 is not before the open day 2027-01-20: use post"
     );
+    let too_old = err(&mut acc, d(2027, 1, 9));
     assert_eq!(
-        msg(&mut acc, d(2027, 1, 9)),
-        "value date 2027-01-09 is more than 10 days before the open day 2027-01-20"
+        too_old,
+        Error::OutsideBackValueWindow {
+            value_date: d(2027, 1, 9),
+            earliest: d(2027, 1, 10),
+        }
+    );
+    assert_eq!(
+        too_old.message(),
+        "value date 2027-01-09 is before the earliest back-valuation date 2027-01-10"
     );
     let (mut young, yts) = ledger(&rt, d(2027, 1, 5), dec!(1000), d(2027, 1, 8));
+    let before_start = rt
+        .post_back_valued(&mut young, &deposit(dec!(1), d(2027, 1, 4)), &yts)
+        .unwrap_err();
     assert_eq!(
-        rt.post_back_valued(&mut young, &deposit(dec!(1), d(2027, 1, 4)), &yts)
-            .unwrap_err()
-            .message(),
-        "value date 2027-01-04 is before the account's start date 2027-01-05"
+        before_start,
+        Error::OutsideBackValueWindow {
+            value_date: d(2027, 1, 4),
+            earliest: d(2027, 1, 5),
+        }
+    );
+    assert_eq!(
+        before_start.message(),
+        "value date 2027-01-04 is before the earliest back-valuation date 2027-01-05"
     );
 }
 
@@ -64,25 +80,26 @@ fn untaken_postings_and_history_outside_the_window_are_errors() {
     let rt = runtime();
     let (mut acc, ts) = ledger(&rt, d(2027, 1, 1), dec!(1000), d(2027, 1, 10));
     rt.advance(&mut acc, d(2027, 1, 11)).unwrap(); // untaken accrual
-    assert_eq!(
-        rt.post_back_valued(
+    let untaken = rt
+        .post_back_valued(
             &mut acc,
             &deposit(dec!(1), d(2027, 1, 8)),
-            &since(&ts, d(2027, 1, 8))
+            &since(&ts, d(2027, 1, 8)),
         )
-        .unwrap_err()
-        .message(),
-        "take the postings of earlier calls before post_back_valued"
+        .unwrap_err();
+    assert_eq!(untaken, Error::UntakenPostings);
+    assert_eq!(
+        untaken.message(),
+        "take the postings of earlier calls first"
     );
     rt.take_postings(&mut acc);
-    assert!(
-        rt.post_back_valued(&mut acc, &deposit(dec!(1), d(2027, 1, 8)), &ts)
-            .unwrap_err()
-            .message()
-            .starts_with(
-                "history posting 0 has value date 2027-01-01, outside 2027-01-08..=2027-01-11"
-            )
-    );
+    let outside_history = rt
+        .post_back_valued(&mut acc, &deposit(dec!(1), d(2027, 1, 8)), &ts)
+        .unwrap_err();
+    assert!(matches!(outside_history, Error::InvalidParams(_)));
+    assert!(outside_history.message().starts_with(
+        "history posting 0 has value date 2027-01-01, outside 2027-01-08..=2027-01-11"
+    ));
 }
 
 #[test]

@@ -74,7 +74,7 @@ fn a_failing_formula_makes_pending_an_error_and_leaves_the_account_unchanged() {
     let rt = AccountTypeRuntime::new(p).unwrap();
     let acc = opened(&rt, d(2027, 1, 1));
     let before = rt.save_state(&acc).unwrap();
-    assert!(rt.pending(&acc).is_err()); // the balance is zero
+    assert!(matches!(rt.pending(&acc), Err(Error::Formula(_)))); // the balance is zero
     assert_eq!(rt.save_state(&acc).unwrap(), before);
 }
 
@@ -180,6 +180,13 @@ fn roll_refuses_a_stale_pending_day_end_and_leaves_the_account_unchanged() {
     let before = rt.save_state(&acc).unwrap();
     let e = rt.roll(&mut acc, &p).unwrap_err();
     assert_eq!(
+        e,
+        Error::StalePending {
+            day: d(2027, 1, 1),
+            reason: PendingStaleReason::AccountChanged,
+        }
+    );
+    assert_eq!(
         e.message(),
         "the pending day-end for 2027-01-01 is stale: the account changed after it was computed"
     );
@@ -196,8 +203,15 @@ fn roll_refuses_a_pending_day_end_for_another_day() {
     let before = rt.save_state(&acc).unwrap();
     let e = rt.roll(&mut acc, &p).unwrap_err();
     assert_eq!(
+        e,
+        Error::StalePending {
+            day: d(2027, 1, 2),
+            reason: PendingStaleReason::DayMismatch,
+        }
+    );
+    assert_eq!(
         e.message(),
-        "the pending day-end is for 2027-01-01, the open day is 2027-01-02"
+        "the pending day-end is not for the open day 2027-01-02"
     );
     assert_eq!(acc.open_day(), d(2027, 1, 2));
     assert_eq!(rt.save_state(&acc).unwrap(), before);
@@ -211,6 +225,13 @@ fn roll_refuses_a_pending_day_end_whose_sequences_dont_add_up() {
     p.postings.clear(); // the accrual is missing, but next_sequence still counts it
     let before = rt.save_state(&acc).unwrap();
     let e = rt.roll(&mut acc, &p).unwrap_err();
+    assert_eq!(
+        e,
+        Error::StalePending {
+            day: d(2027, 1, 1),
+            reason: PendingStaleReason::ShapeMismatch,
+        }
+    );
     assert_eq!(
         e.message(),
         "the pending day-end for 2027-01-01 doesn't match the account's product"
@@ -228,6 +249,13 @@ fn roll_refuses_a_pending_day_end_with_a_changed_sequence() {
     let before = rt.save_state(&acc).unwrap();
     let e = rt.roll(&mut acc, &p).unwrap_err();
     assert_eq!(
+        e,
+        Error::StalePending {
+            day: d(2027, 1, 1),
+            reason: PendingStaleReason::AccountChanged,
+        }
+    );
+    assert_eq!(
         e.message(),
         "the pending day-end for 2027-01-01 is stale: the account changed after it was computed"
     );
@@ -242,11 +270,27 @@ fn roll_refuses_a_pending_day_end_with_the_wrong_number_of_positions() {
     let msg = "the pending day-end for 2027-01-01 doesn't match the account's product";
     let mut p = rt.pending(&acc).unwrap();
     p.positions.pop();
-    assert_eq!(rt.roll(&mut acc, &p).unwrap_err().message(), msg);
+    let e = rt.roll(&mut acc, &p).unwrap_err();
+    assert_eq!(
+        e,
+        Error::StalePending {
+            day: d(2027, 1, 1),
+            reason: PendingStaleReason::ShapeMismatch,
+        }
+    );
+    assert_eq!(e.message(), msg);
     assert_eq!(rt.save_state(&acc).unwrap(), before);
     let mut p = rt.pending(&acc).unwrap();
     p.snapshot.push(Decimal::ZERO);
-    assert_eq!(rt.roll(&mut acc, &p).unwrap_err().message(), msg);
+    let e = rt.roll(&mut acc, &p).unwrap_err();
+    assert_eq!(
+        e,
+        Error::StalePending {
+            day: d(2027, 1, 1),
+            reason: PendingStaleReason::ShapeMismatch,
+        }
+    );
+    assert_eq!(e.message(), msg);
     assert_eq!(rt.save_state(&acc).unwrap(), before);
 }
 
@@ -258,11 +302,27 @@ fn roll_refuses_a_pending_day_end_from_another_product_version() {
     let msg = "the pending day-end for 2027-01-01 was computed under another product version";
     let mut p = rt.pending(&acc).unwrap();
     p.product_version += 1;
-    assert_eq!(rt.roll(&mut acc, &p).unwrap_err().message(), msg);
+    let e = rt.roll(&mut acc, &p).unwrap_err();
+    assert_eq!(
+        e,
+        Error::StalePending {
+            day: d(2027, 1, 1),
+            reason: PendingStaleReason::ProductChanged,
+        }
+    );
+    assert_eq!(e.message(), msg);
     assert_eq!(rt.save_state(&acc).unwrap(), before);
     let mut p = rt.pending(&acc).unwrap();
     p.product_shape ^= 1;
-    assert_eq!(rt.roll(&mut acc, &p).unwrap_err().message(), msg);
+    let e = rt.roll(&mut acc, &p).unwrap_err();
+    assert_eq!(
+        e,
+        Error::StalePending {
+            day: d(2027, 1, 1),
+            reason: PendingStaleReason::ProductChanged,
+        }
+    );
+    assert_eq!(e.message(), msg);
     assert_eq!(rt.save_state(&acc).unwrap(), before);
 }
 

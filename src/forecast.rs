@@ -1,11 +1,11 @@
 //! Daily forecast loop and transaction posting helpers.
 use crate::account::{AccountCore, ForecastAccount};
+use crate::error::Error;
 use crate::expressions::Expressions;
-use crate::model::{AccountType, ExternalTransaction, Op, Timing, Transaction, err};
+use crate::model::{AccountType, ExternalTransaction, Op, Timing, Transaction};
 use crate::plan::{Plan, eval_expr};
 use jiff::civil::Date;
 use rust_decimal::{Decimal, RoundingStrategy};
-use safe_expr::Error;
 use std::collections::BTreeMap;
 
 /// Group external transactions by value date, as `forecast_with_external` expects.
@@ -47,10 +47,10 @@ pub(crate) fn apply_rules(
         match next {
             Some(v) => acc.positions[pos] = v,
             None => {
-                return err(format!(
+                return Err(Error::Arithmetic(format!(
                     "overflow posting {} of {amount} on {value_date}",
                     acc.plan.tx_names[tt]
-                ));
+                )));
             }
         }
     }
@@ -106,12 +106,12 @@ fn run_scheduled(
         let tt = entry.tt;
         acc.core.set_frame(value_date, None);
         let mut amount = eval_expr(b, &entry.expr, &acc.core)
-            .and_then(|v| v.as_num())
+            .and_then(|v| Ok(v.as_num()?))
             .map_err(|x| {
-                Error::new(format!(
+                Error::Formula(safe_expr::Error::new(format!(
                     "error calculating {} on {value_date}: {x}",
                     p.transaction_types[tt].name
-                ))
+                )))
             })?;
         amount = round_for(&acc.core.plan, tt, amount); // here too, so an amount that rounds to zero is not posted
         if !amount.is_zero() {
@@ -157,10 +157,10 @@ pub(crate) fn forecast_with_external(
         .next()
         .map(|(d, _)| *d)
     {
-        return err(format!(
+        return Err(Error::InvalidParams(format!(
             "external transaction value date {early} is before the start date {}",
             acc.core.start_date
-        ));
+        )));
     }
     acc.reset();
     let mut d = acc.core.start_date;
@@ -168,7 +168,9 @@ pub(crate) fn forecast_with_external(
     run_external(p, b, acc, d, external)?;
     while d < to {
         run_scheduled(p, b, acc, d, Timing::EndOfDay)?;
-        d = d.tomorrow().map_err(|_| Error::new("date out of range"))?;
+        d = d
+            .tomorrow()
+            .map_err(|_| Error::Arithmetic("date out of range".into()))?;
         run_scheduled(p, b, acc, d, Timing::StartOfDay)?;
         run_external(p, b, acc, d, external)?;
     }

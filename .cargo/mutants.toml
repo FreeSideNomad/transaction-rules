@@ -12,11 +12,11 @@ exclude_re = [
     'replace < with <= in Schedule::due_flags',
     # brentq (a port of scipy's algorithm, pinned on 11 functions in solver_tests):
     # exact float ties in the convergence and step-size tests...
-    'solver\.rs:246:.*replace < with <= in brentq',
-    'solver\.rs:249:.*replace (&& with \|\||> with >=|< with <=) in brentq',
-    'solver\.rs:270:.*replace > with >= in brentq',
+    'solver\.rs:255:.*replace < with <= in brentq',
+    'solver\.rs:258:.*replace (&& with \|\||> with >=|< with <=) in brentq',
+    'solver\.rs:279:.*replace > with >= in brentq',
     # ...the interpolation safeguard: a rejected step falls back to bisection, same root...
-    'solver\.rs:257:.*replace (< with <=|- with \+|- with /) in brentq',
+    'solver\.rs:266:.*replace (< with <=|- with \+|- with /) in brentq',
     # ...and `sbis > 0` is never reached with sbis == 0 (that returns at the convergence test).
-    'solver\.rs:272:.*replace > with >= in brentq',
+    'solver\.rs:281:.*replace > with >= in brentq',
 ]

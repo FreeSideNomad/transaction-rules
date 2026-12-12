@@ -154,6 +154,7 @@ fn unsupported_business_day_adjustment_rejected_at_build() {
         let mut p = simple_product();
         p.schedule_types[0].business_day_adjustment = adj;
         let err = AccountTypeRuntime::new(p).unwrap_err();
+        assert!(matches!(err, Error::InvalidProduct(_)));
         assert!(
             err.message().contains("monthly") && err.message().contains("NoAdjustment"),
             "unexpected error for {adj:?}: {}",
@@ -179,12 +180,14 @@ fn unsupported_business_day_adjustment_rejected_at_open_and_open_live() {
             .with_schedule("monthly", bad_sched);
 
         let err_open = rt.open(params.clone()).unwrap_err();
+        assert!(matches!(err_open, Error::InvalidParams(_)));
         assert!(
             err_open.message().contains("monthly") && err_open.message().contains("NoAdjustment"),
             "unexpected open error for {adj:?}: {}",
             err_open.message()
         );
         let err_live = rt.open_live(params).unwrap_err();
+        assert!(matches!(err_live, Error::InvalidParams(_)));
         assert!(
             err_live.message().contains("monthly") && err_live.message().contains("NoAdjustment"),
             "unexpected open_live error for {adj:?}: {}",
@@ -213,8 +216,14 @@ fn unsupported_business_day_adjustment_rejected_at_open_and_open_live() {
         let rule_params = OpenParams::new(start)
             .with_property("fee", dec!(5))
             .with_rule(rule);
-        assert!(rt.open(rule_params.clone()).is_err());
-        assert!(rt.open_live(rule_params).is_err());
+        assert!(matches!(
+            rt.open(rule_params.clone()),
+            Err(Error::InvalidRule(_))
+        ));
+        assert!(matches!(
+            rt.open_live(rule_params),
+            Err(Error::InvalidRule(_))
+        ));
     }
 }
 
@@ -236,6 +245,7 @@ fn unsupported_business_day_adjustment_rejected_at_load_state_reopen_and_rules()
         let mut bad_state = base_state.clone();
         bad_state.schedules[0].adjustment = adj;
         let err = rt.load_state(bad_state).unwrap_err();
+        assert!(matches!(err, Error::InvalidParams(_)));
         assert!(
             err.message().contains("monthly") && err.message().contains("NoAdjustment"),
             "unexpected load_state error for {adj:?}: {}",
@@ -251,6 +261,7 @@ fn unsupported_business_day_adjustment_rejected_at_load_state_reopen_and_rules()
     acc_json["schedules"][0]["adjustment"] = serde_json::json!("NextWorkingDay");
     let bad_acc: ForecastAccount = serde_json::from_value(acc_json).unwrap();
     let err = rt.reopen(bad_acc).unwrap_err();
+    assert!(matches!(err, Error::InvalidParams(_)));
     assert!(
         err.message().contains("monthly") && err.message().contains("NoAdjustment"),
         "unexpected reopen error: {}",
@@ -262,6 +273,7 @@ fn unsupported_business_day_adjustment_rejected_at_load_state_reopen_and_rules()
     live_json["schedules"][0]["adjustment"] = serde_json::json!("NextWorkingDay");
     let bad_live: LiveAccount = serde_json::from_value(live_json).unwrap();
     let err = rt.reopen_live(bad_live).unwrap_err();
+    assert!(matches!(err, Error::InvalidParams(_)));
     assert!(
         err.message().contains("monthly") && err.message().contains("NoAdjustment"),
         "unexpected reopen_live error: {}",
@@ -290,9 +302,13 @@ fn unsupported_business_day_adjustment_rejected_at_load_state_reopen_and_rules()
     let err = rt
         .apply_changes(&mut acc, &[AccountChange::Attach(bad_rule.clone())], &[])
         .unwrap_err();
+    assert!(matches!(err, Error::InvalidRule(_)));
     assert!(err.message().contains("sched-replace"));
     assert!(err.message().contains("NoAdjustment"));
-    assert!(rt.check_rules(&[bad_rule]).is_err());
+    assert!(matches!(
+        rt.check_rules(&[bad_rule]),
+        Err(Error::InvalidRule(_))
+    ));
 
     // Reject on load_state and check_rules when a stored rule's evaluated schedule has
     // an unsupported adjustment even if definition has NoAdjustment.
@@ -314,13 +330,88 @@ fn unsupported_business_day_adjustment_rejected_at_load_state_reopen_and_rules()
             evaluated: Some(bad_eval),
         }),
     };
-    assert!(
-        rt.check_rules(std::slice::from_ref(&tampered_rule))
-            .is_err()
-    );
+    assert!(matches!(
+        rt.check_rules(std::slice::from_ref(&tampered_rule)),
+        Err(Error::InvalidRule(_))
+    ));
     let mut tampered_state = base_state;
     tampered_state.rules.push(tampered_rule);
     let err = rt.load_state(tampered_state).unwrap_err();
+    assert!(matches!(err, Error::InvalidRule(_)));
     assert!(err.message().contains("sched-eval"));
     assert!(err.message().contains("NoAdjustment"));
+}
+
+#[test]
+fn error_enum_traits_and_variants() {
+    use std::error::Error as StdError;
+
+    let raw = safe_expr::Error::new("division by zero");
+    let formula: Error = raw.clone().into();
+    assert_eq!(formula, Error::Formula(raw));
+    assert_eq!(formula.message(), "division by zero");
+    assert_eq!(formula.to_string(), "division by zero");
+    assert!(formula.source().is_some());
+
+    let day = d(2027, 1, 1);
+    let cases = [
+        (Error::InvalidProduct("bad product".into()), "bad product"),
+        (Error::InvalidParams("bad params".into()), "bad params"),
+        (Error::InvalidRule("bad rule".into()), "bad rule"),
+        (Error::AccountMismatch("mismatch".into()), "mismatch"),
+        (
+            Error::StalePending {
+                day,
+                reason: PendingStaleReason::DayMismatch,
+            },
+            "the pending day-end is not for the open day 2027-01-01",
+        ),
+        (
+            Error::StalePending {
+                day,
+                reason: PendingStaleReason::TermsChanged,
+            },
+            "the pending day-end for 2027-01-01 was computed under other account rules",
+        ),
+        (
+            Error::StalePending {
+                day,
+                reason: PendingStaleReason::ProductChanged,
+            },
+            "the pending day-end for 2027-01-01 was computed under another product version",
+        ),
+        (
+            Error::StalePending {
+                day,
+                reason: PendingStaleReason::AccountChanged,
+            },
+            "the pending day-end for 2027-01-01 is stale: the account changed after it was computed",
+        ),
+        (
+            Error::StalePending {
+                day,
+                reason: PendingStaleReason::ShapeMismatch,
+            },
+            "the pending day-end for 2027-01-01 doesn't match the account's product",
+        ),
+        (
+            Error::UntakenPostings,
+            "take the postings of earlier calls first",
+        ),
+        (
+            Error::OutsideBackValueWindow {
+                value_date: d(2027, 1, 1),
+                earliest: d(2027, 1, 10),
+            },
+            "value date 2027-01-01 is before the earliest back-valuation date 2027-01-10",
+        ),
+        (Error::UnsolvablePayment("no root".into()), "no root"),
+        (Error::Arithmetic("overflow".into()), "overflow"),
+    ];
+    for (err, expected) in cases {
+        assert_eq!(err.message(), expected);
+        assert_eq!(err.to_string(), expected);
+        assert!(err.source().is_none());
+        assert_eq!(err.clone(), err);
+    }
 }

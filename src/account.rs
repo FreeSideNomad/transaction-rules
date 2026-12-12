@@ -1,7 +1,8 @@
 //! Accounts: opening parameters, runtime state, derived schedules and instalments.
+use crate::error::Error;
 use crate::expressions::Expressions;
 use crate::model::{
-    AccountType, ScheduleType, Transaction, check_business_day_adjustment, err, index_of,
+    AccountType, ScheduleType, Transaction, check_business_day_adjustment, index_of,
 };
 use crate::plan::{Plan, SchedRef, account_plan, evaluate_schedule_bodies, plan_with_rules};
 use crate::rules::{AccountRule, CheckCtx, DateValue, check_attach};
@@ -9,7 +10,7 @@ use crate::runtime::AccountTypeRuntime;
 use crate::schedule::{Schedule, add_days, days_from, horizon};
 use jiff::civil::Date;
 use rust_decimal::Decimal;
-use safe_expr::{Error, Value};
+use safe_expr::Value;
 use serde::{Deserialize, Serialize};
 use std::any::{Any, TypeId};
 use std::cell::Cell;
@@ -381,7 +382,7 @@ impl AccountCore {
         let b = rt.expressions();
         let start_date = params
             .start_date
-            .ok_or_else(|| Error::new("start_date is required"))?;
+            .ok_or_else(|| Error::InvalidParams("start_date is required".into()))?;
         let mut properties = vec![Decimal::ZERO; p.properties.len()];
         let mut dated_properties = vec![None; p.properties.len()];
         let mut set = vec![false; p.properties.len()];
@@ -394,10 +395,10 @@ impl AccountCore {
             set[i] = true;
         }
         if let Some(i) = set.iter().position(|s| !s) {
-            return err(format!(
+            return Err(Error::InvalidParams(format!(
                 "property {} is required for account type {}",
                 p.properties[i], p.name
-            ));
+            )));
         }
         let mut dates = vec![start_date; p.dates.len()];
         let mut dated_dates = vec![None; p.dates.len()];
@@ -410,7 +411,7 @@ impl AccountCore {
                 }
                 DateValue::Dated(series) => {
                     let (_, date) = series.range(..=start_date).next_back().ok_or_else(|| {
-                        Error::new(format!(
+                        Error::InvalidParams(format!(
                             "date {k} has no value on the start date {start_date}"
                         ))
                     })?;
@@ -479,10 +480,10 @@ impl AccountCore {
 
     pub(crate) fn check_product(&self, p: &AccountType) -> Result<(), Error> {
         if self.product != p.name {
-            return err(format!(
+            return Err(Error::AccountMismatch(format!(
                 "account was opened with product '{}', not '{}'",
                 self.product, p.name
-            ));
+            )));
         }
         Ok(())
     }
@@ -501,22 +502,22 @@ impl AccountCore {
             (self.schedules.len(), p.schedule_types.len(), "schedules"),
         ];
         if let Some((has, wants, what)) = shape.into_iter().find(|(a, b, _)| a != b) {
-            return err(format!(
+            return Err(Error::AccountMismatch(format!(
                 "account has {has} {what} but product '{}' has {wants}; it was opened with a different version of the product",
                 p.name
-            ));
+            )));
         }
         if let Some(t) = self
             .transactions
             .iter()
             .find(|t| usize::from(t.transaction_type) >= p.transaction_types.len())
         {
-            return err(format!(
+            return Err(Error::AccountMismatch(format!(
                 "account has a transaction of type {} but product '{}' has {} transaction types; it was opened with a different version of the product",
                 t.transaction_type,
                 p.name,
                 p.transaction_types.len()
-            ));
+            )));
         }
         Ok(())
     }
@@ -539,14 +540,16 @@ impl AccountCore {
     }
 
     /// Value-dated property on `d`, or the scalar value for a plain property.
-    pub(crate) fn property_at(&self, i: usize, d: Date) -> Result<Decimal, Error> {
+    pub(crate) fn property_at(&self, i: usize, d: Date) -> Result<Decimal, safe_expr::Error> {
         match &self.dated_properties()[i] {
             None => Ok(self.properties[i]),
             Some(series) => series
                 .range(..=d)
                 .next_back()
                 .map(|(_, v)| *v)
-                .ok_or_else(|| Error::new(format!("no property value on or before {d}"))),
+                .ok_or_else(|| {
+                    safe_expr::Error::new(format!("no property value on or before {d}"))
+                }),
         }
     }
 
@@ -599,7 +602,9 @@ impl ForecastAccount {
     pub(crate) fn check(&self, p: &AccountType, opened: bool) -> Result<(), Error> {
         self.core.check_product(p)?;
         if opened && !self.opened {
-            return err("account must be reopened with AccountTypeRuntime::reopen after loading");
+            return Err(Error::AccountMismatch(
+                "account must be reopened with AccountTypeRuntime::reopen after loading".into(),
+            ));
         }
         Ok(())
     }
@@ -628,7 +633,7 @@ impl ForecastAccount {
                 .core
                 .plan
                 .instalment_sched
-                .map_or_else(|| p.schedule_type(&i.schedule), Ok)?;
+                .map_or_else(|| p.product_schedule_type(&i.schedule), Ok)?;
             let slot = self
                 .core
                 .plan
@@ -659,10 +664,10 @@ impl ForecastAccount {
         if let (Some(solve), Some(i)) = (self.maturity(), &p.instalment) {
             let last = add_days(self.core.start_date, days as i64 - 1).unwrap_or(Date::MAX);
             if solve < self.core.start_date || solve > last {
-                return err(format!(
+                return Err(Error::InvalidParams(format!(
                     "{} {solve} must be between the start date {} and the account horizon {last}",
                     i.solve_for_date, self.core.start_date
-                ));
+                )));
             }
         }
         self.opened = true;
@@ -800,7 +805,9 @@ impl LiveAccount {
     ) -> Result<LiveAccount, Error> {
         let p = rt.product();
         if p.instalment.is_some() {
-            return err("live accounts do not support instalments");
+            return Err(Error::InvalidProduct(
+                "live accounts do not support instalments".into(),
+            ));
         }
         acc.core.check_reopen_shape(p)?;
         if let Some((d, _)) = acc
@@ -808,15 +815,15 @@ impl LiveAccount {
             .iter()
             .find(|(_, v)| v.len() != p.positions.len())
         {
-            return err(format!(
+            return Err(Error::AccountMismatch(format!(
                 "account's snapshot for {d} has the wrong number of positions"
-            ));
+            )));
         }
         if acc.open_day < acc.core.start_date {
-            return err(format!(
+            return Err(Error::InvalidParams(format!(
                 "account's open day {} is before its start date {}",
                 acc.open_day, acc.core.start_date
-            ));
+            )));
         }
         rt.restore_plan(&mut acc.core)?;
         acc.core.set_frame(acc.open_day, None);
@@ -830,7 +837,7 @@ fn horizon_days(start: Date) -> Result<usize, Error> {
     horizon(start)
         .map(|h| days_from(start, h) as usize + 1)
         .ok_or_else(|| {
-            Error::new(format!(
+            Error::InvalidParams(format!(
                 "start_date {start} is too late: accounts are processed for {} years",
                 crate::schedule::HORIZON_YEARS
             ))
@@ -839,9 +846,9 @@ fn horizon_days(start: Date) -> Result<usize, Error> {
 
 fn check_interval(schedule: &str, interval: i64) -> Result<(), Error> {
     if interval < 1 {
-        return err(format!(
+        return Err(Error::InvalidParams(format!(
             "schedule '{schedule}' interval must be at least 1, got {interval}"
-        ));
+        )));
     }
     Ok(())
 }
@@ -876,7 +883,7 @@ pub(crate) fn evaluate_schedule_with(
 
 pub(crate) fn expr_id(b: &Expressions, src: &str) -> Result<usize, Error> {
     b.expr_id(src)
-        .ok_or_else(|| Error::new(format!("expression not prepared: {src}")))
+        .ok_or_else(|| Error::InvalidProduct(format!("expression not prepared: {src}")))
 }
 
 /// Serialise instalments as `[offset, amount, is_fixed]` for the dates that have one.

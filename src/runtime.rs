@@ -10,6 +10,7 @@
 //! let solved = product.calculate_payment(&mut acc, true)?;
 //! ```
 use crate::account::{AccountCore, ForecastAccount, LiveAccount, OpenParams};
+use crate::error::Error;
 use crate::expressions::{AccountExpressions, Expressions};
 use crate::forecast;
 use crate::live::{self, Pending, PostOutcome};
@@ -25,7 +26,7 @@ use crate::solver::{self, Solved};
 use crate::state::{self, AccountState};
 use jiff::civil::Date;
 use rust_decimal::Decimal;
-use safe_expr::{Arity, Environment, Error, Namespace, Value};
+use safe_expr::{Arity, Environment, Namespace, Value};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -126,7 +127,9 @@ impl RuntimeBuilder {
     {
         let name = name.to_string();
         self.registrations.push(Box::new(move |env| {
-            env.function(&name, arity, f);
+            env.function(&name, arity, move |args| {
+                f(args).map_err(Error::into_safe_expr)
+            });
         }));
         self
     }
@@ -138,7 +141,7 @@ impl RuntimeBuilder {
     {
         let name = name.to_string();
         self.registrations.push(Box::new(move |env| {
-            env.variable(&name, f);
+            env.variable(&name, move |acc| f(acc).map_err(Error::into_safe_expr));
         }));
         self
     }
@@ -162,7 +165,9 @@ impl RuntimeBuilder {
     where
         F: Fn(&RateType, &[Value]) -> Result<Value, Error> + Send + Sync + 'static,
     {
-        self.rate_methods.register(name, arity, f);
+        self.rate_methods.register(name, arity, move |rate, args| {
+            f(rate, args).map_err(Error::into_safe_expr)
+        });
         self
     }
 
@@ -286,8 +291,9 @@ impl AccountTypeRuntime {
             _ => {
                 acc.core.check_product(&self.product)?;
                 match &self.plan {
-                    Ok(_) => Err(Error::new(
-                        "account was not opened or loaded by this runtime: use open_live or load_state",
+                    Ok(_) => Err(Error::AccountMismatch(
+                        "account was not opened or loaded by this runtime: use open_live or load_state"
+                            .into(),
                     )),
                     Err(e) => Err(e.clone()),
                 }
@@ -304,7 +310,7 @@ impl AccountTypeRuntime {
             .iter()
             .find(|t| t.name == tx.transaction_type)
         {
-            Some(t) if t.internal => Err(Error::new(format!(
+            Some(t) if t.internal => Err(Error::InvalidParams(format!(
                 "transaction type '{}' is internal and cannot be posted externally",
                 t.name
             ))),
@@ -410,7 +416,7 @@ impl AccountTypeRuntime {
             acc.dated_dates_mut().resize(p.dates.len(), None);
         }
         if acc.dated_dates().len() != p.dates.len() {
-            return Err(Error::new(format!(
+            return Err(Error::AccountMismatch(format!(
                 "account has {} value-dated date slots but product '{}' has {}",
                 acc.dated_dates().len(),
                 p.name,
@@ -420,7 +426,7 @@ impl AccountTypeRuntime {
         if !acc.supplied_schedules.is_empty()
             && acc.supplied_schedules.len() != p.schedule_types.len()
         {
-            return Err(Error::new(format!(
+            return Err(Error::AccountMismatch(format!(
                 "account has {} supplied schedule slots but product '{}' has {}",
                 acc.supplied_schedules.len(),
                 p.name,
@@ -511,9 +517,7 @@ impl AccountTypeRuntime {
     ) -> Result<Applied, Error> {
         self.check_live(acc)?;
         if !acc.core.transactions.is_empty() {
-            return Err(Error::new(
-                "take the postings of earlier calls before apply_changes",
-            ));
+            return Err(Error::UntakenPostings);
         }
         if !changes.is_empty() {
             let (next_core, from) = apply_to_clone(self, &acc.core, changes)?;
@@ -554,7 +558,7 @@ impl AccountTypeRuntime {
         if let Some(maturity) = next.maturity() {
             let moved = acc.maturity() != Some(maturity);
             let unsolvable = || {
-                Error::new(format!(
+                Error::UnsolvablePayment(format!(
                     "the loan cannot be repaid by its maturity {maturity}: no instalment on or after {a}"
                 ))
             };

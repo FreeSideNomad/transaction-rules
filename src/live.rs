@@ -1,14 +1,14 @@
 //! Live accounts: kept open on one day (the open day), posted to one transaction at a time and
 //! advanced one day-end at a time. See the guide, "Live accounts".
 use crate::account::{AccountCore, LiveAccount};
+use crate::error::{Error, PendingStaleReason};
 use crate::expressions::Expressions;
 use crate::forecast::{apply_rules, round_for};
-use crate::model::{AccountType, ExternalTransaction, Timing, Transaction, err};
+use crate::model::{AccountType, ExternalTransaction, Timing, Transaction};
 use crate::plan::eval_expr;
-use crate::schedule::days_from;
+use crate::schedule::{add_days, days_from};
 use jiff::civil::Date;
 use rust_decimal::Decimal;
-use safe_expr::Error;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 
@@ -107,21 +107,22 @@ impl Undo {
 }
 
 pub(crate) fn next_day(d: Date) -> Result<Date, Error> {
-    d.tomorrow().map_err(|_| Error::new("date out of range"))
+    d.tomorrow()
+        .map_err(|_| Error::Arithmetic("date out of range".into()))
 }
 
 fn named(c: &Ctx, tt: usize, d: Date, e: Error) -> Error {
-    Error::new(format!(
+    Error::Formula(safe_expr::Error::new(format!(
         "error calculating {} on {d}: {e}",
         c.p.transaction_types[tt].name
-    ))
+    )))
 }
 
 fn next_sequence(acc: &mut LiveAccount) -> Result<u64, Error> {
     let s = acc.next_sequence;
     acc.next_sequence = s
         .checked_add(1)
-        .ok_or_else(|| Error::new("posting sequence overflow"))?;
+        .ok_or_else(|| Error::Arithmetic("posting sequence overflow".into()))?;
     Ok(s)
 }
 
@@ -172,7 +173,7 @@ pub(crate) fn post_one(
         }
         acc.core.set_frame(d, Some(amount));
         let a = eval_expr(c.b, &entry.expr, &acc.core)
-            .and_then(|v| v.as_num())
+            .and_then(|v| Ok(v.as_num()?))
             .map_err(|x| named(c, entry.generated, d, x))?;
         post_one(c, acc, mode, entry.generated, d, a, true, sequence)?;
     }
@@ -240,7 +241,7 @@ pub(crate) fn run_scheduled(
         }
         acc.core.set_frame(d, None);
         let amount = eval_expr(c.b, &acc.core.plan.scheduled_for(timing)[k].expr, &acc.core)
-            .and_then(|v| v.as_num())
+            .and_then(|v| Ok(v.as_num()?))
             .map_err(|x| named(c, tt, d, x))?;
         let amount = round_for(&acc.core.plan, tt, amount);
         if !amount.is_zero() {
@@ -278,12 +279,12 @@ pub(crate) fn validate(
     for (i, rule) in ty.validations.iter().enumerate() {
         acc.core.set_frame(tx.value_date, Some(tx.amount));
         let ok = eval_expr(c.b, &acc.core.plan.validations[tt][i], &acc.core)
-            .and_then(|v| v.as_bool())
+            .and_then(|v| Ok(v.as_bool()?))
             .map_err(|x| {
-                Error::new(format!(
+                Error::Formula(safe_expr::Error::new(format!(
                     "error validating {} on {}: `{}`: {x}",
                     ty.name, tx.value_date, rule.expression
-                ))
+                )))
             })?;
         if !ok {
             return Ok(Some(PostOutcome::Rejected {
@@ -304,12 +305,12 @@ pub(crate) fn check_constraints(
     for (i, rule) in c.p.constraints.iter().enumerate() {
         acc.core.set_frame(d, None);
         let ok = eval_expr(c.b, &acc.core.plan.constraints[i], &acc.core)
-            .and_then(|v| v.as_bool())
+            .and_then(|v| Ok(v.as_bool()?))
             .map_err(|x| {
-                Error::new(format!(
+                Error::Formula(safe_expr::Error::new(format!(
                     "error checking constraint {} on {d}: `{}`: {x}",
                     rule.name, rule.expression
-                ))
+                )))
             })?;
         if !ok {
             return Ok(Some(PostOutcome::Rejected {
@@ -323,7 +324,9 @@ pub(crate) fn check_constraints(
 
 pub(crate) fn open_live(c: &Ctx, core: AccountCore) -> Result<LiveAccount, Error> {
     if c.p.instalment.is_some() {
-        return err("live accounts do not support instalments");
+        return Err(Error::InvalidProduct(
+            "live accounts do not support instalments".into(),
+        ));
     }
     let start = core.start_date;
     let terms_hash = crate::state::terms_hash(&core);
@@ -341,9 +344,9 @@ pub(crate) fn open_live(c: &Ctx, core: AccountCore) -> Result<LiveAccount, Error
 pub(crate) fn advance(c: &Ctx, acc: &mut LiveAccount, to: Date) -> Result<(), Error> {
     let open = acc.open_day;
     if to < open {
-        return err(format!(
+        return Err(Error::InvalidParams(format!(
             "cannot advance to {to}: the open day is already {open}"
-        ));
+        )));
     }
     let undo = Undo::take(acc, true);
     match advance_days(c, acc, open, to) {
@@ -375,10 +378,10 @@ pub(crate) fn post(
 ) -> Result<PostOutcome, Error> {
     let open = acc.open_day;
     if tx.value_date != open {
-        return err(format!(
+        return Err(Error::InvalidParams(format!(
             "value date {} is not the open day {open}: advance first, or use post_back_valued for an earlier date",
             tx.value_date
-        ));
+        )));
     }
     let tt = c.p.transaction_type(&tx.transaction_type)?;
     if let Some(r) = validate(c, acc, tt, tx)? {
@@ -417,16 +420,16 @@ impl History {
         sorted.sort_by_key(|t| t.sequence);
         for t in sorted {
             if t.value_date < v || t.value_date > open {
-                return err(format!(
+                return Err(Error::InvalidParams(format!(
                     "history posting {} has value date {}, outside {v}..={open}",
                     t.sequence, t.value_date
-                ));
+                )));
             }
             let ty = p
                 .transaction_types
                 .get(usize::from(t.transaction_type))
                 .ok_or_else(|| {
-                    Error::new(format!(
+                    Error::InvalidParams(format!(
                         "history posting {} has unknown transaction type {}",
                         t.sequence, t.transaction_type
                     ))
@@ -459,12 +462,12 @@ pub(crate) fn post_back_valued(
     let open = acc.open_day;
     let v = tx.value_date;
     if !acc.core.transactions.is_empty() {
-        return err("take the postings of earlier calls before post_back_valued");
+        return Err(Error::UntakenPostings);
     }
     if v >= open {
-        return err(format!(
+        return Err(Error::InvalidParams(format!(
             "value date {v} is not before the open day {open}: use post"
-        ));
+        )));
     }
     let n = c.p.max_back_value_days;
     check_replay_window(acc, v, open, n)?;
@@ -502,16 +505,13 @@ pub(crate) fn post_back_valued(
 }
 
 fn check_replay_window(acc: &LiveAccount, v: Date, open: Date, n: u32) -> Result<(), Error> {
-    if v < acc.core.start_date {
-        return err(format!(
-            "value date {v} is before the account's start date {}",
-            acc.core.start_date
-        ));
-    }
-    if days_from(v, open) > i64::from(n) {
-        return err(format!(
-            "value date {v} is more than {n} days before the open day {open}"
-        ));
+    let window_start = add_days(open, -i64::from(n)).unwrap_or(Date::MIN);
+    let earliest = acc.core.start_date.max(window_start);
+    if v < earliest {
+        return Err(Error::OutsideBackValueWindow {
+            value_date: v,
+            earliest,
+        });
     }
     Ok(())
 }
@@ -521,7 +521,7 @@ fn replay_snapshot(acc: &LiveAccount, v: Date) -> Result<Vec<Decimal>, Error> {
         .iter()
         .find(|(d, _)| *d == v)
         .map(|(_, s)| s.clone())
-        .ok_or_else(|| Error::new(format!("no snapshot for {v}")))
+        .ok_or_else(|| Error::InvalidParams(format!("no snapshot for {v}")))
 }
 
 /// Recompute the changed clone when its effective date precedes the open day.
@@ -604,7 +604,7 @@ pub(crate) fn rerun(
         let e = totals.entry(key).or_default();
         *e = e
             .checked_add(amount)
-            .ok_or_else(|| Error::new("overflow summing adjustments"))?;
+            .ok_or_else(|| Error::Arithmetic("overflow summing adjustments".into()))?;
         Ok(())
     };
     let mut returned: Vec<Transaction> = Vec::new();
@@ -682,7 +682,7 @@ pub(crate) fn pending(c: &Ctx, acc: &LiveAccount) -> Result<Pending, Error> {
         .rev()
         .find(|(d, _)| *d == next)
         .map(|(_, p)| p)
-        .ok_or_else(|| Error::new("no snapshot for the next day"))?;
+        .ok_or_else(|| Error::InvalidParams("no snapshot for the next day".into()))?;
     Ok(Pending {
         day,
         product_version: c.p.version,
@@ -700,32 +700,36 @@ pub(crate) fn pending(c: &Ctx, acc: &LiveAccount) -> Result<Pending, Error> {
 pub(crate) fn roll(c: &Ctx, acc: &mut LiveAccount, p: &Pending) -> Result<(), Error> {
     let day = acc.open_day;
     if p.day != day {
-        return err(format!(
-            "the pending day-end is for {}, the open day is {day}",
-            p.day
-        ));
+        return Err(Error::StalePending {
+            day,
+            reason: PendingStaleReason::DayMismatch,
+        });
     }
     if p.terms_hash != acc.terms_hash {
-        return err(format!(
-            "the pending day-end for {day} was computed under other account rules"
-        ));
+        return Err(Error::StalePending {
+            day,
+            reason: PendingStaleReason::TermsChanged,
+        });
     }
     if p.product_version != c.p.version || p.product_shape != c.shape_hash {
-        return err(format!(
-            "the pending day-end for {day} was computed under another product version"
-        ));
+        return Err(Error::StalePending {
+            day,
+            reason: PendingStaleReason::ProductChanged,
+        });
     }
     if p.base_sequence != acc.next_sequence || p.base_positions != acc.core.positions {
-        return err(format!(
-            "the pending day-end for {day} is stale: the account changed after it was computed"
-        ));
+        return Err(Error::StalePending {
+            day,
+            reason: PendingStaleReason::AccountChanged,
+        });
     }
     let n = acc.core.positions.len();
     let counted = p.next_sequence.checked_sub(p.base_sequence);
     if p.snapshot.len() != n || p.positions.len() != n || counted != Some(p.postings.len() as u64) {
-        return err(format!(
-            "the pending day-end for {day} doesn't match the account's product"
-        ));
+        return Err(Error::StalePending {
+            day,
+            reason: PendingStaleReason::ShapeMismatch,
+        });
     }
     let next = next_day(day)?;
     acc.snapshots.push((next, p.snapshot.clone()));

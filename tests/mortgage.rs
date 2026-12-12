@@ -134,7 +134,9 @@ fn redemption_schedule_has_360_monthly_dates() {
 fn invalid_expression_fails_when_runtime_is_built() {
     let mut product = mortgage::product();
     product.scheduled_transactions[0].amount_expression = "account.principal * nope(1)".into();
-    let e = AccountTypeRuntime::new(product).unwrap_err().to_string();
+    let err = AccountTypeRuntime::new(product).unwrap_err();
+    assert!(matches!(err, Error::Formula(_)));
+    let e = err.to_string();
     assert!(e.contains("nope"), "{e}");
 }
 
@@ -182,7 +184,9 @@ fn unregistered_method_is_rejected_when_runtime_is_built() {
     let mut product = mortgage::product();
     product.scheduled_transactions[0].amount_expression =
         "accountType.interest.get_rat(value_date, account.principal)".into();
-    let e = AccountTypeRuntime::new(product).unwrap_err().to_string();
+    let err = AccountTypeRuntime::new(product).unwrap_err();
+    assert!(matches!(err, Error::Formula(_)));
+    let e = err.to_string();
     assert!(e.contains("get_rat"), "{e}");
 }
 
@@ -190,12 +194,15 @@ fn unregistered_method_is_rejected_when_runtime_is_built() {
 fn unknown_names_in_lookups_are_errors_not_panics() {
     let rt = AccountTypeRuntime::new(mortgage::product()).unwrap();
     let acc = rt.open(mortgage::params()).unwrap();
-    assert!(
-        rt.position(&acc, "principle")
-            .unwrap_err()
-            .to_string()
-            .contains("principle")
-    );
-    assert!(rt.schedule(&acc, "nope").is_err());
-    assert!(rt.schedule_dates(&acc, "nope").is_err());
+    let err = rt.position(&acc, "principle").unwrap_err();
+    assert!(matches!(err, Error::InvalidParams(_)));
+    assert!(err.to_string().contains("principle"));
+    assert!(matches!(
+        rt.schedule(&acc, "nope"),
+        Err(Error::InvalidParams(_))
+    ));
+    assert!(matches!(
+        rt.schedule_dates(&acc, "nope"),
+        Err(Error::InvalidParams(_))
+    ));
 }

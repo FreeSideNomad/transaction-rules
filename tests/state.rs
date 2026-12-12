@@ -51,10 +51,9 @@ fn saving_needs_a_live_account_with_nothing_untaken() {
     let rt = runtime();
     let mut acc = opened(&rt, d(2027, 1, 1));
     rt.post(&mut acc, &deposit(dec!(1), d(2027, 1, 1))).unwrap();
-    assert_eq!(
-        rt.save_state(&acc).unwrap_err().message(),
-        "take the untaken postings before saving the state"
-    );
+    let err = rt.save_state(&acc).unwrap_err();
+    assert_eq!(err, Error::UntakenPostings);
+    assert_eq!(err.message(), "take the postings of earlier calls first");
 }
 
 #[test]
@@ -64,20 +63,23 @@ fn loading_checks_product_version_and_shape() {
 
     let mut other = deposit_product();
     other.name = "other".into();
+    let err = AccountTypeRuntime::new(other)
+        .unwrap()
+        .load_state(state.clone())
+        .unwrap_err();
+    assert!(matches!(err, Error::AccountMismatch(_)));
     assert_eq!(
-        AccountTypeRuntime::new(other)
-            .unwrap()
-            .load_state(state.clone())
-            .unwrap_err()
-            .message(),
+        err.message(),
         "state belongs to product 'everyday_savings', not 'other'"
     );
 
     let mut v2 = deposit_product();
     v2.version = 2;
     let rt2 = AccountTypeRuntime::new(v2.clone()).unwrap();
+    let err = rt2.load_state(state.clone()).unwrap_err();
+    assert!(matches!(err, Error::AccountMismatch(_)));
     assert_eq!(
-        rt2.load_state(state.clone()).unwrap_err().message(),
+        err.message(),
         "state was saved under version 1 of product 'everyday_savings'; version 2 does not declare it compatible"
     );
     v2.compatible_versions = vec![1];
@@ -91,24 +93,26 @@ fn loading_checks_product_version_and_shape() {
     let mut reshaped = deposit_product();
     reshaped.transaction_types[2].name = "interest_accrual".into();
     reshaped.scheduled_transactions[0].transaction_type = "interest_accrual".into();
+    let err = AccountTypeRuntime::new(reshaped)
+        .unwrap()
+        .load_state(state.clone())
+        .unwrap_err();
+    assert!(matches!(err, Error::AccountMismatch(_)));
     assert_eq!(
-        AccountTypeRuntime::new(reshaped)
-            .unwrap()
-            .load_state(state.clone())
-            .unwrap_err()
-            .message(),
+        err.message(),
         "state's product shape differs from product 'everyday_savings' version 1"
     );
 
     let mut wider = deposit_product();
     wider.add_position_type("extra");
     wider.compatible_versions = vec![1];
+    let err = AccountTypeRuntime::new(wider)
+        .unwrap()
+        .load_state(state)
+        .unwrap_err();
+    assert!(matches!(err, Error::AccountMismatch(_)));
     assert_eq!(
-        AccountTypeRuntime::new(wider)
-            .unwrap()
-            .load_state(state)
-            .unwrap_err()
-            .message(),
+        err.message(),
         "state has 7 positions but product 'everyday_savings' has 8"
     );
 }
