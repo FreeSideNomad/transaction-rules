@@ -19,7 +19,7 @@ use crate::namespaces::{
     standard_rate_methods,
 };
 use crate::plan::{NEXT_RUNTIME_ID, Plan, account_plan, build_product_plan};
-use crate::rules::{AccountRule, CheckCtx, check_load};
+use crate::rules::{AccountRule, CheckCtx, Resolved, check_load};
 use crate::schedule::Schedule;
 use crate::state::{self, AccountState};
 use jiff::civil::Date;
@@ -204,6 +204,16 @@ impl AccountTypeRuntime {
         )
     }
 
+    /// The account's stored rule versions, in attach order.
+    pub fn rules<'a>(&self, acc: &'a Account) -> &'a [AccountRule] {
+        &acc.rules
+    }
+
+    /// Resolve the rules active on the given value date for an account opened by this runtime.
+    pub fn resolved_on(&self, acc: &Account, d: Date) -> Resolved {
+        acc.plan.resolved_on(&self.product, d)
+    }
+
     pub(crate) fn plan(&self) -> Result<Arc<Plan>, Error> {
         self.plan.clone()
     }
@@ -246,9 +256,7 @@ impl AccountTypeRuntime {
     }
 
     fn open_base(&self, params: OpenParams) -> Result<Account, Error> {
-        let mut acc = Account::open_base(&self.product, &self.expressions, self.plan()?, params)?;
-        acc.plan = account_plan(self, &acc)?;
-        Ok(acc)
+        Account::open_base(self, params)
     }
 
     /// Open a live account: its open day is its start date, and start-of-day processing for it
@@ -382,7 +390,8 @@ impl AccountTypeRuntime {
     /// # Errors
     ///
     /// `start_date` is missing; a property is missing or unknown; a date is unknown or has no
-    /// value on the start date; a schedule expression fails or gives an interval below 1.
+    /// value on the start date; a rule is invalid; a schedule expression fails or gives an
+    /// interval below 1.
     pub fn open(&self, params: OpenParams) -> Result<Account, Error> {
         let mut acc = self.open_base(params)?;
         acc.derive(&self.product)?;

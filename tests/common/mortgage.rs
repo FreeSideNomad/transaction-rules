@@ -144,6 +144,6 @@ pub fn params() -> OpenParams {
             ("payment".into(), dec!(0).into()),
         ],
         dates: vec![("end_date".into(), END.into())],
-        schedules: vec![],
+        ..Default::default()
     }
 }

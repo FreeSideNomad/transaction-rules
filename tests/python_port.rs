@@ -118,7 +118,7 @@ mod test_loan_given {
                 ("accrual_start".into(), start.into()),
                 ("end_date".into(), end.into()),
             ],
-            schedules: vec![],
+            ..Default::default()
         }
     }
 
@@ -270,7 +270,7 @@ mod test_runtime {
                 ("withholdingTax".into(), dec!(0.2).into()),
             ],
             dates: vec![],
-            schedules: vec![],
+            ..Default::default()
         }
     }
 
@@ -294,7 +294,7 @@ mod test_runtime {
                 ),
             ],
             dates: vec![],
-            schedules: vec![],
+            ..Default::default()
         };
         let mut acc = rt.open(params).unwrap();
         let external = group_by_date(vec![ExternalTransaction {

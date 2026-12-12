@@ -54,7 +54,7 @@ fn params(fee_rate: Decimal) -> OpenParams {
         start_date: Some(d(2025, 1, 1)),
         properties: vec![("fee_rate".into(), fee_rate.into())],
         dates: vec![],
-        schedules: vec![],
+        ..Default::default()
     }
 }
 

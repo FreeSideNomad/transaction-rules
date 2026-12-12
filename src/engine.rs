@@ -1,14 +1,16 @@
 //! Configuration, accounts and the forecast engine.
 //! Semantics match the original transaction-accounts library, so results compare exactly.
 use crate::expressions::Expressions;
-use crate::plan::{Plan, SchedRef, account_plan, eval_expr};
-use crate::rules::DateValue;
+use crate::plan::{
+    Plan, SchedRef, account_plan, eval_expr, evaluate_schedule_bodies, plan_with_rules,
+};
+use crate::rules::{AccountRule, CheckCtx, DateValue, check_attach};
 use crate::runtime::AccountTypeRuntime;
 use crate::schedule::{Schedule, add_days, days_from, horizon};
 use jiff::civil::Date;
 use rust_decimal::RoundingStrategy;
 use rust_decimal::prelude::*;
-use safe_expr::Error;
+use safe_expr::{Error, Value};
 use serde::{Deserialize, Serialize};
 use std::any::{Any, TypeId};
 use std::cell::Cell;
@@ -619,6 +621,8 @@ pub struct OpenParams {
     pub dates: Vec<(String, DateValue)>,
     /// Pre-built schedules that replace the ones computed from the schedule types.
     pub schedules: Vec<(String, Schedule)>,
+    /// Rules to attach before evaluating schedules and opening the account.
+    pub rules: Vec<AccountRule>,
 }
 
 /// A transaction supplied from outside the product rules (deposit, withdrawal, ...).
@@ -663,6 +667,9 @@ pub struct Account {
     /// Value-dated date series, by date index.
     #[serde(default)]
     pub dated_dates: Vec<Option<BTreeMap<Date, Date>>>,
+    /// Account rule versions, in attach order.
+    #[serde(default)]
+    pub(crate) rules: Vec<AccountRule>,
     /// Schedules in effect on the start date, in [`AccountType::schedule_types`] order.
     pub schedules: Vec<Schedule>,
     /// Whether each schedule was supplied at open, by schedule index.
@@ -715,6 +722,12 @@ impl std::fmt::Debug for Extensions {
 }
 
 impl Account {
+    /// Whether two accounts use the same compiled plan allocation.
+    #[doc(hidden)]
+    pub fn shares_plan_with(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.plan, &other.plan)
+    }
+
     /// Attach an application object of type `T` (one per type; replaces an earlier one).
     /// Expose it to expressions with [`per_account`](crate::per_account).
     pub fn insert_extension<T: Any + Send + Sync>(&mut self, value: T) {
@@ -786,7 +799,13 @@ pub(crate) fn evaluate_schedule(
     b: &Expressions,
     acc: &Account,
 ) -> Result<Schedule, Error> {
-    let eval = |src| b.eval(expr_id(b, src)?, acc);
+    evaluate_schedule_with(s, |src| b.eval(expr_id(b, src)?, acc))
+}
+
+pub(crate) fn evaluate_schedule_with(
+    s: &ScheduleType,
+    eval: impl Fn(&str) -> Result<Value, Error>,
+) -> Result<Schedule, Error> {
     let start = eval(&s.start_date_expression)?.as_date()?;
     let interval = eval(&s.interval_expression)?.as_int()?;
     check_interval(&s.name, interval)?;
@@ -946,12 +965,9 @@ mod sparse_instalments {
 
 impl Account {
     /// Check the parameters and evaluate the start-date schedules.
-    pub(crate) fn open_base(
-        p: &AccountType,
-        b: &Expressions,
-        plan: Arc<Plan>,
-        params: OpenParams,
-    ) -> Result<Account, Error> {
+    pub(crate) fn open_base(rt: &AccountTypeRuntime, params: OpenParams) -> Result<Account, Error> {
+        let p = rt.product();
+        let b = rt.expressions();
         let start_date = params
             .start_date
             .ok_or_else(|| Error::new("start_date is required"))?;
@@ -992,6 +1008,18 @@ impl Account {
                 }
             }
         }
+        if !params.rules.is_empty() {
+            check_attach(
+                &CheckCtx {
+                    p,
+                    rt,
+                    start_date: Some(start_date),
+                },
+                &[],
+                &params.rules,
+            )?;
+        }
+        let plan = plan_with_rules(rt, &params.rules, false)?;
         let mut acc = Account {
             product: p.name.clone(),
             start_date,
@@ -1000,6 +1028,7 @@ impl Account {
             dated_properties,
             dates,
             dated_dates,
+            rules: params.rules,
             schedules: Vec::new(),
             supplied_schedules: vec![false; p.schedule_types.len()],
             transactions: Vec::new(),
@@ -1031,6 +1060,8 @@ impl Account {
                 };
             acc.schedules.push(schedule);
         }
+        evaluate_schedule_bodies(rt, &mut acc, &[])?;
+        acc.plan = account_plan(rt, &acc)?;
         Ok(acc)
     }
 
@@ -1044,6 +1075,7 @@ impl Account {
             dated_properties: s.dated_properties,
             dates: s.dates,
             dated_dates: vec![None; p.dates.len()],
+            rules: Vec::new(),
             schedules: s.schedules,
             supplied_schedules: vec![false; p.schedule_types.len()],
             transactions: Vec::new(),
@@ -1140,17 +1172,11 @@ impl Account {
         let days = horizon_days(self.start_date)?;
         let start_date = self.start_date;
         self.due = if self.plan.has_account_terms {
-            (0..self.schedules.len())
-                .map(|i| {
-                    (0..days)
-                        .map(|offset| {
-                            add_days(start_date, offset as i64).is_some_and(|day| {
-                                self.plan.is_due(self, SchedRef::Product(i), day)
-                            })
-                        })
-                        .collect()
-                })
-                .collect()
+            let mut flags = vec![Vec::new(); self.plan.due_index.len()];
+            for (&schedule, &index) in &self.plan.due_index {
+                flags[index] = self.resolved_due_flags(schedule, days);
+            }
+            flags
         } else {
             self.schedules
                 .iter_mut()
@@ -1163,7 +1189,11 @@ impl Account {
                 .plan
                 .instalment_sched
                 .map_or_else(|| p.schedule_type(&i.schedule), Ok)?;
-            for (off, due) in self.due[sched].iter().enumerate() {
+            let slot = self
+                .plan
+                .due_slot(SchedRef::Product(sched))
+                .expect("the instalment schedule has due flags");
+            for (off, due) in self.due[slot].iter().enumerate() {
                 if *due {
                     instalments[off] = Some(
                         self.instalments
@@ -1217,13 +1247,29 @@ impl Account {
     }
 
     pub(crate) fn schedule_dates(&self, p: &AccountType, name: &str) -> Result<Vec<Date>, Error> {
-        let s = p.schedule_type(name)?;
-        Ok(self.due[s]
+        let schedule = SchedRef::Product(p.schedule_type(name)?);
+        let uncached;
+        let flags = if let Some(slot) = self.plan.due_slot(schedule) {
+            &self.due[slot]
+        } else {
+            uncached = self.resolved_due_flags(schedule, horizon_days(self.start_date)?);
+            &uncached
+        };
+        Ok(flags
             .iter()
             .enumerate()
             .filter(|(_, due)| **due)
             .filter_map(|(off, _)| add_days(self.start_date, off as i64))
             .collect())
+    }
+
+    fn resolved_due_flags(&self, schedule: SchedRef, days: usize) -> Vec<bool> {
+        (0..days)
+            .map(|offset| {
+                add_days(self.start_date, offset as i64)
+                    .is_some_and(|day| self.plan.is_due(self, schedule, day))
+            })
+            .collect()
     }
 
     /// Value-dated property on `d`, or the scalar value for a plain property.
@@ -1341,11 +1387,7 @@ fn run_scheduled(
         if entry.timing != timing || !entry.active.on(value_date) {
             continue;
         }
-        // Forecast flags are indexed by product schedule.
-        let SchedRef::Product(sched) = entry.sched else {
-            continue;
-        };
-        if !acc.due[sched].get(off).copied().unwrap_or(false) {
+        if !acc.due[entry.due_slot].get(off).copied().unwrap_or(false) {
             continue;
         }
         let tt = entry.tt;

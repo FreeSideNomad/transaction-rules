@@ -30,6 +30,36 @@ impl From<Date> for DateValue {
     }
 }
 
+/// The account's active rules on a value date.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Resolved {
+    /// Active schedules, whether or not they are due on this date.
+    pub schedules: Vec<(String, Source)>,
+    /// Active scheduled transactions in posting order.
+    pub scheduled_transactions: Vec<(String, Source)>,
+    /// Active triggers in product-then-add order.
+    pub triggers: Vec<(String, Source)>,
+    /// Product rate tables and active account-added rate tables.
+    pub rates: Vec<(String, Source)>,
+}
+
+/// Where a resolved rule comes from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Source {
+    /// The product rule.
+    Product,
+    /// An account version replacing a product rule.
+    Replaced {
+        /// The replacement rule's id.
+        id: String,
+    },
+    /// An account version adding a rule.
+    Added {
+        /// The added rule's id.
+        id: String,
+    },
+}
+
 /// One effective-dated version of an account rule.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AccountRule {
@@ -254,14 +284,14 @@ impl AccountRule {
         self.effective_to == Some(self.effective_from)
     }
 
-    fn body(&self) -> Option<&RuleBody> {
+    pub(crate) fn body(&self) -> Option<&RuleBody> {
         match &self.action {
             RuleAction::Add(body) | RuleAction::Replace(body) => Some(body),
             RuleAction::Suppress { .. } => None,
         }
     }
 
-    fn error(&self, reason: impl std::fmt::Display) -> Error {
+    pub(crate) fn error(&self, reason: impl std::fmt::Display) -> Error {
         Error::new(format!("rule {}: {reason}", self.id))
     }
 }
@@ -459,10 +489,6 @@ fn check_transaction_rules(product: &AccountType, rules: &[AccountRule]) -> Resu
     unreachable!("the same union failed its checks before replay")
 }
 
-#[allow(
-    dead_code,
-    reason = "called when batch changes and rules at open are wired in"
-)]
 pub(crate) fn check_attach(
     c: &CheckCtx<'_>,
     before: &[AccountRule],

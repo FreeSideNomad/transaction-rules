@@ -307,3 +307,454 @@ fn custom_environment_cannot_supply_the_reserved_root() {
         "the namespace root 'accountRate' is reserved for account rate tables"
     );
 }
+
+fn open_fee(rt: &AccountTypeRuntime, start: Date, rules: Vec<AccountRule>) -> Account {
+    let mut acc = rt
+        .open_live(OpenParams {
+            start_date: Some(start),
+            rules,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(
+        rt.post(
+            &mut acc,
+            &ExternalTransaction {
+                transaction_type: "deposit".into(),
+                amount: dec!(1000),
+                value_date: start,
+            },
+        )
+        .unwrap(),
+        PostOutcome::Posted
+    );
+    acc
+}
+
+fn fees(rt: &AccountTypeRuntime, ts: &[Transaction]) -> Vec<(Date, rust_decimal::Decimal)> {
+    ts.iter()
+        .filter(|t| rt.product().transaction_type_name(t.transaction_type) == Some("monthly_fee"))
+        .map(|t| (t.value_date, t.amount))
+        .collect()
+}
+
+#[test]
+fn fee_waiver_suppresses_the_fee_for_the_period() {
+    let rt = AccountTypeRuntime::new(fee_test_product(true)).unwrap();
+    let waiver = rule(
+        "w",
+        d(2027, 2, 1),
+        Some(d(2027, 5, 1)),
+        suppress(RuleKind::ScheduledTransaction, "monthly_fee"),
+    );
+    let mut acc = open_fee(&rt, d(2027, 1, 1), vec![waiver]);
+    rt.advance(&mut acc, d(2027, 6, 1)).unwrap();
+    assert_eq!(
+        fees(&rt, &rt.take_postings(&mut acc)),
+        vec![(d(2027, 1, 31), dec!(5)), (d(2027, 5, 31), dec!(5))]
+    );
+}
+
+#[test]
+fn a_replacement_runs_in_the_product_rules_slot() {
+    let mut p = fee_test_product(false);
+    p.add_transaction_type("observation", false)
+        .credit("accrued");
+    p.add_scheduled_transaction(
+        "observe_fee",
+        "month_end",
+        Timing::EndOfDay,
+        "observation",
+        "account.balance",
+    );
+    let rt = AccountTypeRuntime::new(p).unwrap();
+    let cheaper = rule(
+        "c",
+        d(2027, 2, 1),
+        None,
+        RuleAction::Replace(scheduled(
+            "monthly_fee",
+            "month_end",
+            Timing::EndOfDay,
+            "monthly_fee",
+            "2",
+        )),
+    );
+    let after_fee = rule(
+        "after",
+        d(2027, 2, 1),
+        None,
+        RuleAction::Add(scheduled(
+            "after_fee",
+            "month_end",
+            Timing::EndOfDay,
+            "standing_order_out",
+            "account.balance",
+        )),
+    );
+    let mut acc = open_fee(&rt, d(2027, 1, 1), vec![after_fee, cheaper]);
+    rt.advance(&mut acc, d(2027, 3, 1)).unwrap();
+    let postings = rt.take_postings(&mut acc);
+    assert_eq!(
+        fees(&rt, &postings),
+        vec![(d(2027, 1, 31), dec!(5)), (d(2027, 2, 28), dec!(2))]
+    );
+    let tail = &postings[postings.len() - 2..];
+    assert_eq!(
+        tail.iter()
+            .map(|t| (
+                rt.product().transaction_type_name(t.transaction_type),
+                t.amount
+            ))
+            .collect::<Vec<_>>(),
+        vec![
+            (Some("observation"), dec!(993)),
+            (Some("standing_order_out"), dec!(993))
+        ]
+    );
+}
+
+#[test]
+fn resolved_on_reports_sources() {
+    let rt = rt();
+    let w = rule(
+        "w",
+        d(2027, 2, 1),
+        Some(d(2027, 5, 1)),
+        suppress(RuleKind::ScheduledTransaction, "monthly_fee"),
+    );
+    let acc = open_fee(&rt, d(2027, 1, 1), vec![w]);
+    let r = rt.resolved_on(&acc, d(2027, 3, 1));
+    assert_eq!(
+        r.scheduled_transactions,
+        vec![("accrual".into(), Source::Product)]
+    );
+    let r = rt.resolved_on(&acc, d(2027, 5, 1));
+    assert_eq!(
+        r.scheduled_transactions,
+        vec![
+            ("accrual".into(), Source::Product),
+            ("monthly_fee".into(), Source::Product)
+        ]
+    );
+}
+
+#[test]
+fn an_account_with_no_rules_shares_the_product_plan() {
+    let rt = rt();
+    let a = open_fee(&rt, d(2027, 1, 1), vec![]);
+    let b = open_fee(&rt, d(2027, 1, 1), vec![]);
+    assert!(Account::shares_plan_with(&a, &b));
+}
+
+#[test]
+fn trigger_adds_keep_their_first_names_slot_across_versions() {
+    let mut p = fee_test_product(false);
+    p.add_trigger_transaction("first", "deposit", "sweep_out", "1");
+    p.add_trigger_transaction("second", "deposit", "sweep_out", "2");
+    let rt = AccountTypeRuntime::new(p).unwrap();
+    let start = d(2027, 2, 1);
+    let earlier = d(2027, 1, 1);
+    let action = |name, amount| RuleAction::Add(trigger(name, "deposit", "sweep_out", amount));
+    let rules = vec![
+        rule("a1", earlier, Some(start), action("a", "3")),
+        rule("b", start, None, action("b", "4")),
+        rule("a2", start, None, action("a", "5")),
+        rule(
+            "replace",
+            start,
+            None,
+            RuleAction::Replace(trigger("first", "deposit", "sweep_out", "6")),
+        ),
+    ];
+    let mut acc = rt
+        .open_live(OpenParams {
+            start_date: Some(earlier),
+            rules,
+            ..Default::default()
+        })
+        .unwrap();
+    rt.advance(&mut acc, start).unwrap();
+    rt.take_postings(&mut acc);
+    rt.post(
+        &mut acc,
+        &ExternalTransaction {
+            value_date: start,
+            transaction_type: "deposit".into(),
+            amount: dec!(1000),
+        },
+    )
+    .unwrap();
+    let postings = rt.take_postings(&mut acc);
+    assert_eq!(
+        postings.iter().map(|tx| tx.amount).collect::<Vec<_>>(),
+        vec![dec!(1000), dec!(6), dec!(2), dec!(5), dec!(4)]
+    );
+    assert_eq!(
+        rt.resolved_on(&acc, start).triggers,
+        vec![
+            (
+                "first".into(),
+                Source::Replaced {
+                    id: "replace".into()
+                }
+            ),
+            ("second".into(), Source::Product),
+            ("a".into(), Source::Added { id: "a2".into() }),
+            ("b".into(), Source::Added { id: "b".into() }),
+        ]
+    );
+}
+
+#[test]
+fn open_evaluates_schedules_with_final_rates_and_overwrites_supplied_bodies() {
+    let mut p = fee_test_product(false);
+    p.add_date_type("payday");
+    p.schedule_types[0].interval_expression =
+        "10000 * accountType.interest.get_rate(account.start_date, 1)".into();
+    let rt = AccountTypeRuntime::new(p).unwrap();
+    let start = d(2027, 1, 1);
+    let from = d(2027, 1, 2);
+    let payday = d(2027, 1, 3);
+    let rules = vec![
+        rule(
+            "payment",
+            from,
+            None,
+            RuleAction::Add(scheduled(
+                "payment",
+                "account:pay",
+                Timing::EndOfDay,
+                "standing_order_out",
+                "25",
+            )),
+        ),
+        rule(
+            "schedule",
+            from,
+            None,
+            RuleAction::Add(RuleBody::Schedule {
+                definition: ScheduleType::new(
+                    "pay",
+                    Frequency::Daily,
+                    EndType::NoEnd,
+                    "100 * accountRate.bonus.get_rate(account.start_date, 1) + account.balance",
+                    "account.payday",
+                ),
+                evaluated: Some(Schedule::new(from, EndType::NoEnd, Frequency::Daily, 1)),
+            }),
+        ),
+        rule(
+            "negotiated",
+            start,
+            None,
+            RuleAction::Replace(rate(
+                "interest",
+                &[(dec!(0), dec!(1000000000000), dec!(0.0002))],
+            )),
+        ),
+        rule(
+            "bonus",
+            from,
+            None,
+            RuleAction::Add(rate("bonus", &[(dec!(0), dec!(1000000000000), dec!(0.02))])),
+        ),
+        rule(
+            "pause",
+            payday,
+            Some(d(2027, 1, 4)),
+            suppress(RuleKind::Schedule, "daily"),
+        ),
+    ];
+    let acc = rt
+        .open(OpenParams {
+            start_date: Some(start),
+            dates: vec![(
+                "payday".into(),
+                DateValue::Dated([(start, start), (from, payday)].into()),
+            )],
+            rules,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(acc.schedules[0].interval, 2);
+    assert_eq!(
+        rt.schedule_dates(&acc, "daily").unwrap()[..2],
+        [start, d(2027, 1, 5)]
+    );
+    let RuleAction::Add(RuleBody::Schedule {
+        evaluated: Some(schedule),
+        ..
+    }) = &rt.rules(&acc)[1].action
+    else {
+        panic!("missing evaluated schedule")
+    };
+    assert_eq!(schedule.interval, 2);
+    let resolved = rt.resolved_on(&acc, payday);
+    assert_eq!(
+        resolved.schedules,
+        vec![
+            ("month_end".into(), Source::Product),
+            (
+                "pay".into(),
+                Source::Added {
+                    id: "schedule".into()
+                }
+            ),
+        ]
+    );
+    assert_eq!(
+        resolved.rates,
+        vec![
+            (
+                "interest".into(),
+                Source::Replaced {
+                    id: "negotiated".into()
+                }
+            ),
+            ("bonus".into(), Source::Added { id: "bonus".into() }),
+        ]
+    );
+
+    // Reopen rebuilds the forecast plan using the stored schedule evaluation.
+    let mut acc = rt
+        .reopen(serde_json::from_str(&serde_json::to_string(&acc).unwrap()).unwrap())
+        .unwrap();
+    let external = group_by_date(vec![ExternalTransaction {
+        transaction_type: "deposit".into(),
+        amount: dec!(1000),
+        value_date: start,
+    }]);
+    rt.forecast_with_external(&mut acc, d(2027, 1, 6), &external)
+        .unwrap();
+    let payments = acc
+        .transactions
+        .iter()
+        .filter(|t| {
+            rt.product().transaction_type_name(t.transaction_type) == Some("standing_order_out")
+        })
+        .map(|t| (t.value_date, t.amount))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        payments,
+        vec![(payday, dec!(25)), (d(2027, 1, 5), dec!(25))]
+    );
+}
+
+#[test]
+fn opening_with_rules_checks_the_account_start_and_rate_reach() {
+    let rt = rt();
+    let start = d(2027, 2, 1);
+    let open = |rule| {
+        rt.open_live(OpenParams {
+            start_date: Some(start),
+            rules: vec![rule],
+            ..Default::default()
+        })
+    };
+    let before_start = rule(
+        "early",
+        d(2027, 1, 31),
+        None,
+        suppress(RuleKind::Schedule, "daily"),
+    );
+    assert!(
+        open(before_start)
+            .unwrap_err()
+            .message()
+            .starts_with("rule early:")
+    );
+    let short = rule(
+        "short",
+        start,
+        None,
+        RuleAction::Replace(rate("interest", &[(dec!(0), dec!(50000), dec!(0.07))])),
+    );
+    assert!(
+        open(short)
+            .unwrap_err()
+            .message()
+            .starts_with("rule short:")
+    );
+}
+
+#[test]
+fn resolved_scheduled_transactions_follow_the_days_posting_order() {
+    let rt = rt();
+    let day = d(2027, 1, 1);
+    let addition = rule(
+        "early",
+        day,
+        None,
+        RuleAction::Add(scheduled(
+            "early_payment",
+            "daily",
+            Timing::StartOfDay,
+            "standing_order_out",
+            "1",
+        )),
+    );
+    let acc = rt
+        .open(OpenParams {
+            start_date: Some(day),
+            rules: vec![addition],
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(
+        rt.resolved_on(&acc, day).scheduled_transactions,
+        vec![
+            ("early_payment".into(), Source::Added { id: "early".into() }),
+            ("accrual".into(), Source::Product),
+            ("monthly_fee".into(), Source::Product),
+        ]
+    );
+}
+
+#[test]
+fn instalments_follow_a_suppressed_and_replaced_schedule() {
+    let rt = AccountTypeRuntime::new(common::mortgage::product()).unwrap();
+    let mut params = common::mortgage::params();
+    let march = d(2025, 3, 15);
+    let april = d(2025, 4, 15);
+    params.rules = vec![
+        rule(
+            "holiday",
+            d(2025, 2, 1),
+            Some(march),
+            suppress(RuleKind::Schedule, "redemption"),
+        ),
+        rule(
+            "shift",
+            march,
+            Some(april),
+            RuleAction::Replace(RuleBody::Schedule {
+                definition: ScheduleType::new(
+                    "redemption",
+                    Frequency::Monthly,
+                    EndType::NoEnd,
+                    "1",
+                    "value_date + days(5)",
+                ),
+                evaluated: None,
+            }),
+        ),
+    ];
+    let mut acc = rt.open(params).unwrap();
+    assert_eq!(
+        &rt.schedule_dates(&acc, "redemption").unwrap()[..2],
+        &[d(2025, 3, 20), april]
+    );
+    acc.apply_calculated_instalment(dec!(2500));
+    rt.forecast(&mut acc, april).unwrap();
+    let payments = acc
+        .transactions
+        .iter()
+        .filter(|t| rt.product().transaction_type_name(t.transaction_type) == Some("redemption"))
+        .map(|t| (t.value_date, t.amount))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        payments,
+        vec![(d(2025, 3, 20), dec!(2500)), (april, dec!(2500))]
+    );
+}
