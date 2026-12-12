@@ -55,7 +55,8 @@ fn main() {
 
     // micro: the daily accrual expression alone
     let mut acc = rt.open(mortgage::params()).unwrap();
-    acc.positions[0] = dec!(500000);
+    rt.forecast(&mut acc, mortgage::START).unwrap();
+    assert_eq!(acc.positions()[0], dec!(500000));
     acc.set_frame(mortgage::START, None);
     let ex = rt.expressions();
     let id = ex

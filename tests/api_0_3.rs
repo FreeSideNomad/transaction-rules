@@ -1,0 +1,315 @@
+//! Tests for 0.3 API encapsulation, constructors/Default, non_exhaustive structs, and
+//! BusinessDayAdjustment rejection.
+use rust_decimal::Decimal;
+use rust_decimal_macros::dec;
+use transaction_rules::*;
+
+fn d(y: i16, m: i8, day: i8) -> Date {
+    Date::new(y, m, day).unwrap()
+}
+
+fn simple_product() -> AccountType {
+    let mut p = AccountType::new("api_test");
+    p.add_position_type("balance");
+    p.add_property_type("fee");
+    p.add_date_type("maturity");
+    let mut dep = TransactionType::new("deposit", false);
+    dep.credit("balance");
+    p.transaction_types.push(dep);
+    p.add_transaction_type("fee", false).debit("balance");
+    p.add_schedule_type(ScheduleType {
+        name: "monthly".into(),
+        frequency: Frequency::Monthly,
+        end_type: EndType::NoEnd,
+        interval_expression: "1".into(),
+        start_date_expression: "account.start_date".into(),
+        ..Default::default()
+    });
+    p.add_scheduled_transaction("fee", "monthly", Timing::EndOfDay, "fee", "account.fee");
+    p
+}
+
+#[test]
+fn account_getters_and_open_params_constructors() {
+    let rt = AccountTypeRuntime::new(simple_product()).unwrap();
+    let start = d(2027, 1, 1);
+    let maturity = d(2028, 1, 1);
+    let custom_sched = Schedule::new(start, EndType::NoEnd, Frequency::Monthly, 2);
+    let waiver = AccountRule {
+        id: "w1".into(),
+        effective_from: d(2027, 3, 1),
+        effective_to: Some(d(2027, 4, 1)),
+        recorded_on: start,
+        action: RuleAction::Suppress {
+            kind: RuleKind::ScheduledTransaction,
+            name: "fee".into(),
+        },
+    };
+    let mut acc = rt
+        .open(
+            OpenParams::new(start)
+                .with_property("fee", PropertyValue::dated([(start, dec!(5))]))
+                .with_date("maturity", DateValue::Dated([(start, maturity)].into()))
+                .with_schedule("monthly", custom_sched.clone())
+                .with_rule(waiver),
+        )
+        .unwrap();
+
+    assert_eq!(acc.product(), "api_test");
+    assert_eq!(acc.start_date(), start);
+    assert_eq!(acc.positions(), &[Decimal::ZERO]);
+    assert_eq!(acc.properties(), &[Decimal::ZERO]);
+    assert_eq!(acc.dated_properties().len(), 1);
+    assert_eq!(
+        acc.dated_properties()[0].as_ref().unwrap().get(&start),
+        Some(&dec!(5))
+    );
+    assert_eq!(acc.dates(), &[maturity]);
+    assert_eq!(acc.dated_dates().len(), 1);
+    assert_eq!(
+        acc.dated_dates()[0].as_ref().unwrap().get(&start),
+        Some(&maturity)
+    );
+    assert_eq!(acc.schedules(), &[custom_sched]);
+    assert!(acc.transactions().is_empty());
+
+    rt.forecast(&mut acc, d(2027, 1, 2)).unwrap();
+    assert_eq!(acc.transactions().len(), 1);
+    assert_eq!(acc.transactions()[0].amount, dec!(5.00));
+    assert_eq!(acc.positions(), &[dec!(-5.00)]);
+}
+
+#[test]
+fn non_exhaustive_return_types_and_config_defaults() {
+    // Config structs support Default and clean constructors.
+    let _ = AccountType::default();
+    let _ = TransactionType::default();
+    let _ = OpenParams::default();
+    let _ = ScheduleType::default();
+    assert_eq!(
+        ScheduleType::default().business_day_adjustment,
+        BusinessDayAdjustment::NoAdjustment
+    );
+
+    let rt = AccountTypeRuntime::new(simple_product()).unwrap();
+    let mut acc = rt
+        .open_live(
+            OpenParams::new(d(2027, 1, 1))
+                .with_property("fee", dec!(5))
+                .with_date("maturity", d(2028, 1, 1)),
+        )
+        .unwrap();
+
+    let Applied { solved, .. } = rt.apply_changes(&mut acc, &[], &[]).unwrap();
+    assert!(solved.is_none());
+
+    let Pending {
+        day, terms_hash, ..
+    } = rt.pending(&acc).unwrap();
+    assert_eq!(day, d(2027, 1, 1));
+    assert_ne!(terms_hash, 0);
+
+    let Resolved {
+        schedules,
+        scheduled_transactions,
+        ..
+    } = rt.resolved_on(&acc, d(2027, 1, 1));
+    assert_eq!(schedules.len(), 1);
+    assert!(matches!(schedules[0].1, Source::Product));
+    assert_eq!(scheduled_transactions.len(), 1);
+
+    let mut f1 = rt
+        .open(
+            OpenParams::new(d(2027, 1, 1))
+                .with_property("fee", dec!(5))
+                .with_date("maturity", d(2028, 1, 1)),
+        )
+        .unwrap();
+    let mut f2 = rt
+        .open(
+            OpenParams::new(d(2027, 1, 1))
+                .with_property("fee", dec!(7))
+                .with_date("maturity", d(2028, 1, 1)),
+        )
+        .unwrap();
+    rt.forecast(&mut f1, d(2027, 1, 2)).unwrap();
+    rt.forecast(&mut f2, d(2027, 1, 2)).unwrap();
+    let diff = valuation_difference(rt.product(), f1.transactions(), f2.transactions());
+    let TransactionDifference {
+        transaction_type,
+        amount,
+        ..
+    } = &diff[&d(2027, 1, 1)][0];
+    assert_eq!(transaction_type, "fee");
+    assert_eq!(*amount, dec!(2.00));
+}
+
+#[test]
+fn unsupported_business_day_adjustment_rejected_at_build() {
+    for adj in [
+        BusinessDayAdjustment::NextWorkingDay,
+        BusinessDayAdjustment::PreviousWorkingDay,
+        BusinessDayAdjustment::ClosestWorkingDay,
+    ] {
+        let mut p = simple_product();
+        p.schedule_types[0].business_day_adjustment = adj;
+        let err = AccountTypeRuntime::new(p).unwrap_err();
+        assert!(
+            err.message().contains("monthly") && err.message().contains("NoAdjustment"),
+            "unexpected error for {adj:?}: {}",
+            err.message()
+        );
+    }
+}
+
+#[test]
+fn unsupported_business_day_adjustment_rejected_at_open_and_open_live() {
+    let rt = AccountTypeRuntime::new(simple_product()).unwrap();
+    let start = d(2027, 1, 1);
+
+    for adj in [
+        BusinessDayAdjustment::NextWorkingDay,
+        BusinessDayAdjustment::PreviousWorkingDay,
+        BusinessDayAdjustment::ClosestWorkingDay,
+    ] {
+        let mut bad_sched = Schedule::new(start, EndType::NoEnd, Frequency::Monthly, 1);
+        bad_sched.adjustment = adj;
+        let params = OpenParams::new(start)
+            .with_property("fee", dec!(5))
+            .with_schedule("monthly", bad_sched);
+
+        let err_open = rt.open(params.clone()).unwrap_err();
+        assert!(
+            err_open.message().contains("monthly") && err_open.message().contains("NoAdjustment"),
+            "unexpected open error for {adj:?}: {}",
+            err_open.message()
+        );
+        let err_live = rt.open_live(params).unwrap_err();
+        assert!(
+            err_live.message().contains("monthly") && err_live.message().contains("NoAdjustment"),
+            "unexpected open_live error for {adj:?}: {}",
+            err_live.message()
+        );
+
+        // Also reject via OpenParams::rules.
+        let mut bad_def = ScheduleType::new(
+            "extra",
+            Frequency::Monthly,
+            EndType::NoEnd,
+            "1",
+            "account.start_date",
+        );
+        bad_def.business_day_adjustment = adj;
+        let rule = AccountRule {
+            id: "r1".into(),
+            effective_from: start,
+            effective_to: None,
+            recorded_on: start,
+            action: RuleAction::Add(RuleBody::Schedule {
+                definition: bad_def,
+                evaluated: None,
+            }),
+        };
+        let rule_params = OpenParams::new(start)
+            .with_property("fee", dec!(5))
+            .with_rule(rule);
+        assert!(rt.open(rule_params.clone()).is_err());
+        assert!(rt.open_live(rule_params).is_err());
+    }
+}
+
+#[test]
+fn unsupported_business_day_adjustment_rejected_at_load_state_reopen_and_rules() {
+    let rt = AccountTypeRuntime::new(simple_product()).unwrap();
+    let start = d(2027, 1, 1);
+    let mut acc = rt
+        .open_live(OpenParams::new(start).with_property("fee", dec!(5)))
+        .unwrap();
+
+    // Reject on load_state when a stored schedule has a non-NoAdjustment adjustment.
+    let base_state = rt.save_state(&acc).unwrap();
+    for adj in [
+        BusinessDayAdjustment::NextWorkingDay,
+        BusinessDayAdjustment::PreviousWorkingDay,
+        BusinessDayAdjustment::ClosestWorkingDay,
+    ] {
+        let mut bad_state = base_state.clone();
+        bad_state.schedules[0].adjustment = adj;
+        let err = rt.load_state(bad_state).unwrap_err();
+        assert!(
+            err.message().contains("monthly") && err.message().contains("NoAdjustment"),
+            "unexpected load_state error for {adj:?}: {}",
+            err.message()
+        );
+    }
+
+    // Reject on reopen when a deserialised Account carries a non-NoAdjustment schedule.
+    let forecast_acc = rt
+        .open(OpenParams::new(start).with_property("fee", dec!(5)))
+        .unwrap();
+    let mut acc_json = serde_json::to_value(&forecast_acc).unwrap();
+    acc_json["schedules"][0]["adjustment"] = serde_json::json!("NextWorkingDay");
+    let bad_acc: Account = serde_json::from_value(acc_json).unwrap();
+    let err = rt.reopen(bad_acc).unwrap_err();
+    assert!(
+        err.message().contains("monthly") && err.message().contains("NoAdjustment"),
+        "unexpected reopen error: {}",
+        err.message()
+    );
+
+    // Reject on apply_changes and check_rules for an account schedule rule.
+    let mut bad_def = ScheduleType::new(
+        "monthly",
+        Frequency::Monthly,
+        EndType::NoEnd,
+        "1",
+        "account.start_date",
+    );
+    bad_def.business_day_adjustment = BusinessDayAdjustment::PreviousWorkingDay;
+    let bad_rule = AccountRule {
+        id: "sched-replace".into(),
+        effective_from: d(2027, 2, 1),
+        effective_to: None,
+        recorded_on: start,
+        action: RuleAction::Replace(RuleBody::Schedule {
+            definition: bad_def,
+            evaluated: None,
+        }),
+    };
+    let err = rt
+        .apply_changes(&mut acc, &[AccountChange::Attach(bad_rule.clone())], &[])
+        .unwrap_err();
+    assert!(err.message().contains("sched-replace"));
+    assert!(err.message().contains("NoAdjustment"));
+    assert!(rt.check_rules(&[bad_rule]).is_err());
+
+    // Reject on load_state and check_rules when a stored rule's evaluated schedule has
+    // an unsupported adjustment even if definition has NoAdjustment.
+    let mut bad_eval = Schedule::new(d(2027, 2, 1), EndType::NoEnd, Frequency::Monthly, 1);
+    bad_eval.adjustment = BusinessDayAdjustment::ClosestWorkingDay;
+    let tampered_rule = AccountRule {
+        id: "sched-eval".into(),
+        effective_from: d(2027, 2, 1),
+        effective_to: None,
+        recorded_on: start,
+        action: RuleAction::Replace(RuleBody::Schedule {
+            definition: ScheduleType::new(
+                "monthly",
+                Frequency::Monthly,
+                EndType::NoEnd,
+                "1",
+                "account.start_date",
+            ),
+            evaluated: Some(bad_eval),
+        }),
+    };
+    assert!(
+        rt.check_rules(std::slice::from_ref(&tampered_rule))
+            .is_err()
+    );
+    let mut tampered_state = base_state;
+    tampered_state.rules.push(tampered_rule);
+    let err = rt.load_state(tampered_state).unwrap_err();
+    assert!(err.message().contains("sched-eval"));
+    assert!(err.message().contains("NoAdjustment"));
+}

@@ -632,6 +632,7 @@ pub(crate) fn rerun(
 /// [`pending`](crate::AccountTypeRuntime::pending) and applied by
 /// [`roll`](crate::AccountTypeRuntime::roll) without evaluating anything.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Pending {
     /// The open day whose day-end these figures are.
     pub day: Date,

@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 /// Where two transaction lists differ for one date and transaction type.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct TransactionDifference {
     /// Value date.
     pub value_date: Date,

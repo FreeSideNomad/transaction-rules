@@ -57,8 +57,10 @@ pub enum EndType {
     EndRepeats,
 }
 
-/// How schedule dates falling on non-business days move. Not applied yet; kept so configurations
-/// round-trip.
+/// How schedule dates falling on non-business days move.
+///
+/// Only [`BusinessDayAdjustment::NoAdjustment`] is currently supported; other variants are
+/// rejected when building a runtime, opening or loading an account, or attaching schedule rules.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum BusinessDayAdjustment {
@@ -218,6 +220,14 @@ pub struct TransactionType {
 }
 
 impl TransactionType {
+    /// A transaction type with no position rules or validations yet.
+    pub fn new(name: &str, maximum_precision: bool) -> Self {
+        TransactionType {
+            name: name.into(),
+            maximum_precision,
+            ..Default::default()
+        }
+    }
     /// Mark the type frozen.
     pub fn frozen(&mut self) -> &mut Self {
         self.frozen = true;
@@ -263,7 +273,8 @@ pub struct ScheduleType {
     pub frequency: Frequency,
     /// How the schedule ends.
     pub end_type: EndType,
-    /// Business-day adjustment (not applied yet).
+    /// Business-day adjustment. Only [`BusinessDayAdjustment::NoAdjustment`] is currently
+    /// supported.
     #[serde(default)]
     pub business_day_adjustment: BusinessDayAdjustment,
     /// Interval, e.g. `"1"`.
@@ -274,6 +285,21 @@ pub struct ScheduleType {
     pub end_date_expression: Option<String>,
     /// Number of repeats, for [`EndType::EndRepeats`].
     pub number_of_repeats_expression: Option<String>,
+}
+
+impl Default for ScheduleType {
+    fn default() -> Self {
+        ScheduleType {
+            name: String::new(),
+            frequency: Frequency::Daily,
+            end_type: EndType::NoEnd,
+            business_day_adjustment: BusinessDayAdjustment::NoAdjustment,
+            interval_expression: String::new(),
+            start_date_expression: String::new(),
+            end_date_expression: None,
+            number_of_repeats_expression: None,
+        }
+    }
 }
 
 impl ScheduleType {
@@ -426,14 +452,8 @@ impl AccountType {
         name: &str,
         maximum_precision: bool,
     ) -> &mut TransactionType {
-        self.transaction_types.push(TransactionType {
-            name: name.into(),
-            rules: Vec::new(),
-            maximum_precision,
-            frozen: false,
-            internal: false,
-            validations: Vec::new(),
-        });
+        self.transaction_types
+            .push(TransactionType::new(name, maximum_precision));
         self.transaction_types.last_mut().unwrap()
     }
     /// Add a schedule.
@@ -578,6 +598,27 @@ pub struct ExternalTransaction {
 }
 
 // ---- product validation ---------------------------------------------------------
+
+/// Reject unsupported business-day adjustments on a schedule or schedule type.
+pub(crate) fn check_business_day_adjustment(
+    schedule: &str,
+    adjustment: BusinessDayAdjustment,
+) -> Result<(), Error> {
+    if adjustment != BusinessDayAdjustment::NoAdjustment {
+        return err(format!(
+            "schedule '{schedule}' uses unsupported business-day adjustment {adjustment:?}; only NoAdjustment is supported"
+        ));
+    }
+    Ok(())
+}
+
+/// Reject product schedules with unsupported business-day adjustments.
+pub(crate) fn check_schedule_adjustments(p: &AccountType) -> Result<(), Error> {
+    for s in &p.schedule_types {
+        check_business_day_adjustment(&s.name, s.business_day_adjustment)?;
+    }
+    Ok(())
+}
 
 /// Require unique names within each kind of product rule.
 pub(crate) fn check_names(p: &AccountType) -> Result<(), Error> {

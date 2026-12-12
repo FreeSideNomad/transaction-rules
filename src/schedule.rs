@@ -45,7 +45,8 @@ pub struct Schedule {
     pub frequency: Frequency,
     /// Interval in days or months.
     pub interval: i64,
-    /// Business-day adjustment (not applied yet).
+    /// Business-day adjustment. Only [`BusinessDayAdjustment::NoAdjustment`] is currently
+    /// supported.
     #[serde(default)]
     pub adjustment: BusinessDayAdjustment,
     /// Last date (inclusive), for [`EndType::EndDate`].

@@ -152,7 +152,7 @@ mod test_loan_given {
         let rt = AccountTypeRuntime::new(account_type.clone()).unwrap();
         let start = d(2013, 3, 8);
         let acc = rt.open(loan_params(start, start + 25.years())).unwrap();
-        assert_eq!(5, acc.positions.len());
+        assert_eq!(5, acc.positions().len());
     }
 
     #[test]
@@ -179,7 +179,7 @@ mod test_loan_given {
         let (mut acc, end) = create_loan_account(&rt, d(2013, 3, 8));
         rt.forecast(&mut acc, end.tomorrow().unwrap()).unwrap();
 
-        assert_eq!(5, acc.positions.len());
+        assert_eq!(5, acc.positions().len());
         assert_almost_eq!(dec!(1333778.93), rt.position(&acc, "principal").unwrap(), 2);
         assert_almost_eq!(
             dec!(709778.93),
@@ -312,10 +312,10 @@ mod test_runtime {
         let p = create_savings_account();
         let rt = AccountTypeRuntime::new(p.clone()).unwrap();
         let acc = rt.open(scalar_params(d(2026, 12, 3))).unwrap();
-        assert_eq!(3, acc.positions.len());
+        assert_eq!(3, acc.positions().len());
         let json = serde_json::to_string(&acc).unwrap();
         let acc2: Account = serde_json::from_str(&json).unwrap();
-        assert_eq!(acc.start_date, acc2.start_date);
+        assert_eq!(acc.start_date(), acc2.start_date());
     }
 
     #[test]
@@ -346,17 +346,19 @@ mod test_runtime {
         let acc = evaluate_account(&rt, dec!(1), dec!(1000), &[(d(2019, 1, 1), dec!(0.2))]);
         assert_almost_eq!(rt.position(&acc, "current").unwrap(), dec!(1018.25), 4);
         assert_almost_eq!(rt.position(&acc, "withholding").unwrap(), dec!(6.05), 4);
-        assert_almost_eq!(acc.transactions[1].amount, dec!(0.08219), 4);
+        assert_almost_eq!(acc.transactions()[1].amount, dec!(0.08219), 4);
     }
 
     #[test]
     fn test_valuation_difference() {
         let p = create_savings_account();
         let rt = AccountTypeRuntime::new(p.clone()).unwrap();
-        let original =
-            evaluate_account(&rt, dec!(1), dec!(1000), &[(d(2019, 1, 1), dec!(0.2))]).transactions;
-        let new =
-            evaluate_account(&rt, dec!(0), dec!(1000), &[(d(2019, 1, 1), dec!(0.1))]).transactions;
+        let original = evaluate_account(&rt, dec!(1), dec!(1000), &[(d(2019, 1, 1), dec!(0.2))])
+            .transactions()
+            .to_vec();
+        let new = evaluate_account(&rt, dec!(0), dec!(1000), &[(d(2019, 1, 1), dec!(0.1))])
+            .transactions()
+            .to_vec();
 
         let difference: BTreeMap<_, Vec<TransactionDifference>> =
             valuation_difference(&p, &original, &new);
@@ -390,7 +392,7 @@ mod test_runtime {
         );
         assert_almost_eq!(rt.position(&acc, "current").unwrap(), dec!(1018.25), 2);
         assert_almost_eq!(rt.position(&acc, "withholding").unwrap(), dec!(4.52), 2);
-        assert_almost_eq!(acc.transactions[1].amount, dec!(0.08219), 4);
+        assert_almost_eq!(acc.transactions()[1].amount, dec!(0.08219), 4);
     }
 }
 

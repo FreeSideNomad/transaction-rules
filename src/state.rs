@@ -248,10 +248,12 @@ const EMPTY_TERMS_HASH: u64 = {
 // indexes; BTreeMap entries are in date order. Rule audit timestamps are excluded.
 pub(crate) fn terms_hash(acc: &Account) -> u64 {
     let rules = acc.rules_slice();
+    let dated_dates = acc.dated_dates();
+    let dated_properties = acc.dated_properties();
     if rules.is_empty()
-        && acc.dated_dates.is_empty()
+        && dated_dates.is_empty()
         && acc.properties.is_empty()
-        && acc.dated_properties.is_empty()
+        && dated_properties.is_empty()
     {
         return EMPTY_TERMS_HASH;
     }
@@ -260,12 +262,12 @@ pub(crate) fn terms_hash(acc: &Account) -> u64 {
     for rule in rules {
         h.rule(rule);
     }
-    h.dated(&acc.dated_dates, Fnv::date);
+    h.dated(dated_dates, Fnv::date);
     h.len(acc.properties.len());
     for &value in &acc.properties {
         h.decimal(value);
     }
-    h.dated(&acc.dated_properties, Fnv::decimal);
+    h.dated(dated_properties, Fnv::decimal);
     h.0.max(1)
 }
 
@@ -315,9 +317,9 @@ pub(crate) fn save(p: &AccountType, shape_hash: u64, acc: &Account) -> Result<Ac
         next_sequence: acc.next_sequence,
         positions: acc.positions.clone(),
         properties: acc.properties.clone(),
-        dated_properties: acc.dated_properties.clone(),
+        dated_properties: acc.dated_properties().to_vec(),
         dates: acc.dates.clone(),
-        dated_dates: acc.dated_dates.clone(),
+        dated_dates: acc.dated_dates().to_vec(),
         rules: acc.rules_slice().to_vec(),
         schedules: acc.schedules.clone(),
         supplied_schedules: if acc.supplied_schedules.iter().any(|&b| b) {
@@ -512,5 +514,93 @@ mod tests {
         assert_eq!(raw.terms_hash, 0);
         let reopened = rt.reopen(raw).unwrap();
         assert_eq!(reopened.terms_hash, cloned.terms_hash);
+    }
+
+    #[test]
+    fn dated_properties_and_dated_dates_share_arc_storage_and_keep_json_wire_format() {
+        let mut p = AccountType::new("dated_arc");
+        p.add_position_type("balance");
+        p.add_property_type("rate");
+        p.add_date_type("maturity");
+        let rt = AccountTypeRuntime::new(p).unwrap();
+
+        let acc = rt
+            .open_live(
+                OpenParams::new(d(2027, 1, 1))
+                    .with_property(
+                        "rate",
+                        crate::PropertyValue::dated([(d(2027, 1, 1), dec!(0.05))]),
+                    )
+                    .with_date(
+                        "maturity",
+                        crate::DateValue::Dated([(d(2027, 1, 1), d(2028, 1, 1))].into()),
+                    ),
+            )
+            .unwrap();
+        let mut cloned = acc.clone();
+        assert!(Arc::ptr_eq(
+            acc.dated_properties.as_ref().unwrap(),
+            cloned.dated_properties.as_ref().unwrap()
+        ));
+        assert!(Arc::ptr_eq(
+            acc.dated_dates.as_ref().unwrap(),
+            cloned.dated_dates.as_ref().unwrap()
+        ));
+
+        // Copy-on-write on property change leaves dated_dates shared and acc unchanged.
+        rt.apply_changes(
+            &mut cloned,
+            &[AccountChange::Property {
+                name: "rate".into(),
+                from: d(2027, 2, 1),
+                value: dec!(0.06),
+            }],
+            &[],
+        )
+        .unwrap();
+        assert!(!Arc::ptr_eq(
+            acc.dated_properties.as_ref().unwrap(),
+            cloned.dated_properties.as_ref().unwrap()
+        ));
+        assert!(Arc::ptr_eq(
+            acc.dated_dates.as_ref().unwrap(),
+            cloned.dated_dates.as_ref().unwrap()
+        ));
+        assert_eq!(acc.dated_properties()[0].as_ref().unwrap().len(), 1);
+        assert_eq!(cloned.dated_properties()[0].as_ref().unwrap().len(), 2);
+
+        // Copy-on-write on date change splits dated_dates too.
+        rt.apply_changes(
+            &mut cloned,
+            &[AccountChange::Date {
+                name: "maturity".into(),
+                from: d(2027, 2, 1),
+                value: d(2029, 1, 1),
+            }],
+            &[],
+        )
+        .unwrap();
+        assert!(!Arc::ptr_eq(
+            acc.dated_dates.as_ref().unwrap(),
+            cloned.dated_dates.as_ref().unwrap()
+        ));
+        assert_eq!(acc.dated_dates()[0].as_ref().unwrap().len(), 1);
+        assert_eq!(cloned.dated_dates()[0].as_ref().unwrap().len(), 2);
+
+        // Serde wire format is plain JSON arrays for dated_properties and dated_dates.
+        let value = serde_json::to_value(&cloned).unwrap();
+        assert!(value["dated_properties"].is_array());
+        assert!(value["dated_dates"].is_array());
+        assert_eq!(value["dated_properties"][0]["2027-02-01"], "0.06");
+        assert_eq!(value["dated_dates"][0]["2027-02-01"], "2029-01-01");
+
+        // Empty properties/dates stay None (no Arc allocation) and serialise as [].
+        let empty_rt = minimal_runtime();
+        let empty = empty_rt.open_live(OpenParams::new(d(2027, 1, 1))).unwrap();
+        assert!(empty.dated_properties.is_none());
+        assert!(empty.dated_dates.is_none());
+        let empty_json = serde_json::to_value(&empty).unwrap();
+        assert_eq!(empty_json["dated_properties"], serde_json::json!([]));
+        assert_eq!(empty_json["dated_dates"], serde_json::json!([]));
     }
 }

@@ -46,8 +46,8 @@ fn a_reopened_account_keeps_its_solved_payment_and_forecasts_identically() {
     rt.forecast(&mut reopened, mortgage::END).unwrap();
 
     assert_eq!(rt.position(&reopened, "principal").unwrap(), dec!(0));
-    assert_eq!(reopened.positions, original.positions);
-    assert_eq!(reopened.transactions.len(), original.transactions.len());
+    assert_eq!(reopened.positions(), original.positions());
+    assert_eq!(reopened.transactions().len(), original.transactions().len());
     assert_eq!(
         rt.schedule_dates(&reopened, "redemption").unwrap(),
         rt.schedule_dates(&original, "redemption").unwrap()

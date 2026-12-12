@@ -125,7 +125,7 @@ fn a_back_dated_deposit_returns_itself_and_adjustments_for_the_earlier_days() {
 fn a_rejection_leaves_the_account_unchanged() {
     let rt = runtime();
     let (mut acc, ts) = ledger(&rt, d(2027, 1, 1), dec!(300), d(2027, 1, 10));
-    let before = (acc.positions.clone(), rt.save_state(&acc).unwrap());
+    let before = (acc.positions().to_vec(), rt.save_state(&acc).unwrap());
     let r = rt
         .post_back_valued(
             &mut acc,
@@ -141,7 +141,7 @@ fn a_rejection_leaves_the_account_unchanged() {
         }
     );
     assert_eq!(
-        (acc.positions.clone(), rt.save_state(&acc).unwrap()),
+        (acc.positions().to_vec(), rt.save_state(&acc).unwrap()),
         before
     );
     assert!(rt.take_postings(&mut acc).is_empty());
@@ -243,7 +243,7 @@ fn repeated_back_dating_never_double_counts() {
     };
     assert_eq!(
         totals(&mut stored.iter()),
-        totals(&mut f.transactions.iter())
+        totals(&mut f.transactions().iter())
     );
-    assert_eq!(acc.positions, f.positions);
+    assert_eq!(acc.positions(), f.positions());
 }

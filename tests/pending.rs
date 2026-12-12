@@ -13,7 +13,7 @@ fn pending_leaves_the_account_unchanged() {
     let before = acc.clone();
     rt.pending(&acc).unwrap();
     assert_eq!(acc.open_day(), before.open_day());
-    assert_eq!(acc.positions, before.positions);
+    assert_eq!(acc.positions(), before.positions());
     // the deposit is still untaken, and nothing else was added
     let ts = rt.take_postings(&mut acc);
     assert_eq!(amounts(&rt, &ts, "deposit"), vec![dec!(100)]);
@@ -30,7 +30,7 @@ fn pending_holds_the_open_days_day_end_without_untaken_postings() {
     assert_eq!(p.day, d(2027, 1, 1));
     assert_eq!(dates(&rt, &p.postings, "accrual"), vec![d(2027, 1, 1)]);
     assert!(amounts(&rt, &p.postings, "deposit").is_empty());
-    assert_eq!(p.base_positions, acc.positions);
+    assert_eq!(p.base_positions, acc.positions());
     assert_eq!(p.next_sequence, p.base_sequence + p.postings.len() as u64);
 }
 

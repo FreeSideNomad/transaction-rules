@@ -44,7 +44,8 @@ JSON product format ([sample](examples/products/mortgage.json)) and saving accou
   objects and rate-table methods on `AccountTypeRuntime::builder`.
 - **Checked up front:** unknown names and wrong argument counts in product formulas, and trigger
   cycles, fail when the runtime is built, not in the middle of a forecast.
-- **Persistent accounts:** accounts serialise with serde and are reopened against their product.
+- **Persistent accounts:** accounts expose read-only getters, serialise with serde and are
+  reopened against their product.
 - **Live accounts (0.2):** keep an account open on its current day, post one transaction at a time
   (with validations and constraints that reject), advance one day-end at a time, back-value a
   posting within a window (frozen types keep closed periods closed; differences come back as

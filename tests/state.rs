@@ -39,7 +39,7 @@ fn a_saved_state_round_trips_through_json_and_carries_on_identically() {
         rt.advance(a, d(2027, 2, 3)).unwrap();
     }
     assert_eq!(rt.take_postings(&mut acc), rt.take_postings(&mut loaded));
-    assert_eq!(acc.positions, loaded.positions);
+    assert_eq!(acc.positions(), loaded.positions());
     assert_eq!(
         rt.save_state(&acc).unwrap(),
         rt.save_state(&loaded).unwrap()

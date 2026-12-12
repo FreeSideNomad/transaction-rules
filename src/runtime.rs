@@ -34,6 +34,7 @@ type Registration = Box<dyn FnOnce(&mut Environment<Account>)>;
 
 /// The result of applying an account change batch.
 #[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
 pub struct Applied {
     /// The instalment solve result, when the batch re-solves payments.
     pub solved: Option<Solved>,
@@ -139,13 +140,14 @@ impl RuntimeBuilder {
     /// # Errors
     ///
     /// A formula does not parse, uses an unknown name or calls something with the wrong number
-    /// of arguments. Duplicate names within a kind of rule, trigger cycles and registration of
-    /// the reserved `accountRate` namespace also cause errors.
+    /// of arguments. Duplicate names within a kind of rule, unsupported business-day adjustments,
+    /// trigger cycles and registration of the reserved `accountRate` namespace also cause errors.
     pub fn build(self) -> Result<AccountTypeRuntime, Error> {
         if self.reserved_account_rate {
             return Err(ReservedRateRoot::error());
         }
         model::check_names(&self.product)?;
+        model::check_schedule_adjustments(&self.product)?;
         model::check_trigger_cycles(&self.product)?;
         model::check_kinds(&self.product)?;
         let mut product_env = standard_environment(&self.product, self.rate_methods.clone());
@@ -209,6 +211,7 @@ impl AccountTypeRuntime {
                 p: &self.product,
                 rt: self,
                 start_date: None,
+                check_evaluated: true,
             },
             rules,
         )
@@ -326,8 +329,9 @@ impl AccountTypeRuntime {
     /// # Errors
     ///
     /// Another product; another version that this one doesn't declare compatible; a different
-    /// shape under the same version; lengths that don't match the product; a stored rule is
-    /// invalid under this product or a schedule segment fails to evaluate.
+    /// shape under the same version; lengths that don't match the product; a stored schedule uses
+    /// an unsupported business-day adjustment; a stored rule is invalid under this product or a
+    /// schedule segment fails to evaluate.
     pub fn load_state(&self, state: AccountState) -> Result<Account, Error> {
         let mut acc = state::load(&self.product, self.shape_hash, self.plan()?, state)?;
         self.restore_plan(&mut acc)?;
@@ -336,13 +340,13 @@ impl AccountTypeRuntime {
 
     pub(crate) fn restore_plan(&self, acc: &mut Account) -> Result<(), Error> {
         let p = &self.product;
-        if acc.dated_dates.is_empty() && !p.dates.is_empty() {
-            acc.dated_dates.resize(p.dates.len(), None);
+        if acc.dated_dates().is_empty() && !p.dates.is_empty() {
+            acc.dated_dates_mut().resize(p.dates.len(), None);
         }
-        if acc.dated_dates.len() != p.dates.len() {
+        if acc.dated_dates().len() != p.dates.len() {
             return Err(Error::new(format!(
                 "account has {} value-dated date slots but product '{}' has {}",
-                acc.dated_dates.len(),
+                acc.dated_dates().len(),
                 p.name,
                 p.dates.len()
             )));
@@ -357,7 +361,10 @@ impl AccountTypeRuntime {
                 p.schedule_types.len()
             )));
         }
-        if acc.rules.is_none() && !acc.dated_dates.iter().any(Option::is_some) {
+        for (st, s) in p.schedule_types.iter().zip(&acc.schedules) {
+            model::check_business_day_adjustment(&st.name, s.adjustment)?;
+        }
+        if acc.rules.is_none() && !acc.dated_dates().iter().any(Option::is_some) {
             let plan = self.plan.as_ref().map_err(Clone::clone)?;
             if acc.plan.runtime_id != plan.runtime_id {
                 acc.plan = plan.clone();
@@ -370,6 +377,7 @@ impl AccountTypeRuntime {
                 p,
                 rt: self,
                 start_date: Some(acc.start_date),
+                check_evaluated: true,
             },
             acc.rules_slice(),
         )?;
@@ -491,7 +499,7 @@ impl AccountTypeRuntime {
     /// The open day's day-end, computed now as if nothing else is posted on the open day: its
     /// postings, the positions after them and the next day's snapshot. The account is unchanged.
     /// Store the result with the account and close the day later with [`roll`](Self::roll).
-    /// Compute the figures again after direct changes to dates, schedules or extensions.
+    /// Compute the figures again after changing per-account extensions.
     ///
     /// # Errors
     ///
@@ -535,8 +543,8 @@ impl AccountTypeRuntime {
     /// # Errors
     ///
     /// `start_date` is missing; a property is missing or unknown; a date is unknown or has no
-    /// value on the start date; a rule is invalid; a schedule expression fails or gives an
-    /// interval below 1.
+    /// value on the start date; a supplied schedule uses an unsupported business-day adjustment;
+    /// a rule is invalid; a schedule expression fails or gives an interval below 1.
     pub fn open(&self, params: OpenParams) -> Result<Account, Error> {
         let mut acc = self.open_base(params)?;
         acc.derive(&self.product)?;
@@ -550,8 +558,8 @@ impl AccountTypeRuntime {
     ///
     /// The account was opened with another product, or with a version of this product with a
     /// different number of positions, properties, dates, schedules or transaction types; a stored
-    /// rule is invalid; a schedule expression fails or gives an interval below 1 when rebuilding
-    /// a segment.
+    /// schedule uses an unsupported business-day adjustment; a stored rule is invalid; a schedule
+    /// expression fails or gives an interval below 1 when rebuilding a segment.
     pub fn reopen(&self, acc: Account) -> Result<Account, Error> {
         Account::reopen(self, acc)
     }

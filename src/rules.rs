@@ -2,8 +2,8 @@
 use crate::account::Account;
 use crate::expressions::AccountExpressions;
 use crate::model::{
-    AccountType, RateTier, ScheduleType, ScheduledTransaction, TriggeredTransaction, check_kinds,
-    check_trigger_cycles, err, index_of,
+    AccountType, RateTier, ScheduleType, ScheduledTransaction, TriggeredTransaction,
+    check_business_day_adjustment, check_kinds, check_trigger_cycles, err, index_of,
 };
 use crate::namespaces::AccountRateNamespace;
 use crate::plan::{Expr, Period, account_plan, evaluate_schedule_bodies};
@@ -33,6 +33,7 @@ impl From<Date> for DateValue {
 
 /// The account's active rules on a value date.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Resolved {
     /// Active schedules, whether or not they are due on this date.
     pub schedules: Vec<(String, Source)>,
@@ -46,6 +47,7 @@ pub struct Resolved {
 
 /// Where a resolved rule comes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Source {
     /// The product rule.
     Product,
@@ -238,9 +240,10 @@ pub(crate) fn apply_to_clone(
             }
             AccountChange::Date { name, from, value } => {
                 let i = index_of(&p.dates, name, "date")?;
+                let initial = next.dates[i];
                 set_dated_value(
-                    &mut next.dated_dates[i],
-                    next.dates[i],
+                    &mut next.dated_dates_mut()[i],
+                    initial,
                     start,
                     *from,
                     *value,
@@ -252,9 +255,10 @@ pub(crate) fn apply_to_clone(
             }
             AccountChange::Property { name, from, value } => {
                 let i = index_of(&p.properties, name, "property")?;
+                let initial = next.properties[i];
                 set_dated_value(
-                    &mut next.dated_properties[i],
-                    next.properties[i],
+                    &mut next.dated_properties_mut()[i],
+                    initial,
                     start,
                     *from,
                     *value,
@@ -269,6 +273,7 @@ pub(crate) fn apply_to_clone(
             p,
             rt,
             start_date: Some(start),
+            check_evaluated: false,
         },
         acc.rules_slice(),
         next.rules_slice(),
@@ -301,6 +306,7 @@ pub(crate) struct CheckCtx<'a> {
     pub(crate) p: &'a AccountType,
     pub(crate) rt: &'a AccountTypeRuntime,
     pub(crate) start_date: Option<Date>,
+    pub(crate) check_evaluated: bool,
 }
 
 pub(crate) fn compile_account_expr(rt: &AccountTypeRuntime, src: &str) -> Result<Expr, Error> {
@@ -499,7 +505,17 @@ fn check_rule(c: &CheckCtx<'_>, rule: &AccountRule, groups: &RuleGroups<'_>) -> 
             }
         }
         RuleBody::Rate { tiers, .. } => check_rate_shape(tiers)?,
-        RuleBody::Schedule { .. } => {}
+        RuleBody::Schedule {
+            definition,
+            evaluated,
+        } => {
+            check_business_day_adjustment(&definition.name, definition.business_day_adjustment)?;
+            if c.check_evaluated {
+                if let Some(schedule) = evaluated {
+                    check_business_day_adjustment(&definition.name, schedule.adjustment)?;
+                }
+            }
+        }
     }
     for src in body.expressions() {
         compile_account_expr(c.rt, src)?;
@@ -780,6 +796,7 @@ mod tests {
             p: rt.product(),
             rt: &rt,
             start_date: Some(date(1)),
+            check_evaluated: false,
         };
         let a = rate("a", 2, Some(3), RuleAction::Add, "bonus", dec!(100));
         let b = rate("b", 3, None, RuleAction::Add, "bonus", dec!(100));
@@ -827,6 +844,7 @@ mod tests {
             p: rt.product(),
             rt: &rt,
             start_date: Some(date(1)),
+            check_evaluated: false,
         };
         let old = rate("old", 5, None, RuleAction::Replace, "interest", dec!(100));
         let error = check_attach(&ctx, &[], std::slice::from_ref(&old)).unwrap_err();

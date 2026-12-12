@@ -80,7 +80,7 @@ fn triggers_chain_and_are_marked_as_system_generated() {
     assert_eq!(position(&rt, &acc, "fees"), dec!(10));
     assert_eq!(position(&rt, &acc, "tax"), dec!(1));
     let posted: Vec<_> = acc
-        .transactions
+        .transactions()
         .iter()
         .map(|t| (t.amount, t.system_generated))
         .collect();
@@ -89,7 +89,7 @@ fn triggers_chain_and_are_marked_as_system_generated() {
         vec![(dec!(1000), false), (dec!(10), true), (dec!(1), true)]
     );
     let names: Vec<_> = acc
-        .transactions
+        .transactions()
         .iter()
         .map(|t| {
             rt.product()
@@ -145,11 +145,11 @@ fn forecasting_again_starts_over() {
     let mut acc = rt.open(params(dec!(0.01))).unwrap();
     rt.forecast_with_external(&mut acc, d(2025, 1, 20), &deposit(dec!(1000)))
         .unwrap();
-    let (positions, posted) = (acc.positions.clone(), acc.transactions.len());
+    let (positions, posted) = (acc.positions().to_vec(), acc.transactions().len());
     rt.forecast_with_external(&mut acc, d(2025, 1, 20), &deposit(dec!(1000)))
         .unwrap();
-    assert_eq!(acc.positions, positions);
-    assert_eq!(acc.transactions.len(), posted);
+    assert_eq!(acc.positions(), positions);
+    assert_eq!(acc.transactions().len(), posted);
 }
 
 #[test]
@@ -273,7 +273,7 @@ fn every_posting_is_rounded_as_its_transaction_type_says() {
     rt.forecast_with_external(&mut acc, d(2025, 1, 1), &deposit(dec!(1000.005)))
         .unwrap();
     let posted: Vec<_> = acc
-        .transactions
+        .transactions()
         .iter()
         .map(|t| {
             (

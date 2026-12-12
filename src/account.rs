@@ -1,6 +1,8 @@
 //! Accounts: opening parameters, runtime state, derived schedules and instalments.
 use crate::expressions::Expressions;
-use crate::model::{AccountType, ScheduleType, Transaction, err, index_of};
+use crate::model::{
+    AccountType, ScheduleType, Transaction, check_business_day_adjustment, err, index_of,
+};
 use crate::plan::{Plan, SchedRef, account_plan, evaluate_schedule_bodies, plan_with_rules};
 use crate::rules::{AccountRule, CheckCtx, DateValue, check_attach};
 use crate::runtime::AccountTypeRuntime;
@@ -13,6 +15,8 @@ use std::any::{Any, TypeId};
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::sync::Arc;
+
+type DatedSlots<T> = Vec<Option<BTreeMap<Date, T>>>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Instalment {
@@ -58,6 +62,44 @@ pub struct OpenParams {
     pub rules: Vec<AccountRule>,
 }
 
+impl OpenParams {
+    /// Opening parameters for `start_date`, with no properties, dates, schedules or rules yet.
+    pub fn new(start_date: Date) -> Self {
+        Self {
+            start_date: Some(start_date),
+            ..Default::default()
+        }
+    }
+
+    /// Add a property value (scalar or value-dated).
+    pub fn with_property(
+        mut self,
+        name: impl Into<String>,
+        value: impl Into<PropertyValue>,
+    ) -> Self {
+        self.properties.push((name.into(), value.into()));
+        self
+    }
+
+    /// Add an account date (plain or value-dated).
+    pub fn with_date(mut self, name: impl Into<String>, value: impl Into<DateValue>) -> Self {
+        self.dates.push((name.into(), value.into()));
+        self
+    }
+
+    /// Supply a pre-built schedule for a product schedule name.
+    pub fn with_schedule(mut self, name: impl Into<String>, schedule: Schedule) -> Self {
+        self.schedules.push((name.into(), schedule));
+        self
+    }
+
+    /// Attach an account rule at open.
+    pub fn with_rule(mut self, rule: AccountRule) -> Self {
+        self.rules.push(rule);
+        self
+    }
+}
+
 /// An open account: its parameters, positions and posted transactions.
 ///
 /// Created by [`AccountTypeRuntime::open`](crate::AccountTypeRuntime::open). Serialisable; a
@@ -68,28 +110,29 @@ pub struct Account {
     /// Name of the product that opened the account.
     product: String,
     /// Start date.
-    pub start_date: Date,
+    pub(crate) start_date: Date,
     /// Position balances, in [`AccountType::positions`] order.
-    pub positions: Vec<Decimal>,
+    pub(crate) positions: Vec<Decimal>,
     /// Scalar property values (value-dated ones hold zero here).
-    pub properties: Vec<Decimal>,
+    pub(crate) properties: Vec<Decimal>,
     /// Value-dated property series, by property index.
-    pub dated_properties: Vec<Option<BTreeMap<Date, Decimal>>>,
+    #[serde(with = "opt_arc_vec")]
+    pub(crate) dated_properties: Option<Arc<DatedSlots<Decimal>>>,
     /// Date values in effect on the start date, in [`AccountType::dates`] order.
-    pub dates: Vec<Date>,
+    pub(crate) dates: Vec<Date>,
     /// Value-dated date series, by date index.
-    #[serde(default)]
-    pub dated_dates: Vec<Option<BTreeMap<Date, Date>>>,
+    #[serde(default, with = "opt_arc_vec")]
+    pub(crate) dated_dates: Option<Arc<DatedSlots<Date>>>,
     /// Account rule versions, in attach order.
     #[serde(default, with = "opt_arc_vec")]
     pub(crate) rules: Option<Arc<Vec<AccountRule>>>,
     /// Schedules in effect on the start date, in [`AccountType::schedule_types`] order.
-    pub schedules: Vec<Schedule>,
+    pub(crate) schedules: Vec<Schedule>,
     /// Whether each schedule was supplied at open, by schedule index.
     #[serde(default)]
     pub(crate) supplied_schedules: Vec<bool>,
     /// Posted transactions, in posting order.
-    pub transactions: Vec<Transaction>,
+    pub(crate) transactions: Vec<Transaction>,
     /// Instalment amounts, by day offset from the start date.
     #[serde(with = "sparse_instalments")]
     pub(crate) instalments: Vec<Option<Instalment>>,
@@ -153,6 +196,58 @@ impl Account {
     /// Name of the product that opened the account.
     pub fn product(&self) -> &str {
         &self.product
+    }
+
+    /// Start date.
+    pub fn start_date(&self) -> Date {
+        self.start_date
+    }
+
+    /// Position balances, in [`AccountType::positions`] order.
+    pub fn positions(&self) -> &[Decimal] {
+        &self.positions
+    }
+
+    /// Scalar property values (value-dated ones hold zero here), in [`AccountType::properties`]
+    /// order.
+    pub fn properties(&self) -> &[Decimal] {
+        &self.properties
+    }
+
+    /// Value-dated property series, by property index.
+    pub fn dated_properties(&self) -> &[Option<BTreeMap<Date, Decimal>>] {
+        self.dated_properties.as_deref().map_or(&[], Vec::as_slice)
+    }
+
+    /// Date values in effect on the start date, in [`AccountType::dates`] order.
+    pub fn dates(&self) -> &[Date] {
+        &self.dates
+    }
+
+    /// Value-dated date series, by date index.
+    pub fn dated_dates(&self) -> &[Option<BTreeMap<Date, Date>>] {
+        self.dated_dates.as_deref().map_or(&[], Vec::as_slice)
+    }
+
+    /// Schedules in effect on the start date, in [`AccountType::schedule_types`] order.
+    pub fn schedules(&self) -> &[Schedule] {
+        &self.schedules
+    }
+
+    /// Posted transactions, in posting order.
+    pub fn transactions(&self) -> &[Transaction] {
+        &self.transactions
+    }
+
+    pub(crate) fn dated_properties_mut(&mut self) -> &mut Vec<Option<BTreeMap<Date, Decimal>>> {
+        Arc::make_mut(
+            self.dated_properties
+                .get_or_insert_with(|| Arc::new(Vec::new())),
+        )
+    }
+
+    pub(crate) fn dated_dates_mut(&mut self) -> &mut Vec<Option<BTreeMap<Date, Date>>> {
+        Arc::make_mut(self.dated_dates.get_or_insert_with(|| Arc::new(Vec::new())))
     }
 
     /// The attached object of type `T`, if any.
@@ -274,10 +369,14 @@ impl Account {
                     p,
                     rt,
                     start_date: Some(start_date),
+                    check_evaluated: false,
                 },
                 &[],
                 &params.rules,
             )?;
+        }
+        for (name, given) in &params.schedules {
+            check_business_day_adjustment(name, given.adjustment)?;
         }
         let plan = plan_with_rules(rt, &params.rules, false)?;
         let mut acc = Account {
@@ -285,9 +384,9 @@ impl Account {
             start_date,
             positions: vec![Decimal::ZERO; p.positions.len()],
             properties,
-            dated_properties,
+            dated_properties: (!dated_properties.is_empty()).then(|| Arc::new(dated_properties)),
             dates,
-            dated_dates,
+            dated_dates: (!dated_dates.is_empty()).then(|| Arc::new(dated_dates)),
             rules: (!params.rules.is_empty()).then(|| Arc::new(params.rules)),
             schedules: Vec::new(),
             supplied_schedules: Vec::new(),
@@ -337,9 +436,10 @@ impl Account {
             start_date: s.start_date,
             positions: s.positions,
             properties: s.properties,
-            dated_properties: s.dated_properties,
+            dated_properties: (!s.dated_properties.is_empty())
+                .then(|| Arc::new(s.dated_properties)),
             dates: s.dates,
-            dated_dates: s.dated_dates,
+            dated_dates: (!s.dated_dates.is_empty()).then(|| Arc::new(s.dated_dates)),
             rules: (!s.rules.is_empty()).then(|| Arc::new(s.rules)),
             schedules: s.schedules,
             supplied_schedules: s.supplied_schedules,
@@ -374,7 +474,11 @@ impl Account {
         let shape = [
             (acc.positions.len(), p.positions.len(), "positions"),
             (acc.properties.len(), p.properties.len(), "properties"),
-            (acc.dated_properties.len(), p.properties.len(), "properties"),
+            (
+                acc.dated_properties().len(),
+                p.properties.len(),
+                "properties",
+            ),
             (acc.dates.len(), p.dates.len(), "dates"),
             (acc.schedules.len(), p.schedule_types.len(), "schedules"),
         ];
@@ -562,7 +666,7 @@ impl Account {
 
     /// Value-dated property on `d`, or the scalar value for a plain property.
     pub(crate) fn property_at(&self, i: usize, d: Date) -> Result<Decimal, Error> {
-        match &self.dated_properties[i] {
+        match &self.dated_properties()[i] {
             None => Ok(self.properties[i]),
             Some(series) => series
                 .range(..=d)
@@ -574,7 +678,7 @@ impl Account {
 
     /// Date value on `d`, falling back to the start-date value when no entry applies.
     pub(crate) fn date_at(&self, i: usize, d: Date) -> Date {
-        self.dated_dates
+        self.dated_dates()
             .get(i)
             .and_then(Option::as_ref)
             .and_then(|series| series.range(..=d).next_back())
@@ -626,6 +730,7 @@ pub(crate) fn evaluate_schedule_with(
     s: &ScheduleType,
     eval: impl Fn(&str) -> Result<Value, Error>,
 ) -> Result<Schedule, Error> {
+    check_business_day_adjustment(&s.name, s.business_day_adjustment)?;
     let start = eval(&s.start_date_expression)?.as_date()?;
     let interval = eval(&s.interval_expression)?.as_int()?;
     check_interval(&s.name, interval)?;

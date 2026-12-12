@@ -210,14 +210,19 @@ fn a_formula_failing_while_solving_is_reported() {
 #[test]
 fn reopen_rejects_transactions_of_types_the_product_lacks() {
     let rt = AccountTypeRuntime::new(product()).unwrap();
-    let mut acc = rt.open(params()).unwrap();
-    acc.transactions.push(Transaction {
-        value_date: d(2025, 1, 1),
-        transaction_type: 9,
-        amount: dec!(1),
-        system_generated: false,
-        ..Default::default()
-    });
+    let acc = rt.open(params()).unwrap();
+    let mut json = serde_json::to_value(&acc).unwrap();
+    json["transactions"].as_array_mut().unwrap().push(
+        serde_json::to_value(Transaction {
+            value_date: d(2025, 1, 1),
+            transaction_type: 9,
+            amount: dec!(1),
+            system_generated: false,
+            ..Default::default()
+        })
+        .unwrap(),
+    );
+    let acc: Account = serde_json::from_value(json).unwrap();
     assert_eq!(
         rt.reopen(acc).unwrap_err().message(),
         "account has a transaction of type 9 but product 'small' has 4 transaction types; it was opened with a different version of the product"

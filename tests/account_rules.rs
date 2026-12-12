@@ -590,7 +590,7 @@ fn open_evaluates_schedules_with_final_rates_and_overwrites_supplied_bodies() {
             ..Default::default()
         })
         .unwrap();
-    assert_eq!(acc.schedules[0].interval, 2);
+    assert_eq!(acc.schedules()[0].interval, 2);
     assert_eq!(
         rt.schedule_dates(&acc, "daily").unwrap()[..2],
         [start, d(2027, 1, 5)]
@@ -641,7 +641,7 @@ fn open_evaluates_schedules_with_final_rates_and_overwrites_supplied_bodies() {
     rt.forecast_with_external(&mut acc, d(2027, 1, 6), &external)
         .unwrap();
     let payments = acc
-        .transactions
+        .transactions()
         .iter()
         .filter(|t| {
             rt.product().transaction_type_name(t.transaction_type) == Some("standing_order_out")
@@ -761,7 +761,7 @@ fn instalments_follow_a_suppressed_and_replaced_schedule() {
     acc.apply_calculated_instalment(dec!(2500));
     rt.forecast(&mut acc, april).unwrap();
     let payments = acc
-        .transactions
+        .transactions()
         .iter()
         .filter(|t| rt.product().transaction_type_name(t.transaction_type) == Some("redemption"))
         .map(|t| (t.value_date, t.amount))

@@ -30,11 +30,25 @@ Account-level rules, value-dated account dates, atomic change batches and instal
   account-rule expressions; plain decimal literals skip compilation).
 - `Pending` records `terms_hash` (FNV-1a over rules, dated dates, properties and supplied
   schedules); `roll` refuses a `Pending` computed under other account rules or terms.
+- Clean constructors and `Default` on configuration/input types: `OpenParams::new` with
+  `with_property`, `with_date`, `with_schedule` and `with_rule`, `TransactionType::new`, and
+  `Default` for `ScheduleType`.
 - Compatibility: a 0.2 `AccountState` and a 0.2-serialised `Account` deserialise and load with no
   rules; a 0.2 `Pending` deserialises with `terms_hash = 0` and is refused once by `roll`.
 
 Breaking:
 
+- `Account` fields (`start_date`, `positions`, `properties`, `dated_properties`, `dates`,
+  `dated_dates`, `schedules`, `transactions`) are now private behind read-only getters
+  (`start_date()`, `positions()`, `properties()`, `dated_properties()`, `dates()`, `dated_dates()`,
+  `schedules()`, `transactions()`). `dated_properties` and `dated_dates` share `Option<Arc<...>>`
+  storage across clones; the JSON wire format is unchanged.
+- `Pending`, `Applied`, `Resolved`, `TransactionDifference` and `Source` are now
+  `#[non_exhaustive]` (alongside `Solved`, `PostOutcome` and the other public enums).
+- `BusinessDayAdjustment` values other than `NoAdjustment` are now rejected when building a
+  runtime (`RuntimeBuilder::build` / `AccountTypeRuntime::new`), opening, loading or reopening an
+  account (`open`, `open_live`, `load_state`, `reopen`), or attaching/checking account schedule
+  rules (`apply_changes`, `check_rules`). `"NoAdjustment"` in 0.2 JSON keeps working.
 - `ScheduledTransaction` and `TriggeredTransaction` have a required `name`.
   `add_scheduled_transaction` and `add_trigger_transaction` take it first. Building a runtime
   refuses duplicate names within each of schedules, scheduled transactions, triggers and rate tables,
@@ -42,8 +56,8 @@ Breaking:
   registrations).
 - `OpenParams.dates` changes from `Vec<(String, Date)>` to `Vec<(String, DateValue)>` (`Date`
   converts via `Into`), and `OpenParams` gains `rules: Vec<AccountRule>`.
-- `Account`, `AccountState` and `Pending` gain new fields (struct literals need the new fields or
-  `..Default::default()` where supported).
+- `AccountState` and `Pending` gain new fields (`AccountState` struct literals need the new fields;
+  `Pending` is now `#[non_exhaustive]`).
 
 Measured with `cargo run --release --example bench_live` (Apple Silicon), medians of 9 alternating
 runs against `transaction-rules = "=0.2.0"` on the Everyday Savings product from

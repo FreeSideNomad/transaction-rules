@@ -23,8 +23,9 @@ compiled, plus whatever functions and objects the application registers. Buildin
 name in every formula, so a typo fails here and not in the middle of a forecast.
 
 An **account** ([`Account`](crate::Account)) holds one customer's parameters, positions, schedules
-and posted transactions. Open accounts, forecast them and solve their payments through the runtime
-of the product that opened them.
+and posted transactions behind read-only getters (`start_date()`, `positions()`, `transactions()`,
+...). Open accounts, forecast them and solve their payments through the runtime of the product that
+opened them.
 
 ## Formulas
 
@@ -130,8 +131,10 @@ times a year; the capitalisation that moves the accrued total is then rounded on
   31 March, 30 April, ... Start it at `end_of_month(account.start_date) + days(1)` to begin with the
   month after the opening month.
 * Include and exclude dates add and remove single dates.
-* Business-day adjustment is recorded but not applied yet. To move dates, compute them in the
-  start-date expression with a registered calendar, or pass the schedule explicitly in
+* Only [`BusinessDayAdjustment::NoAdjustment`](crate::BusinessDayAdjustment) is currently
+  supported; any other adjustment is rejected when building a runtime, opening, loading or
+  reopening an account, or attaching schedule rules. To move dates, compute them in the start-date
+  expression with a registered calendar, or pass the schedule explicitly in
   [`OpenParams::schedules`](crate::OpenParams).
 
 ## Solving a payment
@@ -443,9 +446,9 @@ assert!(rt.resolved_on(&acc, date(2027, 3, 31)).scheduled_transactions.is_empty(
 
 | Stage                         | Examples                                                                  |
 |-------------------------------|---------------------------------------------------------------------------|
-| building the runtime          | unknown names or wrong argument counts in a formula; duplicate rule names; reserved `accountRate` namespace; a trigger cycle |
-| opening an account            | missing `start_date` or property; unknown property or date; a schedule interval below 1; invalid `OpenParams::rules` |
-| live accounts                 | a value date that isn't the open day (`post`) or is outside the back-valuation window; postings not taken before `post_back_valued`, `apply_changes` or `save_state`; a state saved under another product, version, shape or incompatible rules |
+| building the runtime          | unknown names or wrong argument counts in a formula; duplicate rule names; unsupported business-day adjustment; reserved `accountRate` namespace; a trigger cycle |
+| opening an account            | missing `start_date` or property; unknown property or date; a schedule interval below 1; unsupported business-day adjustment; invalid `OpenParams::rules` |
+| live accounts                 | a value date that isn't the open day (`post`) or is outside the back-valuation window; postings not taken before `post_back_valued`, `apply_changes` or `save_state`; a state saved under another product, version, shape, unsupported business-day adjustment or incompatible rules |
 | account changes               | overlapping rule periods; unknown target rule or `accountRate` table; uncovered `accountRate` reader; trigger cycle or kind conflict; unsolvable loan batch |
 | forecasting                   | a formula fails on a date (`error calculating accrual on 2025-01-01: division by zero`); an external transaction of an unknown type; no rate tier for an amount |
 | solving                       | the product has no instalment; no unfixed instalment on or before the maturity; Brent's method finds no sign change |

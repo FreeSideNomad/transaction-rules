@@ -122,7 +122,7 @@ fn a_constraint_failure_rejects_keeps_earlier_untaken_postings_and_restores_posi
     rt.post(&mut acc, &deposit(dec!(300), d(2027, 1, 1)))
         .unwrap();
     rt.advance(&mut acc, d(2027, 1, 2)).unwrap();
-    let before = acc.positions.clone();
+    let before = acc.positions().to_vec();
     let r = rt
         .post(&mut acc, &withdrawal(dec!(500), d(2027, 1, 2)))
         .unwrap();
@@ -133,7 +133,7 @@ fn a_constraint_failure_rejects_keeps_earlier_untaken_postings_and_restores_posi
             rule: "non_negative_balance".into()
         }
     );
-    assert_eq!(acc.positions, before);
+    assert_eq!(acc.positions(), before);
     let ts = rt.take_postings(&mut acc);
     assert_eq!(ts.len(), 2); // the deposit and 1 January's accrual, still there
     // the rejected posting consumed no sequence
@@ -163,7 +163,7 @@ fn an_error_during_advance_leaves_the_account_unchanged() {
     let mut acc = opened(&rt, d(2027, 1, 1));
     rt.post(&mut acc, &deposit(dec!(100), d(2027, 1, 1)))
         .unwrap();
-    let before = (acc.positions.clone(), acc.open_day());
+    let before = (acc.positions().to_vec(), acc.open_day());
     let e = rt.advance(&mut acc, d(2027, 1, 5)).unwrap_err();
     assert!(
         e.message()
@@ -171,7 +171,7 @@ fn an_error_during_advance_leaves_the_account_unchanged() {
         "{}",
         e.message()
     );
-    assert_eq!((acc.positions.clone(), acc.open_day()), before);
+    assert_eq!((acc.positions().to_vec(), acc.open_day()), before);
     assert_eq!(rt.take_postings(&mut acc).len(), 1); // only the deposit
 }
 

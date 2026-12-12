@@ -254,7 +254,7 @@ fn resolved_adds<T>(
 pub(crate) fn boundary_dates(acc: &Account) -> Vec<Date> {
     let mut dates = vec![acc.start_date];
     dates.extend(
-        acc.dated_dates
+        acc.dated_dates()
             .iter()
             .flatten()
             .flat_map(|series| series.keys().copied()),
@@ -298,7 +298,7 @@ fn build_segments(
 /// Reuse the product plan when the account has no rules or dated dates.
 pub(crate) fn account_plan(rt: &AccountTypeRuntime, acc: &Account) -> Result<Arc<Plan>, Error> {
     let mut plan = plan_with_rules(rt, acc.rules_slice(), true)?;
-    if !acc.dated_dates.iter().any(Option::is_some) {
+    if !acc.dated_dates().iter().any(Option::is_some) {
         return Ok(plan);
     }
     // Segment expressions see the final account rules, including its rate tables.

@@ -25,7 +25,7 @@ fn fixed_payment_forecast(rt: &AccountTypeRuntime) -> Account {
 fn forecast_matches_python_baseline() {
     let rt = AccountTypeRuntime::new(mortgage::product()).unwrap();
     let acc = fixed_payment_forecast(&rt);
-    assert_eq!(acc.transactions.len(), 11677);
+    assert_eq!(acc.transactions().len(), 11677);
     assert_eq!(rt.position(&acc, "principal").unwrap(), dec!(580.65));
     assert_eq!(
         rt.position(&acc, "interest_capitalized").unwrap(),

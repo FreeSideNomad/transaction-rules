@@ -49,12 +49,11 @@
 //! });
 //!
 //! let runtime = AccountTypeRuntime::new(product)?; // every formula is compiled here
-//! let mut account = runtime.open(OpenParams {
-//!     start_date: Some(date(2025, 1, 15)),
-//!     properties: vec![("advance".into(), Decimal::from(500_000).into())],
-//!     dates: vec![("end_date".into(), date(2055, 1, 15).into())],
-//!     ..Default::default()
-//! })?;
+//! let mut account = runtime.open(
+//!     OpenParams::new(date(2025, 1, 15))
+//!         .with_property("advance", Decimal::from(500_000))
+//!         .with_date("end_date", date(2055, 1, 15)),
+//! )?;
 //!
 //! let solved = runtime.calculate_payment(&mut account, true)?;
 //! assert_eq!(solved.payment, Decimal::new(276169, 2)); // 2761.69 a month
@@ -76,7 +75,8 @@
 //! shared objects (e.g. a holiday [`Calendar`]), per-account objects ([`per_account`]) and extra
 //! rate-table methods. `AccountType` itself stays serialisable data.
 //!
-//! An [`Account`] is serialisable too. After loading one, pass it to
+//! An [`Account`] exposes its state through read-only getters (`start_date()`, `positions()`,
+//! `transactions()`, ...) and is serialisable too. After loading one, pass it to
 //! [`AccountTypeRuntime::reopen`] to rebuild its working state; every runtime method checks that
 //! the account was opened with the runtime's product.
 #![warn(missing_docs)]
