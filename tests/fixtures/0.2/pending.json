@@ -1,0 +1,51 @@
+{
+  "day": "2027-01-05",
+  "product_version": 1,
+  "product_shape": 9130302836359974535,
+  "base_positions": [
+    "1000.00",
+    "0.1643835616",
+    "0",
+    "0",
+    "0",
+    "0",
+    "0"
+  ],
+  "base_sequence": 5,
+  "postings": [
+    {
+      "value_date": "2027-01-05",
+      "transaction_type": 2,
+      "amount": "0.0410958904",
+      "system_generated": true,
+      "sequence": 5,
+      "parent": null,
+      "adjustment": false,
+      "positions_after": [
+        [
+          1,
+          "0.2054794520"
+        ]
+      ]
+    }
+  ],
+  "snapshot": [
+    "1000.00",
+    "0.2054794520",
+    "0",
+    "0",
+    "0",
+    "0",
+    "0"
+  ],
+  "positions": [
+    "1000.00",
+    "0.2054794520",
+    "0",
+    "0",
+    "0",
+    "0",
+    "0"
+  ],
+  "next_sequence": 6
+}

@@ -1074,10 +1074,10 @@ impl Account {
             properties: s.properties,
             dated_properties: s.dated_properties,
             dates: s.dates,
-            dated_dates: vec![None; p.dates.len()],
-            rules: Vec::new(),
+            dated_dates: s.dated_dates,
+            rules: s.rules,
             schedules: s.schedules,
-            supplied_schedules: vec![false; p.schedule_types.len()],
+            supplied_schedules: s.supplied_schedules,
             transactions: Vec::new(),
             instalments: Vec::new(),
             adjusted_last: None,
@@ -1130,14 +1130,7 @@ impl Account {
                 p.transaction_types.len()
             ));
         }
-        if acc.dated_dates.is_empty() {
-            acc.dated_dates.resize(p.dates.len(), None);
-        }
-        if acc.supplied_schedules.is_empty() {
-            acc.supplied_schedules.resize(p.schedule_types.len(), false);
-        }
-        acc.plan = rt.plan()?;
-        acc.plan = account_plan(rt, &acc)?;
+        rt.restore_plan(&mut acc)?;
         acc.derive(p)?;
         Ok(acc)
     }

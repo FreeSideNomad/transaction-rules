@@ -1,0 +1,118 @@
+{
+  "product": "everyday_savings",
+  "start_date": "2027-01-01",
+  "positions": [
+    "1000.00",
+    "0.1643835616",
+    "0",
+    "0",
+    "0",
+    "0",
+    "0"
+  ],
+  "properties": [],
+  "dated_properties": [],
+  "dates": [],
+  "schedules": [
+    {
+      "start_date": "2027-01-01",
+      "end_type": "NoEnd",
+      "frequency": "Daily",
+      "interval": 1,
+      "adjustment": "NoAdjustment",
+      "end_date": null,
+      "number_of_repeats": 0,
+      "include_dates": [],
+      "exclude_dates": []
+    },
+    {
+      "start_date": "2027-01-01",
+      "end_type": "NoEnd",
+      "frequency": "MonthEnd",
+      "interval": 1,
+      "adjustment": "NoAdjustment",
+      "end_date": null,
+      "number_of_repeats": 0,
+      "include_dates": [],
+      "exclude_dates": []
+    },
+    {
+      "start_date": "2027-02-01",
+      "end_type": "NoEnd",
+      "frequency": "MonthEnd",
+      "interval": 1,
+      "adjustment": "NoAdjustment",
+      "end_date": null,
+      "number_of_repeats": 0,
+      "include_dates": [],
+      "exclude_dates": []
+    }
+  ],
+  "transactions": [],
+  "instalments": [],
+  "adjusted_last": null,
+  "open_day": "2027-01-05",
+  "next_sequence": 5,
+  "snapshots": [
+    [
+      "2027-01-01",
+      [
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0"
+      ]
+    ],
+    [
+      "2027-01-02",
+      [
+        "1000.00",
+        "0.0410958904",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0"
+      ]
+    ],
+    [
+      "2027-01-03",
+      [
+        "1000.00",
+        "0.0821917808",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0"
+      ]
+    ],
+    [
+      "2027-01-04",
+      [
+        "1000.00",
+        "0.1232876712",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0"
+      ]
+    ],
+    [
+      "2027-01-05",
+      [
+        "1000.00",
+        "0.1643835616",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0"
+      ]
+    ]
+  ]
+}

@@ -317,11 +317,51 @@ impl AccountTypeRuntime {
     /// # Errors
     ///
     /// Another product; another version that this one doesn't declare compatible; a different
-    /// shape under the same version; lengths that don't match the product.
+    /// shape under the same version; lengths that don't match the product; a stored rule is
+    /// invalid under this product or a schedule segment fails to evaluate.
     pub fn load_state(&self, state: AccountState) -> Result<Account, Error> {
         let mut acc = state::load(&self.product, self.plan()?, state)?;
-        acc.plan = account_plan(self, &acc)?;
+        self.restore_plan(&mut acc)?;
         Ok(acc)
+    }
+
+    pub(crate) fn restore_plan(&self, acc: &mut Account) -> Result<(), Error> {
+        let p = &self.product;
+        if acc.dated_dates.is_empty() {
+            acc.dated_dates.resize(p.dates.len(), None);
+        }
+        if acc.supplied_schedules.is_empty() {
+            acc.supplied_schedules.resize(p.schedule_types.len(), false);
+        }
+        for (has, wants, what) in [
+            (
+                acc.dated_dates.len(),
+                p.dates.len(),
+                "value-dated date slots",
+            ),
+            (
+                acc.supplied_schedules.len(),
+                p.schedule_types.len(),
+                "supplied schedule slots",
+            ),
+        ] {
+            if has != wants {
+                return Err(Error::new(format!(
+                    "account has {has} {what} but product '{}' has {wants}",
+                    p.name
+                )));
+            }
+        }
+        check_load(
+            &CheckCtx {
+                p,
+                rt: self,
+                start_date: Some(acc.start_date),
+            },
+            &acc.rules,
+        )?;
+        acc.plan = account_plan(self, acc)?;
+        Ok(())
     }
 
     /// Post one external transaction with a value date before the open day (at most
@@ -385,9 +425,7 @@ impl AccountTypeRuntime {
     /// The open day's day-end, computed now as if nothing else is posted on the open day: its
     /// postings, the positions after them and the next day's snapshot. The account is unchanged.
     /// Store the result with the account and close the day later with [`roll`](Self::roll).
-    /// The figures are valid only while the account changes through this runtime's calls; after
-    /// any other change (the product, properties, dates, schedules or extensions), compute them
-    /// again.
+    /// Compute the figures again after direct changes to dates, schedules or extensions.
     ///
     /// # Errors
     ///
@@ -403,9 +441,9 @@ impl AccountTypeRuntime {
     ///
     /// # Errors
     ///
-    /// Not a live account of this product; `pending` is for another day, or is stale (the
-    /// account's positions or sequence changed after it was computed), was computed under
-    /// another product version or shape, or doesn't match the product. The account is then unchanged.
+    /// Not a live account of this product; `pending` is for another day, was computed under
+    /// other account rules or another product version or shape, is stale (the account's positions
+    /// or sequence changed), or doesn't match the product. The account is then unchanged.
     pub fn roll(&self, acc: &mut Account, pending: &Pending) -> Result<(), Error> {
         self.check_live(acc)?;
         live::roll(&self.ctx(), acc, pending)
@@ -445,8 +483,9 @@ impl AccountTypeRuntime {
     /// # Errors
     ///
     /// The account was opened with another product, or with a version of this product with a
-    /// different number of positions, properties, dates, schedules or transaction types; a schedule
-    /// expression fails or gives an interval below 1 when rebuilding a segment.
+    /// different number of positions, properties, dates, schedules or transaction types; a stored
+    /// rule is invalid; a schedule expression fails or gives an interval below 1 when rebuilding
+    /// a segment.
     pub fn reopen(&self, acc: Account) -> Result<Account, Error> {
         Account::reopen(self, acc)
     }

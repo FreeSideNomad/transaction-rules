@@ -6,6 +6,7 @@ use crate::engine::{
 use crate::expressions::Expressions;
 use crate::plan::eval_expr;
 use crate::schedule::days_from;
+use crate::state::terms_hash;
 use jiff::civil::Date;
 use rust_decimal::Decimal;
 use safe_expr::Error;
@@ -635,6 +636,9 @@ pub struct Pending {
     pub product_version: u32,
     /// The product's [`shape_hash`](crate::AccountType::shape_hash) when the figures were computed.
     pub product_shape: u64,
+    /// Hash of the account rules, value-dated dates and properties used for this day-end.
+    #[serde(default)]
+    pub terms_hash: u64,
     /// The account's positions when the figures were computed.
     pub base_positions: Vec<Decimal>,
     /// The account's next sequence when the figures were computed.
@@ -666,6 +670,7 @@ pub(crate) fn pending(c: &Ctx, acc: &Account) -> Result<Pending, Error> {
         day,
         product_version: c.p.version,
         product_shape: c.p.shape_hash(),
+        terms_hash: terms_hash(acc),
         base_positions: acc.positions.clone(),
         base_sequence: acc.next_sequence,
         postings: probe.transactions.split_off(untaken),
@@ -681,6 +686,11 @@ pub(crate) fn roll(c: &Ctx, acc: &mut Account, p: &Pending) -> Result<(), Error>
         return err(format!(
             "the pending day-end is for {}, the open day is {day}",
             p.day
+        ));
+    }
+    if p.terms_hash != terms_hash(acc) {
+        return err(format!(
+            "the pending day-end for {day} was computed under other account rules"
         ));
     }
     if p.product_version != c.p.version || p.product_shape != c.p.shape_hash() {

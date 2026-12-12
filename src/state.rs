@@ -1,6 +1,7 @@
 //! Compact account state for storage (E16).
-use crate::engine::{Account, AccountType, err};
+use crate::engine::{Account, AccountType, BusinessDayAdjustment, EndType, Frequency, Timing, err};
 use crate::plan::Plan;
+use crate::rules::{AccountRule, RuleAction, RuleBody, RuleKind};
 use crate::schedule::Schedule;
 use jiff::civil::Date;
 use rust_decimal::Decimal;
@@ -32,8 +33,17 @@ pub struct AccountState {
     pub dated_properties: Vec<Option<BTreeMap<Date, Decimal>>>,
     /// Date values.
     pub dates: Vec<Date>,
+    /// Value-dated date series, by date index.
+    #[serde(default)]
+    pub dated_dates: Vec<Option<BTreeMap<Date, Date>>>,
+    /// Account rule versions, in attach order.
+    #[serde(default)]
+    pub rules: Vec<AccountRule>,
     /// Schedule definitions.
     pub schedules: Vec<Schedule>,
+    /// Whether each schedule was supplied at open, by schedule index.
+    #[serde(default)]
+    pub supplied_schedules: Vec<bool>,
     /// Positions before start-of-day, for the open day and up to `max_back_value_days` before it.
     pub snapshots: Vec<(Date, Vec<Decimal>)>,
 }
@@ -42,6 +52,10 @@ pub struct AccountState {
 struct Fnv(u64);
 
 impl Fnv {
+    fn new() -> Self {
+        Self(0xcbf2_9ce4_8422_2325)
+    }
+
     fn byte(&mut self, b: u8) {
         self.0 ^= u64::from(b);
         self.0 = self.0.wrapping_mul(0x0100_0000_01b3);
@@ -52,6 +66,162 @@ impl Fnv {
         }
         self.byte(0xff);
     }
+
+    fn bytes(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.byte(byte);
+        }
+    }
+
+    fn len(&mut self, len: usize) {
+        self.bytes(&(len as u64).to_le_bytes());
+    }
+
+    fn option<T>(&mut self, value: Option<T>, encode: impl FnOnce(&mut Self, T)) {
+        self.byte(u8::from(value.is_some()));
+        if let Some(value) = value {
+            encode(self, value);
+        }
+    }
+
+    fn date(&mut self, date: Date) {
+        self.bytes(&date.year().to_le_bytes());
+        self.bytes(&date.month().to_le_bytes());
+        self.bytes(&date.day().to_le_bytes());
+    }
+
+    fn decimal(&mut self, value: Decimal) {
+        self.str(&value.normalize().to_string());
+    }
+
+    fn dated<T: Copy>(&mut self, slots: &[Option<BTreeMap<Date, T>>], encode: fn(&mut Self, T)) {
+        self.len(slots.len());
+        for slot in slots {
+            self.option(slot.as_ref(), |h, values| {
+                h.len(values.len());
+                for (&date, &value) in values {
+                    h.date(date);
+                    encode(h, value);
+                }
+            });
+        }
+    }
+
+    fn schedule_kind(
+        &mut self,
+        frequency: Frequency,
+        end: EndType,
+        adjustment: BusinessDayAdjustment,
+    ) {
+        self.byte(match frequency {
+            Frequency::Daily => 0,
+            Frequency::Monthly => 1,
+            Frequency::MonthEnd => 2,
+        });
+        self.byte(match end {
+            EndType::NoEnd => 0,
+            EndType::EndDate => 1,
+            EndType::EndRepeats => 2,
+        });
+        self.byte(match adjustment {
+            BusinessDayAdjustment::NoAdjustment => 0,
+            BusinessDayAdjustment::NextWorkingDay => 1,
+            BusinessDayAdjustment::PreviousWorkingDay => 2,
+            BusinessDayAdjustment::ClosestWorkingDay => 3,
+        });
+    }
+
+    fn schedule(&mut self, schedule: &Schedule) {
+        self.schedule_kind(schedule.frequency, schedule.end_type, schedule.adjustment);
+        self.date(schedule.start_date);
+        self.bytes(&schedule.interval.to_le_bytes());
+        self.option(schedule.end_date, Self::date);
+        self.bytes(&schedule.number_of_repeats.to_le_bytes());
+        for dates in [&schedule.include_dates, &schedule.exclude_dates] {
+            self.len(dates.len());
+            for &date in dates {
+                self.date(date);
+            }
+        }
+    }
+
+    fn rule(&mut self, rule: &AccountRule) {
+        self.str(&rule.id);
+        self.date(rule.effective_from);
+        self.option(rule.effective_to, Self::date);
+        self.byte(match rule.action {
+            RuleAction::Add(_) => 0,
+            RuleAction::Replace(_) => 1,
+            RuleAction::Suppress { .. } => 2,
+        });
+        self.byte(match rule.kind() {
+            RuleKind::Schedule => 0,
+            RuleKind::ScheduledTransaction => 1,
+            RuleKind::Trigger => 2,
+            RuleKind::Rate => 3,
+        });
+        self.str(rule.name());
+        match rule.body() {
+            Some(RuleBody::Schedule {
+                definition,
+                evaluated,
+            }) => {
+                self.schedule_kind(
+                    definition.frequency,
+                    definition.end_type,
+                    definition.business_day_adjustment,
+                );
+                self.str(&definition.interval_expression);
+                self.str(&definition.start_date_expression);
+                self.option(definition.end_date_expression.as_deref(), Self::str);
+                self.option(
+                    definition.number_of_repeats_expression.as_deref(),
+                    Self::str,
+                );
+                self.option(evaluated.as_ref(), Self::schedule);
+            }
+            Some(RuleBody::ScheduledTransaction(tx)) => {
+                self.str(&tx.schedule);
+                self.byte(match tx.timing {
+                    Timing::StartOfDay => 0,
+                    Timing::EndOfDay => 1,
+                });
+                self.str(&tx.transaction_type);
+                self.str(&tx.amount_expression);
+            }
+            Some(RuleBody::Trigger(tx)) => {
+                self.str(&tx.trigger);
+                self.str(&tx.generated);
+                self.str(&tx.amount_expression);
+            }
+            Some(RuleBody::Rate { tiers, .. }) => {
+                self.len(tiers.len());
+                for tier in tiers {
+                    self.decimal(tier.from);
+                    self.decimal(tier.to);
+                    self.decimal(tier.rate);
+                }
+            }
+            None => {}
+        }
+    }
+}
+
+// The order and tags define the persisted encoding. Slot order encodes property and date
+// indexes; BTreeMap entries are in date order. Rule audit timestamps are excluded.
+pub(crate) fn terms_hash(acc: &Account) -> u64 {
+    let mut h = Fnv::new();
+    h.len(acc.rules.len());
+    for rule in &acc.rules {
+        h.rule(rule);
+    }
+    h.dated(&acc.dated_dates, Fnv::date);
+    h.len(acc.properties.len());
+    for &value in &acc.properties {
+        h.decimal(value);
+    }
+    h.dated(&acc.dated_properties, Fnv::decimal);
+    h.0.max(1)
 }
 
 impl AccountType {
@@ -60,7 +230,7 @@ impl AccountType {
     /// [`AccountState`] loads only into a product with the same shape (or one that declares the
     /// state's version compatible).
     pub fn shape_hash(&self) -> u64 {
-        let mut h = Fnv(0xcbf2_9ce4_8422_2325);
+        let mut h = Fnv::new();
         for (tag, names) in [
             ("positions", &self.positions),
             ("properties", &self.properties),
@@ -102,7 +272,10 @@ pub(crate) fn save(p: &AccountType, acc: &Account) -> Result<AccountState, Error
         properties: acc.properties.clone(),
         dated_properties: acc.dated_properties.clone(),
         dates: acc.dates.clone(),
+        dated_dates: acc.dated_dates.clone(),
+        rules: acc.rules.clone(),
         schedules: acc.schedules.clone(),
+        supplied_schedules: acc.supplied_schedules.clone(),
         snapshots: acc.snapshots.clone(),
     })
 }

@@ -266,7 +266,18 @@ fn a_cancelled_version_does_not_hide_an_overlap() {
     let action = suppress(RuleKind::ScheduledTransaction, "monthly_fee");
     let a = rule("a", from, Some(end), action.clone());
     let b = rule("b", d(2027, 3, 1), Some(d(2027, 3, 1)), action.clone());
-    let c = rule("c", d(2027, 4, 1), None, action);
+    let c = rule(
+        "c",
+        d(2027, 4, 1),
+        None,
+        RuleAction::Replace(scheduled(
+            "monthly_fee",
+            "month_end",
+            Timing::EndOfDay,
+            "monthly_fee",
+            "1",
+        )),
+    );
     rt().check_rules(&[a.clone(), b.clone()]).unwrap();
     assert_eq!(
         msg(rt().check_rules(&[a, b, c])),
@@ -290,7 +301,9 @@ fn kind_conflicts_identify_the_offending_rule() {
         RuleAction::Add(trigger("other", "deposit", "sweep_out", "0")),
     );
     let runtime = AccountTypeRuntime::new(fee_test_product(true)).unwrap();
-    assert!(msg(runtime.check_rules(&[conflict, valid])).starts_with("rule conflict: frozen type"));
+    let error = msg(runtime.check_rules(&[conflict, valid]));
+    assert!(error.starts_with("rule conflict: frozen type"));
+    assert!(error.contains("may be triggered only by frozen types"));
 }
 
 #[test]
