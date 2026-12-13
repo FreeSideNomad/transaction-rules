@@ -344,6 +344,26 @@ fn b4_legacy_v02_adjusted_last_and_supplied_schedule_migrate_cleanly() {
     let mut s_legacy = srt
         .load_state(serde_json::from_str(supplied_02_json).unwrap())
         .unwrap();
+    let mut s_start = s_legacy.clone();
+    srt.apply_changes(
+        &mut s_start,
+        &[AccountChange::Attach(rule(
+            "add-rate-at-start",
+            day(1),
+            None,
+            RuleAction::Add(RuleBody::Rate {
+                name: "promo".into(),
+                tiers: vec![RateTier {
+                    from: Decimal::ZERO,
+                    to: Decimal::MAX,
+                    rate: dec!(0),
+                }],
+            }),
+        ))],
+        &[],
+    )
+    .unwrap();
+    assert_eq!(srt.schedule(&s_start, "cadence").unwrap().interval, 2);
     srt.apply_changes(
         &mut s_legacy,
         &[AccountChange::Date {

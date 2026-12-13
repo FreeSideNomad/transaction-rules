@@ -25,4 +25,8 @@ exclude_re = [
     'rules\.rs:759:.*replace \|\| with && in covered_by',
     # resize(len, None) when slots.len() == len is a no-op, so `<` and `<=` agree on every length.
     'account\.rs:(318|326):.*replace < with <= in AccountCore::dated_(properties|dates)_mut',
+    # apply_to_clone legacy v0.2 supplied_schedules inference: evaluating against pre-batch `orig`
+    # early on v0.2 accounts (even when !rebuilds_schedules) or re-checking when `!p.schedule_types.is_empty()`
+    # yields the exact same inferred `supplied_schedules` flags and identical visible account state.
+    'rules\.rs:282:(27|64):.*replace && with \|\| in apply_to_clone',
 ]
