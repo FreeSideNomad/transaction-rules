@@ -2,6 +2,10 @@
 
 How products, accounts and forecasts work. Every example runs as a test.
 
+For 20 end-to-end financial product blueprints with runnable doc-tests across retail deposits,
+mortgages, consumer finance, revolving credit and treasury/bonds, see the
+[`products`](crate::products) catalog.
+
 ## Products, runtimes and accounts
 
 A **product** ([`AccountType`](crate::AccountType)) is plain data that describes a kind of account:
@@ -18,20 +22,121 @@ A **product** ([`AccountType`](crate::AccountType)) is plain data that describes
 | triggered transactions  | a transaction type posted whenever another one is                        |
 | instalment              | a payment on a schedule, solved so a position reaches zero on a date     |
 
+Clean constructors and `Default` implementations are available on configuration and input types:
+[`AccountType::new`](crate::AccountType::new), [`TransactionType::new`](crate::TransactionType::new)
+(with fluent `.credit(...)`, `.debit(...)`, `.set(...)`, `.frozen()`, `.internal()`, and
+`.validate(...)`), [`ScheduleType::new`](crate::ScheduleType::new) / `ScheduleType::default()`, and
+[`OpenParams::new`](crate::OpenParams::new) with fluent `.with_property(...)`, `.with_date(...)`,
+`.with_schedule(...)`, and `.with_rule(...)`. Properties accept [`PropertyValue`](crate::PropertyValue)
+(`Scalar(Decimal)` or `PropertyValue::dated(...)`, with `From<Decimal>`), and dates accept
+[`DateValue`](crate::DateValue) (`Plain(Date)` or `Dated(BTreeMap<Date, Date>)`, with `From<Date>`).
+
 A **runtime** ([`AccountTypeRuntime`](crate::AccountTypeRuntime)) is a product with every formula
-compiled, plus whatever functions and objects the application registers. Building one checks every
-name in every formula, so a typo fails here and not in the middle of a forecast.
+compiled, plus whatever functions, variables, objects and rate-table methods the application
+registers via [`AccountTypeRuntime::builder`](crate::AccountTypeRuntime::builder)
+([`RuntimeBuilder`](crate::RuntimeBuilder)). Building one checks every name in every formula, so
+a typo fails here and not in the middle of a forecast. `RuntimeBuilder` supports:
+
+* [`variable`](crate::RuntimeBuilder::variable): top-level variables computed from `&AccountCore`.
+* [`function`](crate::RuntimeBuilder::function): standalone functions.
+* [`namespace`](crate::RuntimeBuilder::namespace): shared objects via `ObjectNamespace::shared`
+  (such as a holiday [`Calendar`](crate::Calendar)) or per-account objects via
+  [`per_account::<T>`](crate::per_account) (attached with `insert_extension`).
+* [`rate_method`](crate::RuntimeBuilder::rate_method): custom methods on every product and
+  account-local rate table.
+* [`expression_cache_capacity`](crate::RuntimeBuilder::expression_cache_capacity): capacity of the
+  bounded runtime-wide cache for compiled account-rule expressions (default `100_000`; `0` disables
+  caching).
 
 An **account** comes in two types over a shared [`AccountCore`](crate::AccountCore) expression
-context: a [`ForecastAccount`](crate::ForecastAccount) (opened with
-[`open`](crate::AccountTypeRuntime::open)) for forecasts and payment solving, and a
-[`LiveAccount`](crate::LiveAccount) (opened with
-[`open_live`](crate::AccountTypeRuntime::open_live) or loaded via
-[`load_state`](crate::AccountTypeRuntime::load_state)) for day-by-day live processing. Both
-dereference to `AccountCore` and expose one customer's parameters, positions, schedules and posted
-transactions behind read-only getters (`start_date()`, `positions()`, `transactions()`, ...). Open
-accounts, forecast or advance them and solve their payments through the runtime of the product that
-opened them.
+context:
+
+* [`ForecastAccount`](crate::ForecastAccount) (opened with
+  [`open`](crate::AccountTypeRuntime::open), reopened with
+  [`reopen`](crate::AccountTypeRuntime::reopen)) for deterministic forecasts, payment solving, and
+  explicit instalment slot fixing.
+* [`LiveAccount`](crate::LiveAccount) (opened with
+  [`open_live`](crate::AccountTypeRuntime::open_live) or loaded via
+  [`load_state`](crate::AccountTypeRuntime::load_state)) for day-by-day live processing.
+
+Both dereference (`Deref<Target = AccountCore>`) and convert (`AsRef<AccountCore>`) to
+`AccountCore`, exposing read-only getters (`product()`, `start_date()`, `positions()`,
+`properties()`, `dated_properties()`, `dates()`, `dated_dates()`, `schedules()`,
+`transactions()`, `extension::<T>()`) and shared runtime queries
+([`position`](crate::AccountTypeRuntime::position), [`rules`](crate::AccountTypeRuntime::rules),
+[`resolved_on`](crate::AccountTypeRuntime::resolved_on),
+[`evaluate`](crate::AccountTypeRuntime::evaluate),
+[`schedule`](crate::AccountTypeRuntime::schedule)). Live accounts additionally expose
+[`open_day`](crate::LiveAccount::open_day) and
+[`take_postings`](crate::AccountTypeRuntime::take_postings)`(&mut live_acc) -> Result<Vec<Transaction>, Error>`.
+
+```rust
+use std::sync::Arc;
+use transaction_rules::*;
+use rust_decimal_macros::dec;
+
+#[derive(Debug)]
+struct Customer { tier_bonus: rust_decimal::Decimal }
+
+let d = |y, m, day| Date::new(y, m, day).unwrap();
+let mut cal = Calendar::new("US", true);
+cal.add("New Year", d(2027, 1, 1));
+
+let mut product = AccountType::new("configurable_saver");
+product.add_position_type("balance");
+product.add_property_type("base_margin");
+product.add_date_type("review_date");
+let mut dep = TransactionType::new("deposit", false);
+dep.credit("balance");
+product.transaction_types.push(dep);
+product.add_schedule_type(ScheduleType {
+    name: "daily".into(),
+    frequency: Frequency::Daily,
+    end_type: EndType::NoEnd,
+    interval_expression: "1".into(),
+    start_date_expression: "account.start_date".into(),
+    ..Default::default()
+});
+
+let calendar_ns = ObjectNamespace::shared("calendar", Arc::new(cal))
+    .method("is_business_day", Arity::Exact(1), |c: &Calendar, a| {
+        Ok(Value::Bool(c.is_business_day(a[0].as_date()?)))
+    });
+let customer_ns = per_account::<Customer>("customer")
+    .field("tier_bonus", |c: &Customer| Ok(Value::Num(c.tier_bonus)));
+
+let rt = AccountTypeRuntime::builder(product)
+    .expression_cache_capacity(1024)
+    .variable("day_count_basis", |_| Ok(Value::Num(dec!(365))))
+    .namespace(calendar_ns)
+    .namespace(customer_ns)
+    .build()?;
+
+let params = OpenParams::new(d(2027, 1, 1))
+    .with_property("base_margin", PropertyValue::dated([(d(2027, 1, 1), dec!(0.005))]))
+    .with_date("review_date", DateValue::Plain(d(2027, 7, 1)));
+
+let mut fc = rt.open(params.clone())?;
+let mut live = rt.open_live(params)?;
+fc.insert_extension(Customer { tier_bonus: dec!(0.0025) });
+live.insert_extension(Customer { tier_bonus: dec!(0.0025) });
+
+// Shared getters and runtime queries work identically on ForecastAccount and LiveAccount:
+assert_eq!(fc.start_date(), live.start_date());
+assert_eq!(fc.dates(), &[d(2027, 7, 1)]);
+assert_eq!(rt.position(&fc, "balance")?, dec!(0));
+assert_eq!(rt.position(&live, "balance")?, dec!(0));
+assert_eq!(
+    rt.evaluate(&live, "calendar.is_business_day(account.start_date)", d(2027, 1, 1))?,
+    Value::Bool(false) // 2027-01-01 is a holiday
+);
+assert_eq!(
+    rt.evaluate(&fc, "(account.base_margin + customer.tier_bonus) / day_count_basis", d(2027, 1, 1))?,
+    rt.evaluate(&live, "(account.base_margin + customer.tier_bonus) / day_count_basis", d(2027, 1, 1))?,
+);
+assert!(rt.take_postings(&mut live)?.is_empty());
+# Ok::<(), transaction_rules::Error>(())
+```
 
 ## Formulas
 
@@ -42,14 +147,77 @@ read:
 |----------------------------------------|-------------------------------------------------------------|
 | `value_date`                           | the day being processed                                     |
 | `account.<position>`                   | a position's balance at this point in the day               |
-| `account.<property>`, `account.<date>` | the value in effect on `value_date`                          |
+| `account.<property>`, `account.<date>` | the value in effect on `value_date`                         |
 | `account.<property>[date]`, `account.<date>[date]` | the value in effect on the specified date         |
-| `account.start_date`                  | the account's opening date                                   |
+| `account.start_date`                   | the account's opening date (reserved across positions, properties and dates) |
 | `accountType.<rate>.get_rate(date, amount)` | the rate of the tier containing `amount` on `date`     |
 | `accountType.<rate>.get_fee(date, from, to)` | the fee for the band `from..to`, tier by tier         |
 | `accountType.<rate>.get_daily_fee(n, date)` | the monthly fee for `n` spread over the month's days   |
-| `accountRate.<rate>.<method>(...)`     | in account-rule expressions only, an account-added rate table |
+| `accountRate.<rate>.<method>(...)`     | in account-rule expressions only, an account-added rate table (`accountRate` is reserved) |
 | `transaction.amount`                   | in a triggered transaction, the triggering amount           |
+
+In 0.3, `account.<property>` and `account.<date>` implicitly read the value in effect on
+`value_date` (whether scalar/plain or value-dated), while `account.<name>[date]` lets formulas
+query any specific date (for example `account.tax_rate[account.start_date]` or a future maturity).
+Rate tables support [`get_rate`](crate::RateType::get_rate),
+[`get_fee`](crate::RateType::get_fee) (`to <= from` returns `0`), and
+[`get_daily_fee`](crate::RateType::get_daily_fee).
+
+```rust
+use transaction_rules::*;
+use rust_decimal_macros::dec;
+
+let d = |y, m, day| Date::new(y, m, day).unwrap();
+let mut product = AccountType::new("tiered_usage");
+product.add_position_type("billed");
+product.add_property_type("seats");
+product.add_date_type("renewal");
+let fees = product.add_rate_type("seat_tiers");
+fees.add_tier(d(2027, 1, 1), dec!(10), dec!(15));      // $15/seat for first 10 seats
+fees.add_tier(d(2027, 1, 1), dec!(1000), dec!(10));    // $10/seat above 10 seats
+product.add_transaction_type("bill", true).credit("billed");
+let rt = AccountTypeRuntime::new(product)?;
+
+let acc = rt.open(
+    OpenParams::new(d(2027, 1, 1))
+        .with_property("seats", PropertyValue::dated([
+            (d(2027, 1, 1), dec!(10)),
+            (d(2027, 2, 1), dec!(25)),
+        ]))
+        .with_date("renewal", DateValue::Dated([
+            (d(2027, 1, 1), d(2028, 1, 1)),
+            (d(2027, 6, 1), d(2029, 1, 1)),
+        ].into())),
+)?;
+
+// Implicit value_date read vs explicit [date] lookup:
+assert_eq!(rt.evaluate(&acc, "account.seats", d(2027, 1, 15))?, Value::Num(dec!(10)));
+assert_eq!(rt.evaluate(&acc, "account.seats", d(2027, 2, 15))?, Value::Num(dec!(25)));
+assert_eq!(
+    rt.evaluate(&acc, "account.seats[date(2027, 1, 15)]", d(2027, 2, 15))?,
+    Value::Num(dec!(10))
+);
+assert_eq!(
+    rt.evaluate(&acc, "account.renewal", d(2027, 6, 1))?,
+    Value::Date(d(2029, 1, 1))
+);
+assert_eq!(
+    rt.evaluate(&acc, "account.renewal[account.start_date]", d(2027, 6, 1))?,
+    Value::Date(d(2028, 1, 1))
+);
+
+// Tiered fee and daily fee built-ins:
+// 25 seats = 10 * 15 + 15 * 10 = 300/month; Feb 2027 has 28 days -> 300 / 28
+assert_eq!(
+    rt.evaluate(&acc, "accountType.seat_tiers.get_fee(value_date, 0, account.seats)", d(2027, 2, 1))?,
+    Value::Num(dec!(300))
+);
+assert_eq!(
+    rt.evaluate(&acc, "round(accountType.seat_tiers.get_daily_fee(account.seats, value_date), 4)", d(2027, 2, 1))?,
+    Value::Num(dec!(10.7143))
+);
+# Ok::<(), transaction_rules::Error>(())
+```
 
 ## A day in a forecast
 
@@ -88,7 +256,7 @@ product.add_scheduled_transaction("interest", "monthly", Timing::EndOfDay, "inte
 product.add_trigger_transaction("interest_tax", "interest", "tax", "transaction.amount * 0.25");
 
 let runtime = AccountTypeRuntime::new(product)?;
-let mut account = runtime.open(OpenParams { start_date: Some(day(1)), ..Default::default() })?;
+let mut account = runtime.open(OpenParams::new(day(1)))?;
 let deposits = group_by_date(vec![ExternalTransaction {
     transaction_type: "deposit".into(),
     amount: Decimal::from(1000),
@@ -109,10 +277,11 @@ assert_eq!(runtime.position(&account, "balance")?, Decimal::new(100750, 2));
 
 * Every amount posted, whether scheduled, triggered, external or an instalment, is rounded to the
   cent (half to even) unless its transaction type keeps maximum precision
-  (`add_transaction_type(name, true)`).
+  (`add_transaction_type(name, true)` or `TransactionType::new(name, true)`).
 * Triggered transactions see the amount as posted: withholding tax is computed on the rounded
   interest.
-* A scheduled amount that is zero after rounding is not posted.
+* A scheduled amount that is zero after rounding is not posted, unless its transaction type sets
+  a position (`Op::Set` via `TransactionType::set`), in which case `0` resets that position.
 * Arithmetic is exact decimal throughout; nothing is converted to floating point except inside the
   payment solver's search (below), whose answer is checked with exact forecasts.
 
@@ -152,26 +321,92 @@ brings the instalment's position to zero on its solve date:
    guess (13 or so for a 30-year mortgage).
 2. The root is rounded to the cent, and a whole-cent search with exact forecasts picks the
    **smallest payment that repays in full** (position `<= 0`).
-3. With `adjust_last_payment`, the final instalment on or before the solve date is reduced by the
-   overpayment, so the position ends at exactly zero.
+3. With `adjust_last_payment`, the final unfixed instalment on or before the solve date is reduced by
+   the overpayment, repeating up to 5 times if interim interest shifts by a cent, so the position
+   ends at **exact zero** (or fails atomically with `Error::UnsolvablePayment` if exact zero cannot
+   be reached).
 
-The account keeps the solved instalments; its positions are reset, ready to forecast. End-of-day
-instalment schedules evaluate through end-of-day processing on the solve date (without running
-the next day's start of day; public [`forecast`](crate::AccountTypeRuntime::forecast) keeps the
-opening-of-day convention). With `adjust_last_payment`, solving fails atomically with
-`Error::UnsolvablePayment` if the final-slot adjustment does not reach zero (for example on odd-cent
-step interactions). [`calculate_payment_from`](crate::AccountTypeRuntime::calculate_payment_from)
-solves only the instalments on or after a given date while leaving earlier slots and user-fixed slots
-untouched (and leaves the account unchanged on error). Callers fix and unfix individual slots
-explicitly with [`fix_instalment`](crate::AccountTypeRuntime::fix_instalment) and
-[`unfix_instalment`](crate::AccountTypeRuntime::unfix_instalment); `adjust_last_payment` adjusts the
-final instalment without marking it fixed, so re-solving recalculates it cleanly. `Solved::last_payment`
-reports the actual final instalment on or before the solve date (including user-fixed final slots).
-If every slot from the solve date to maturity is fixed, solving leaves the slots unchanged and
-succeeds when the projected closing balance is under one cent, or returns `Error::UnsolvablePayment`
-naming the projected closing balance otherwise. [`instalments`](crate::AccountTypeRuntime::instalments)
-returns the current payment dates and amounts; unfixed instalments can also be set directly with
-[`AccountTypeRuntime::apply_calculated_instalment`](crate::AccountTypeRuntime::apply_calculated_instalment).
+The account keeps the solved instalments; its positions are reset, ready to forecast.
+End-of-day instalment schedules ([`Timing::EndOfDay`](crate::Timing)) evaluate through end-of-day
+processing on the solve date so maturity-day EOD payments are included in the solve (public
+[`forecast`](crate::AccountTypeRuntime::forecast) keeps the opening-of-day convention).
+
+Version 0.3 adds partial re-solving and explicit slot control:
+
+* [`calculate_payment_from`](crate::AccountTypeRuntime::calculate_payment_from) solves only the
+  instalment slots on or after `from`, leaving earlier slots and user-fixed slots unchanged (and
+  leaving the account unchanged on error).
+* [`fix_instalment`](crate::AccountTypeRuntime::fix_instalment) and
+  [`unfix_instalment`](crate::AccountTypeRuntime::unfix_instalment) lock and unlock individual
+  payment dates. Unlike v0.2, `adjust_last_payment` adjusts the final slot without marking it fixed,
+  so re-solving recalculates it cleanly.
+* [`Solved::last_payment`](crate::Solved) always reports the actual final instalment on or before
+  the solve date, including user-fixed final slots.
+* When **every remaining slot to maturity is fixed**, solving leaves the slots unchanged and
+  succeeds if `|balance| < 0.01`, or fails with [`Error::UnsolvablePayment`](crate::Error) naming
+  the projected closing balance otherwise.
+* [`instalments`](crate::AccountTypeRuntime::instalments) inspects the current `(Date, Decimal)`
+  payment schedule, and [`apply_calculated_instalment`](crate::AccountTypeRuntime::apply_calculated_instalment)
+  sets all unfixed slots directly while keeping fixed slots untouched.
+
+```rust
+use transaction_rules::*;
+use rust_decimal_macros::dec;
+
+let day = |d| Date::new(2027, 1, d).unwrap();
+let mut p = AccountType::new("short_eod_loan");
+p.add_position_type("principal");
+p.add_property_type("advance");
+p.add_date_type("maturity");
+p.add_transaction_type("advance", false).credit("principal");
+p.add_transaction_type("repay", false).debit("principal");
+p.add_schedule_type(ScheduleType::new("init", Frequency::Daily, EndType::EndDate, "1", "account.start_date")
+    .with_end_date("account.start_date"));
+p.add_schedule_type(ScheduleType::new("slots", Frequency::Daily, EndType::EndDate, "1", "account.start_date")
+    .with_end_date("account.maturity"));
+p.add_scheduled_transaction("init", "init", Timing::StartOfDay, "advance", "account.advance");
+p.add_instalment_type(InstalmentType {
+    timing: Timing::EndOfDay,
+    schedule: "slots".into(),
+    transaction_type: "repay".into(),
+    solve_for_zero_position: "principal".into(),
+    solve_for_date: "maturity".into(),
+});
+
+let rt = AccountTypeRuntime::new(p)?;
+let mut acc = rt.open(
+    OpenParams::new(day(1))
+        .with_property("advance", dec!(100.01))
+        .with_date("maturity", day(3)),
+)?;
+
+// 3 end-of-day instalments (Jan 1, 2, 3) solve to 33.34, 33.34, 33.33 = exact 0.00 balance:
+let solved = rt.calculate_payment(&mut acc, true)?;
+assert_eq!((solved.payment, solved.last_payment, solved.balance), (dec!(33.34), dec!(33.33), dec!(0)));
+assert_eq!(
+    rt.instalments(&acc),
+    vec![(day(1), dec!(33.34)), (day(2), dec!(33.34)), (day(3), dec!(33.33))]
+);
+
+// Fix the maturity slot at 20.01 and re-solve only from day 2: day 1 stays 33.34, day 2 becomes 46.66:
+rt.fix_instalment(&mut acc, day(3), dec!(20.01))?;
+let partial = rt.calculate_payment_from(&mut acc, day(2), true)?;
+assert_eq!((partial.payment, partial.last_payment), (dec!(46.66), dec!(20.01)));
+assert_eq!(rt.instalments(&acc), vec![(day(1), dec!(33.34)), (day(2), dec!(46.66)), (day(3), dec!(20.01))]);
+
+// Fixing every slot with a non-zero projected balance returns UnsolvablePayment:
+rt.fix_instalment(&mut acc, day(1), dec!(30))?;
+rt.fix_instalment(&mut acc, day(2), dec!(30))?;
+assert!(matches!(rt.calculate_payment(&mut acc, true), Err(Error::UnsolvablePayment(_))));
+
+// Unfixing day 2 allows re-solving from day 2 around fixed day 1 (30) and day 3 (20.01):
+rt.unfix_instalment(&mut acc, day(2))?;
+let res = rt.calculate_payment_from(&mut acc, day(2), true)?;
+assert_eq!(res.payment, dec!(50.00));
+rt.forecast(&mut acc, day(4))?; // day 4 start = after day 3 EOD
+assert_eq!(rt.position(&acc, "principal")?, dec!(0));
+# Ok::<(), transaction_rules::Error>(())
+```
 
 ## Products as JSON
 
@@ -225,8 +460,15 @@ id of the runtime that opened or reopened it. Every runtime method (including `t
 `position`, `schedule`, `evaluate` and `resolved_on`, which returns `Result<Resolved, Error>`)
 rejects an account from another product or runtime, and `reopen` / `reopen_live` rejects one whose
 product changed shape (names, kinds, order, or field counts; 0.2 JSON without `product_shape`
-still checks counts). [`valuation_difference`](crate::valuation_difference) also returns
-`Result<_, Error>` (`Error::Arithmetic` on decimal overflow).
+still checks counts).
+
+For compatible product upgrades on live accounts (`version` and `compatible_versions`), `load_state`
+loads saved states from older listed versions and re-validates attached rules against the new
+product. If a compatible upgrade retired a frozen scheduled slot, replaying history over that day
+refuses atomically with `Error::AccountMismatch` so stored frozen postings are never silently dropped.
+[`valuation_difference`](crate::valuation_difference) compares two transaction lists by
+`(value_date, transaction_type)` and returns `Result<BTreeMap<Date, Vec<TransactionDifference>>, Error>`
+(`Error::Arithmetic` on decimal overflow).
 
 ```rust
 # use transaction_rules::*;
@@ -294,12 +536,15 @@ between calls ([`AccountTypeRuntime::open_live`](crate::AccountTypeRuntime::open
   account: its postings, the positions after them and the next day's snapshot, as a serialisable
   [`Pending`](crate::Pending). [`roll`](crate::AccountTypeRuntime::roll) later closes the day with
   exactly those figures and evaluates nothing: the account ends as `advance` to the next day would
-  leave it, and the next `take_postings` returns the postings. `roll` refuses a `Pending` for
-  another day, one computed before the account last changed (including when untaken postings observed
-  by custom namespaces via `acc.transactions()` were drained, tracked in `base_untaken`), one
-  computed under another product version, or one computed under other account terms (`terms_hash`
-  covers `start_date`, `dates`, `schedules`, `rules`, `dated_dates`, `properties` and
-  `dated_properties`).
+  leave it, and the next `take_postings` returns the postings. `roll` refuses a `Pending` with
+  [`Error::StalePending`](crate::Error::StalePending) carrying a structured
+  [`PendingStaleReason`](crate::PendingStaleReason):
+  * `DayMismatch(pending_day)` — computed for another open day.
+  * `TermsChanged` — `terms_hash` changed (rules, dated dates/properties, schedules, or `start_date`).
+  * `ProductChanged` — `product_version` or `product_shape` changed.
+  * `AccountChanged` — positions, sequence, or untaken postings observed by custom namespaces via
+    `acc.transactions()` (`base_untaken`) changed after `pending` was computed.
+  * `ShapeMismatch` — position counts or sequence deltas do not match the account's product.
 * **State.** [`save_state`](crate::AccountTypeRuntime::save_state) gives an
   [`AccountState`](crate::AccountState): positions, properties, dates (including value-dated
   dates), account rules, schedules, the open day, the next sequence and the snapshots, with no
@@ -308,7 +553,7 @@ between calls ([`AccountTypeRuntime::open_live`](crate::AccountTypeRuntime::open
   against the runtime; a product that changed shape must list the old version in
   `compatible_versions`.
 
-```
+```rust
 use transaction_rules::*;
 use rust_decimal_macros::dec;
 
@@ -328,7 +573,7 @@ product.add_scheduled_transaction("accrual", "daily", Timing::EndOfDay, "accrual
     "account.balance * accountType.interest.get_rate(value_date, account.balance) / 365");
 let rt = AccountTypeRuntime::new(product)?;
 
-let mut acc = rt.open_live(OpenParams { start_date: Some(date(2027, 1, 1)), ..Default::default() })?;
+let mut acc = rt.open_live(OpenParams::new(date(2027, 1, 1)))?;
 let deposit = |amount, day| ExternalTransaction { transaction_type: "deposit".into(), amount, value_date: day };
 assert_eq!(rt.post(&mut acc, &deposit(dec!(1000), date(2027, 1, 1)))?, PostOutcome::Posted);
 rt.advance(&mut acc, date(2027, 1, 4))?;                  // day-ends for 1, 2 and 3 January
@@ -345,6 +590,51 @@ assert_eq!(out.iter().filter(|t| t.adjustment).map(|t| t.amount).collect::<Vec<_
 let state = rt.save_state(&acc)?;                          // store it; later:
 let acc = rt.load_state(state)?;
 assert_eq!(rt.position(&acc, "balance")?, dec!(2000));
+# Ok::<(), transaction_rules::Error>(())
+```
+
+The next example shows `pending` / `roll`, structured `Error::StalePending` matching, `terms_hash`,
+and `reopen_live` + `valuation_difference`:
+
+```rust
+use transaction_rules::*;
+use rust_decimal_macros::dec;
+
+let d = |y, m, day| Date::new(y, m, day).unwrap();
+let mut p = AccountType::new("live_pending");
+p.version = 1;
+p.add_position_type("balance");
+p.add_property_type("bonus");
+p.add_transaction_type("deposit", false).credit("balance");
+p.add_transaction_type("bonus", false).credit("balance");
+p.add_schedule_type(ScheduleType::new("daily", Frequency::Daily, EndType::NoEnd, "1", "account.start_date"));
+p.add_scheduled_transaction("bonus", "daily", Timing::EndOfDay, "bonus", "account.bonus");
+let rt = AccountTypeRuntime::new(p)?;
+
+let mut acc = rt.open_live(OpenParams::new(d(2027, 1, 1)).with_property("bonus", dec!(1)))?;
+let pend = rt.pending(&acc)?;
+assert_ne!(pend.terms_hash, 0);
+
+// Changing account terms invalidates the Pending day-end with PendingStaleReason::TermsChanged:
+rt.apply_changes(&mut acc, &[AccountChange::Property { name: "bonus".into(), from: d(2027, 1, 1), value: dec!(2) }], &[])?;
+let err = rt.roll(&mut acc, &pend).unwrap_err();
+assert!(matches!(
+    err,
+    Error::StalePending { day, reason: PendingStaleReason::TermsChanged } if day == d(2027, 1, 1)
+));
+
+// Recompute pending after the change, serialise/restore LiveAccount directly via reopen_live, then roll:
+let pend2 = rt.pending(&acc)?;
+let raw: LiveAccount = serde_json::from_str(&serde_json::to_string(&acc).unwrap()).unwrap();
+let mut reopened = rt.reopen_live(raw)?;
+rt.roll(&mut reopened, &pend2)?;
+assert_eq!(reopened.open_day(), d(2027, 1, 2));
+let postings = rt.take_postings(&mut reopened)?;
+assert_eq!(rt.position(&reopened, "balance")?, dec!(2));
+
+// valuation_difference compares two transaction lists by (date, type):
+let diff = valuation_difference(rt.product(), &pend.postings, &postings)?;
+assert_eq!(diff[&d(2027, 1, 1)][0].amount, dec!(1.00));
 # Ok::<(), transaction_rules::Error>(())
 ```
 
@@ -386,7 +676,7 @@ product.add_schedule_type(ScheduleType::new(
 product.add_scheduled_transaction("monthly_fee", "month_end", Timing::EndOfDay, "monthly_fee", "5");
 
 let rt = AccountTypeRuntime::new(product)?;
-let mut acc = rt.open_live(OpenParams { start_date: Some(date(2027, 1, 1)), ..Default::default() })?;
+let mut acc = rt.open_live(OpenParams::new(date(2027, 1, 1)))?;
 rt.post(&mut acc, &ExternalTransaction {
     transaction_type: "deposit".into(), amount: dec!(1000), value_date: date(2027, 1, 1),
 })?;
@@ -490,6 +780,261 @@ assert!(rt.resolved_on(&acc, date(2027, 3, 31))?.scheduled_transactions.is_empty
   ([`RuntimeBuilder::expression_cache_capacity`](crate::RuntimeBuilder::expression_cache_capacity));
   plain decimal literals skip compilation and caching.
 
+### Five account-rule recipes
+
+#### 1. Atomic supersede (`Close` + `Attach`) in one batch
+
+Add a capped standing order on an account schedule (`account:so`), then supersede it atomically at
+`2027-04-15` without overlap or gap:
+
+```rust
+use transaction_rules::*;
+use rust_decimal_macros::dec;
+
+let d = |y, m, day| Date::new(y, m, day).unwrap();
+let mut p = AccountType::new("checking");
+p.add_position_type("balance");
+p.add_transaction_type("deposit", false).credit("balance");
+p.add_transaction_type("standing_order_out", false).debit("balance");
+p.add_constraint("covered", "account.balance >= 0", "insufficient_funds");
+let rt = AccountTypeRuntime::new(p)?;
+
+let mut acc = rt.open_live(OpenParams::new(d(2027, 3, 1)))?;
+rt.post(&mut acc, &ExternalTransaction { transaction_type: "deposit".into(), amount: dec!(500), value_date: d(2027, 3, 1) })?;
+rt.take_postings(&mut acc)?;
+
+let sched = AccountRule {
+    id: "so-sched".into(),
+    effective_from: d(2027, 3, 15),
+    effective_to: None,
+    recorded_on: d(2027, 3, 1),
+    action: RuleAction::Add(RuleBody::Schedule {
+        definition: ScheduleType::new("so", Frequency::Monthly, EndType::NoEnd, "1", "date(2027, 3, 15)"),
+        evaluated: None,
+    }),
+};
+let so_rule = |id: &str, from, amount: &str| AccountRule {
+    id: id.into(),
+    effective_from: from,
+    effective_to: None,
+    recorded_on: from,
+    action: RuleAction::Add(RuleBody::ScheduledTransaction(ScheduledTransaction {
+        name: "so".into(),
+        schedule: "account:so".into(),
+        timing: Timing::StartOfDay,
+        transaction_type: "standing_order_out".into(),
+        amount_expression: amount.into(),
+    })),
+};
+rt.apply_changes(&mut acc, &[
+    AccountChange::Attach(sched),
+    AccountChange::Attach(so_rule("so-v1", d(2027, 3, 15), "min(200, max(0, account.balance))")),
+], &[])?;
+
+rt.advance(&mut acc, d(2027, 4, 1))?;
+assert_eq!(rt.take_postings(&mut acc)?.len(), 1);
+assert_eq!(rt.position(&acc, "balance")?, dec!(300));
+
+// Atomic supersede: close v1 at Apr 15 and attach v2 from Apr 15 in one batch.
+rt.apply_changes(&mut acc, &[
+    AccountChange::Close { id: "so-v1".into(), effective_to: d(2027, 4, 15) },
+    AccountChange::Attach(so_rule("so-v2", d(2027, 4, 15), "min(350, max(0, account.balance))")),
+], &[])?;
+rt.advance(&mut acc, d(2027, 4, 16))?;
+// Capped at remaining balance (300), so balance stops at 0 rather than overdrawing:
+assert_eq!(rt.position(&acc, "balance")?, dec!(0));
+# Ok::<(), transaction_rules::Error>(())
+```
+
+#### 2. Negotiated rate override (`Replace` `Rate`) + account-local `accountRate` table (`Add` `Rate`)
+
+```rust
+use transaction_rules::*;
+use rust_decimal_macros::dec;
+
+let d = |y, m, day| Date::new(y, m, day).unwrap();
+let mut p = AccountType::new("treasury_saver");
+p.add_position_type("balance");
+p.add_position_type("accrued");
+p.add_rate_type("interest").add_tier(d(2027, 1, 1), dec!(1_000_000_000), dec!(0.0365));
+p.add_transaction_type("deposit", false).credit("balance");
+p.add_transaction_type("accrual", true).credit("accrued");
+p.add_schedule_type(ScheduleType::new("daily", Frequency::Daily, EndType::NoEnd, "1", "account.start_date"));
+p.add_scheduled_transaction("accrual", "daily", Timing::EndOfDay, "accrual",
+    "account.balance * accountType.interest.get_rate(value_date, account.balance) / 365");
+let rt = AccountTypeRuntime::new(p)?;
+
+let mut acc = rt.open_live(OpenParams::new(d(2027, 1, 1)))?;
+rt.post(&mut acc, &ExternalTransaction { transaction_type: "deposit".into(), amount: dec!(1000), value_date: d(2027, 1, 1) })?;
+rt.take_postings(&mut acc)?;
+
+let negotiated = AccountRule {
+    id: "neg-base".into(),
+    effective_from: d(2027, 1, 2),
+    effective_to: Some(d(2027, 1, 4)),
+    recorded_on: d(2027, 1, 1),
+    action: RuleAction::Replace(RuleBody::Rate {
+        name: "interest".into(),
+        tiers: vec![RateTier { from: dec!(0), to: dec!(1_000_000_000), rate: dec!(0.073) }],
+    }),
+};
+let bonus_table = AccountRule {
+    id: "bonus-tbl".into(),
+    effective_from: d(2027, 1, 2),
+    effective_to: Some(d(2027, 1, 4)),
+    recorded_on: d(2027, 1, 1),
+    action: RuleAction::Add(RuleBody::Rate {
+        name: "bonus".into(),
+        tiers: vec![RateTier { from: dec!(0), to: dec!(1_000_000_000), rate: dec!(0.0365) }],
+    }),
+};
+let bonus_accrual = AccountRule {
+    id: "bonus-accr".into(),
+    effective_from: d(2027, 1, 2),
+    effective_to: Some(d(2027, 1, 4)),
+    recorded_on: d(2027, 1, 1),
+    action: RuleAction::Add(RuleBody::ScheduledTransaction(ScheduledTransaction {
+        name: "bonus_accrual".into(),
+        schedule: "daily".into(),
+        timing: Timing::EndOfDay,
+        transaction_type: "accrual".into(),
+        amount_expression: "account.balance * accountRate.bonus.get_rate(value_date, account.balance) / 365".into(),
+    })),
+};
+rt.apply_changes(&mut acc, &[
+    AccountChange::Attach(negotiated),
+    AccountChange::Attach(bonus_table),
+    AccountChange::Attach(bonus_accrual),
+], &[])?;
+
+// Jan 1: 0.10; Jan 2 & 3: 0.20 (negotiated) + 0.10 (accountRate.bonus) each -> total 0.70
+rt.advance(&mut acc, d(2027, 1, 4))?;
+assert_eq!(rt.position(&acc, "accrued")?, dec!(0.7));
+# Ok::<(), transaction_rules::Error>(())
+```
+
+#### 3. Forecast loan batch: payment holiday (`Suppress`) + maturity extension (`Date`) + margin (`Property`)
+
+```rust
+use transaction_rules::*;
+use rust_decimal_macros::dec;
+
+let d = |y, m, day| Date::new(y, m, day).unwrap();
+let json = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/products/mortgage.json")).unwrap();
+let mut p: AccountType = serde_json::from_str(&json).unwrap();
+p.add_property_type("margin");
+p.scheduled_transactions.iter_mut().find(|s| s.name == "interestAccrued").unwrap().amount_expression =
+    "account.principal * (accountType.interest.get_rate(value_date, account.principal) + account.margin) / 365".into();
+let rt = AccountTypeRuntime::new(p)?;
+
+let mut acc = rt.open(
+    OpenParams::new(d(2025, 1, 15))
+        .with_property("advance", dec!(500_000))
+        .with_property("payment", dec!(0))
+        .with_property("margin", PropertyValue::dated([(d(2025, 1, 15), dec!(0))]))
+        .with_date("end_date", d(2055, 1, 15)),
+)?;
+let initial = rt.calculate_payment(&mut acc, false)?.payment;
+
+let holiday = AccountRule {
+    id: "holiday-1".into(),
+    effective_from: d(2026, 1, 15),
+    effective_to: Some(d(2026, 4, 15)),
+    recorded_on: d(2025, 12, 1),
+    action: RuleAction::Suppress { kind: RuleKind::Schedule, name: "redemption".into() },
+};
+let applied = rt.apply_changes(&mut acc, &[
+    AccountChange::Attach(holiday),
+    AccountChange::Date { name: "end_date".into(), from: d(2026, 1, 15), value: d(2057, 1, 15) },
+    AccountChange::Property { name: "margin".into(), from: d(2026, 1, 15), value: dec!(0.005) },
+], &[])?;
+let re_solved = applied.solved.expect("batch re-solved from 2026-01-15");
+assert_ne!(re_solved.payment, initial);
+assert!(!rt.instalments(&acc).iter().any(|(dt, _)| *dt >= d(2026, 1, 15) && *dt < d(2026, 4, 15)));
+rt.forecast(&mut acc, d(2057, 1, 15))?;
+assert!(rt.position(&acc, "principal")? <= dec!(0));
+# Ok::<(), transaction_rules::Error>(())
+```
+
+#### 4. Back-dated live `apply_changes` emitting adjustment postings
+
+```rust
+use transaction_rules::*;
+use rust_decimal_macros::dec;
+
+let d = |y, m, day| Date::new(y, m, day).unwrap();
+let mut p = AccountType::new("non_frozen_fee");
+p.max_back_value_days = 15;
+p.add_position_type("balance");
+p.add_transaction_type("deposit", false).credit("balance");
+p.add_transaction_type("monthly_fee", false).debit("balance"); // non-frozen: back-dated waiver adjusts
+p.add_schedule_type(ScheduleType::new("month_end", Frequency::MonthEnd, EndType::NoEnd, "1", "account.start_date"));
+p.add_scheduled_transaction("monthly_fee", "month_end", Timing::EndOfDay, "monthly_fee", "10");
+let rt = AccountTypeRuntime::new(p)?;
+
+let mut acc = rt.open_live(OpenParams::new(d(2027, 1, 1)))?;
+rt.post(&mut acc, &ExternalTransaction { transaction_type: "deposit".into(), amount: dec!(1000), value_date: d(2027, 1, 1) })?;
+rt.advance(&mut acc, d(2027, 2, 3))?;
+let stored = rt.take_postings(&mut acc)?;
+let history: Vec<_> = stored.into_iter().filter(|t| t.value_date >= d(2027, 1, 25)).collect();
+
+let back_waiver = AccountRule {
+    id: "back-waive".into(),
+    effective_from: d(2027, 1, 25),
+    effective_to: None,
+    recorded_on: d(2027, 2, 3),
+    action: RuleAction::Suppress { kind: RuleKind::ScheduledTransaction, name: "monthly_fee".into() },
+};
+rt.apply_changes(&mut acc, &[AccountChange::Attach(back_waiver)], &history)?;
+let adjustments = rt.take_postings(&mut acc)?;
+assert_eq!(adjustments.len(), 1);
+assert!(adjustments[0].adjustment);
+assert_eq!(adjustments[0].parent, None);
+assert_eq!(adjustments[0].amount, dec!(-10.00));
+assert_eq!(rt.position(&acc, "balance")?, dec!(1000.00));
+# Ok::<(), transaction_rules::Error>(())
+```
+
+#### 5. Pre-deploy `check_rules` and point-in-time `resolved_on` / `rules`
+
+```rust
+use transaction_rules::*;
+use rust_decimal_macros::dec;
+
+let d = |y, m, day| Date::new(y, m, day).unwrap();
+let mut p = AccountType::new("upgrade_check");
+p.add_position_type("balance");
+p.add_rate_type("interest").add_tier(d(2027, 1, 1), dec!(1_000_000), dec!(0.02));
+p.add_transaction_type("interest", false).credit("balance");
+p.add_schedule_type(ScheduleType::new("monthly", Frequency::MonthEnd, EndType::NoEnd, "1", "account.start_date"));
+p.add_scheduled_transaction("interest", "monthly", Timing::EndOfDay, "interest",
+    "account.balance * accountType.interest.get_rate(value_date, account.balance) / 12");
+let rt = AccountTypeRuntime::new(p)?;
+
+let promo_rate = AccountRule {
+    id: "promo-1".into(),
+    effective_from: d(2027, 2, 1),
+    effective_to: Some(d(2027, 4, 1)),
+    recorded_on: d(2027, 1, 15),
+    action: RuleAction::Replace(RuleBody::Rate {
+        name: "interest".into(),
+        tiers: vec![RateTier { from: dec!(0), to: dec!(1_000_000), rate: dec!(0.05) }],
+    }),
+};
+// Validate stored rule sets against a candidate runtime before deploying:
+rt.check_rules(&[promo_rate.clone()])?;
+
+let acc = rt.open_live(OpenParams::new(d(2027, 1, 1)).with_rule(promo_rate))?;
+assert_eq!(rt.rules(&acc).len(), 1);
+assert_eq!(rt.resolved_on(&acc, d(2027, 1, 31))?.rates, vec![("interest".into(), Source::Product)]);
+assert_eq!(
+    rt.resolved_on(&acc, d(2027, 2, 15))?.rates,
+    vec![("interest".into(), Source::Replaced { id: "promo-1".into() })]
+);
+assert_eq!(rt.resolved_on(&acc, d(2027, 4, 1))?.rates, vec![("interest".into(), Source::Product)]);
+# Ok::<(), transaction_rules::Error>(())
+```
+
 ## When errors happen
 
 Fallible operations return [`Error`](crate::Error) — a `#[non_exhaustive]` crate-owned enum
@@ -502,14 +1047,45 @@ such as [`Error::StalePending`](crate::Error::StalePending) (with
 
 | Stage                         | Variants | Examples                                                                  |
 |-------------------------------|----------|---------------------------------------------------------------------------|
-| building the runtime          | `Formula`, `InvalidProduct` | unknown names or wrong argument counts in a formula; duplicate rule names; unsupported business-day adjustment; reserved `accountRate` namespace; a trigger cycle |
+| building the runtime          | `Formula`, `InvalidProduct` | unknown names or wrong argument counts in a formula; duplicate rule names; unsupported business-day adjustment; reserved `accountRate` namespace; reserved `start_date` name; a trigger cycle |
 | opening an account            | `InvalidParams`, `InvalidRule`, `InvalidProduct`, `Formula` | missing `start_date` or property; unknown property or date; a schedule interval below 1; unsupported business-day adjustment; invalid `OpenParams::rules`; live product with an instalment |
 | live accounts                 | `InvalidParams`, `UntakenPostings`, `OutsideBackValueWindow`, `StalePending`, `AccountMismatch`, `InvalidRule`, `Arithmetic` | a value date that isn't the open day (`post`) or is outside the back-valuation window; postings not taken before `post_back_valued`, `apply_changes` or `save_state`; a stale `Pending` in `roll` (`PendingStaleReason::DayMismatch(day)` etc.); a state whose `open_day` is before `start_date`, saved under another product, version, shape, unsupported business-day adjustment or incompatible rules |
 | account changes               | `InvalidRule`, `InvalidParams`, `UntakenPostings`, `OutsideBackValueWindow`, `UnsolvablePayment` | overlapping rule periods; unknown target rule or `accountRate` table; uncovered `accountRate` reader; trigger cycle or kind conflict; unsolvable loan batch |
 | forecasting                   | `Formula`, `InvalidParams`, `Arithmetic` | a formula fails on a date (`error calculating accrual on 2025-01-01: division by zero`), including a missing rate tier inside an expression (`Formula`; direct `RateType::get_rate`/`get_fee` returns `InvalidParams`); an external transaction of an unknown type; checked position or fee arithmetic overflow (`Arithmetic`) |
-| solving                       | `UnsolvablePayment`, `Formula` | the product has no instalment; all remaining instalments are fixed with a non-zero projected balance; Brent's method finds no sign change |
+| solving                       | `UnsolvablePayment`, `Formula` | the product has no instalment; all remaining instalments are fixed with a non-zero projected balance; adjusted solve fails to reach exact zero; Brent's method finds no sign change |
 | any runtime method            | `AccountMismatch` | the account belongs to another product or runtime, or must be reopened after loading |
 
 A failed forecast leaves the account part-way through; forecast it again after fixing the cause.
 A failed live call (`advance`, `post`, `post_back_valued`), `apply_changes` or `calculate_payment`
 leaves the account unchanged.
+
+## What's new in 0.3.0 / Upgrading from 0.2.0
+
+See `CHANGELOG.md` for the full release notes and [`crate::products`](crate::products) for 20 worked
+financial-product examples using these features. Key changes when upgrading from 0.2.0:
+
+* **Two account types over `AccountCore`:** `Account` is split into
+  [`ForecastAccount`](crate::ForecastAccount) (`open`, `reopen`) and
+  [`LiveAccount`](crate::LiveAccount) (`open_live`, `load_state`, `reopen_live`). Both dereference
+  to [`AccountCore`](crate::AccountCore) with read-only getters (`start_date()`, `positions()`,
+  `transactions()`, ...). `Account::apply_calculated_instalment` moved to
+  [`AccountTypeRuntime::apply_calculated_instalment`](crate::AccountTypeRuntime::apply_calculated_instalment).
+* **Account rules and atomic batches:** [`AccountRule`](crate::AccountRule),
+  [`AccountChange`](crate::AccountChange), [`AccountTypeRuntime::apply_changes`](crate::AccountTypeRuntime::apply_changes),
+  `accountRate.<name>`, [`check_rules`](crate::AccountTypeRuntime::check_rules),
+  [`rules`](crate::AccountTypeRuntime::rules), [`resolved_on`](crate::AccountTypeRuntime::resolved_on),
+  and [`RuntimeBuilder::expression_cache_capacity`](crate::RuntimeBuilder::expression_cache_capacity).
+* **Value-dated dates and implicit reads:** [`OpenParams::dates`](crate::OpenParams::dates) takes
+  [`DateValue`](crate::DateValue); `account.<property>` and `account.<date>` now read the value on
+  `value_date` directly (`account.<name>[date]` remains for explicit lookups). `start_date` is
+  reserved.
+* **Named transactions & schedule validation:** [`ScheduledTransaction`](crate::ScheduledTransaction)
+  and [`TriggeredTransaction`](crate::TriggeredTransaction) take a unique `name` first;
+  [`BusinessDayAdjustment`](crate::BusinessDayAdjustment) other than `NoAdjustment` is rejected.
+* **Structured errors & hardened results:** `Error` replaces `safe_expr::Error`; `take_postings`,
+  `resolved_on` and `valuation_difference` return `Result<_, Error>`; `Pending`, `Applied`,
+  `Resolved`, `TransactionDifference` and `Source` are `#[non_exhaustive]`.
+* **Compatibility:** 0.2 `AccountState` loads via `load_state`; 0.2 forecast and live `Account` JSON
+  deserialise into `ForecastAccount` / `LiveAccount` and reopen via `reopen` / `reopen_live`
+  (migrating v0.2 `adjusted_last` slots and inferring supplied schedules); 0.2 `Pending` is refused
+  once by `roll`.

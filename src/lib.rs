@@ -7,8 +7,11 @@
 //! It can also run an account live: post one transaction at a time, advance a day at a time,
 //! back-value within a window and save compact state ([`AccountTypeRuntime::open_live`]).
 //!
-//! The [`guide`] explains the daily processing order, rounding, schedules, payment solving, the
-//! JSON format and saving accounts.
+//! The [`guide`] explains the daily processing order, rounding, schedules, payment solving,
+//! live accounts, account rules, the JSON format and saving accounts. The [`products`] catalog
+//! provides 20 complete financial-product blueprints with runnable examples (retail & term deposits,
+//! mortgages, consumer loans & leases, credit cards & revolving credit, and treasury bonds, escrow
+//! & brokerage margin).
 //!
 //! ```
 //! use transaction_rules::*;
@@ -93,6 +96,9 @@
 
 #[doc = include_str!("../GUIDE.md")]
 pub mod guide {}
+
+#[doc = include_str!("../PRODUCTS.md")]
+pub mod products {}
 
 mod account;
 mod calendar;

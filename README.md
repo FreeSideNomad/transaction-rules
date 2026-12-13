@@ -27,17 +27,21 @@ assert_eq!(runtime.position(&account, "principal")?, Decimal::ZERO);
 ```
 
 See the [documentation](https://docs.rs/transaction-rules) for a complete, runnable mortgage example,
-and the [guide](GUIDE.md) for the daily processing order, rounding, schedules, payment solving, the
-JSON product format ([sample](examples/products/mortgage.json)) and saving accounts.
+the [guide](GUIDE.md) for the daily processing order, rounding, schedules, payment solving, the
+JSON product format ([sample](examples/products/mortgage.json)), saving accounts and account rules,
+and the [product catalog](PRODUCTS.md) for 20 complete financial-product blueprints with runnable
+examples (deposits & term deposits, mortgages, consumer loans & leases, credit cards & revolving
+credit, treasury bonds, escrow & brokerage margin).
 
 ## Features
 
 - **Daily forecast engine:** start-of-day and end-of-day scheduled transactions, triggered
   transactions (e.g. withholding tax on interest), external transactions, instalments.
 - **Payment solving:** Brent's method finds the instalment that brings a position to zero on a
-  date; the result is the smallest whole-cent payment that repays in full, optionally with the final
-  instalment adjusted so the balance ends at exactly zero. Callers can fix or unfix individual slots
-  with `fix_instalment` and `unfix_instalment`.
+  date (including end-of-day maturity instalments); the result is the smallest whole-cent payment
+  that repays in full, optionally with the final instalment adjusted atomically to exact zero.
+  Callers can fix or unfix individual slots with `fix_instalment` and `unfix_instalment`, and
+  re-solve from a future date with `calculate_payment_from`.
 - **Exact arithmetic:** decimal throughout; every posting is rounded to the cent (banker's
   rounding) unless its transaction type keeps maximum precision.
 - **Tiered, value-dated rates, properties and account dates;** holiday calendars and business-day calculations.
