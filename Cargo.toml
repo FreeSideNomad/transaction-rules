@@ -16,8 +16,8 @@ exclude = [".github/", ".cargo/", "deny.toml", "mutants.out*"]
 targets = ["x86_64-unknown-linux-gnu"]
 
 [dependencies]
-safe-expr = { version = "0.2", path = "../safe-expr" }
-business-calendar = { version = "0.1", path = "../business-calendar", features = ["serde"] }
+safe-expr = "0.2"
+business-calendar = { version = "0.1", features = ["serde"] }
 rust_decimal = { version = "1.43", default-features = false, features = ["std", "maths", "serde-with-str"] }
 jiff = { version = "1.1", default-features = false, features = ["std", "serde"] }
 serde = { version = "1", features = ["derive"] }
