@@ -2305,3 +2305,517 @@ fn custom_calendar_calculator_is_frozen_once_at_build() {
     // After build(), runtime never re-invokes the raw BusinessDayCalculator predicate
     assert_eq!(calls.load(Ordering::Relaxed), calls_after_build);
 }
+
+#[test]
+fn pre_start_anchored_instalment_exclude_dates_and_start_date_rule_recheck() {
+    // 1. Pre-start-anchored instalment whose first occurrence >= start_date (Sat 2026-01-31)
+    // shifts backward with PreviousWorkingDay to Fri 2026-01-30 < start_date:
+    // - without exclude_dates: Err(InvalidParams)
+    // - with exclude_dates containing Fri 2026-01-30: Ok (kills account.rs:536)
+    let p_inst = adjusted_loan_product(
+        Timing::StartOfDay,
+        "account.first_due",
+        Frequency::Monthly,
+        "1",
+        EndType::EndDate,
+        BusinessDayAdjustment::PreviousWorkingDay,
+    );
+    let mut p_inst = p_inst;
+    p_inst.add_date_type("first_due");
+    let rt_inst = AccountTypeRuntime::builder(p_inst)
+        .calendar(cal_us())
+        .default_calendar("US")
+        .build()
+        .unwrap();
+
+    // Opening Mon 2026-02-02? No: open Sat 2026-01-31, schedule anchored 2025-12-31 (monthly):
+    // first nominal >= 2026-01-31 is 2026-01-31 (Sat) -> PreviousWorkingDay = 2026-01-30 < 2026-01-31!
+    assert!(matches!(
+        rt_inst.open(
+            OpenParams::new(d(2026, 1, 31))
+                .with_date("first_due", d(2025, 12, 31))
+                .with_date("maturity", d(2026, 6, 30))
+                .with_property("advance", dec!(1000))
+                .with_property("daily_rate", dec!(0.0001))
+        ),
+        Err(Error::InvalidParams(_))
+    ));
+
+    let mut overridden = Schedule::new(d(2025, 12, 31), EndType::EndDate, Frequency::Monthly, 1)
+        .with_adjustment(BusinessDayAdjustment::PreviousWorkingDay);
+    overridden.end_date = Some(d(2026, 6, 30));
+    overridden.exclude_dates.push(d(2026, 1, 30));
+    let ok_acc = rt_inst
+        .open(
+            OpenParams::new(d(2026, 1, 31))
+                .with_date("first_due", d(2025, 12, 31))
+                .with_date("maturity", d(2026, 6, 30))
+                .with_property("advance", dec!(1000))
+                .with_property("daily_rate", dec!(0.0001))
+                .with_schedule("repayment", overridden),
+        )
+        .unwrap();
+    assert!(rt_inst.position(&ok_acc, "principal").is_ok());
+
+    // 2. Date rule effective from start_date re-runs check_start_adjustments (kills rules.rs:314).
+    let mut p_rule = AccountType::new("rule-start-recheck");
+    p_rule.add_position_type("bal");
+    p_rule.add_date_type("fee_start");
+    p_rule.add_transaction_type("fee", false).debit("bal");
+    p_rule.add_schedule_type(
+        ScheduleType::new(
+            "fees",
+            Frequency::Monthly,
+            EndType::NoEnd,
+            "1",
+            "account.fee_start",
+        )
+        .with_adjustment(BusinessDayAdjustment::PreviousWorkingDay)
+        .with_calendar("US"),
+    );
+    p_rule.add_scheduled_transaction("fee", "fees", Timing::StartOfDay, "fee", "10");
+    let rt_rule = AccountTypeRuntime::builder(p_rule)
+        .calendar(cal_us())
+        .build()
+        .unwrap();
+
+    // Open on Sat 2026-01-31 with fee_start initially Tue 2026-02-03 (ok).
+    let mut fc = rt_rule
+        .open(OpenParams::new(d(2026, 1, 31)).with_date("fee_start", d(2026, 2, 3)))
+        .unwrap();
+    // Moving fee_start onto Sat 2026-01-31 effective from start_date shifts to Fri 2026-01-30 < start_date.
+    let err = rt_rule
+        .apply_changes(
+            &mut fc,
+            &[AccountChange::Date {
+                name: "fee_start".into(),
+                from: d(2026, 1, 31),
+                value: d(2026, 1, 31),
+            }],
+            &[],
+        )
+        .unwrap_err();
+    assert!(matches!(err, Error::InvalidParams(_)));
+}
+
+#[test]
+fn runtime_calendar_lookup_effective_names_and_is_schedule_due_boundaries() {
+    let mut p = AccountType::new("rt-cal-helpers");
+    p.add_position_type("bal");
+    p.add_transaction_type("fee", false).debit("bal");
+    p.add_schedule_type(ScheduleType::new(
+        "plain",
+        Frequency::Monthly,
+        EndType::NoEnd,
+        "1",
+        "account.start_date",
+    ));
+    p.add_schedule_type(
+        ScheduleType::new(
+            "joint",
+            Frequency::Monthly,
+            EndType::NoEnd,
+            "1",
+            "account.start_date",
+        )
+        .with_adjustment(BusinessDayAdjustment::NextWorkingDay)
+        .with_calendars(["US", "CA"]),
+    );
+    p.add_schedule_type(
+        ScheduleType::new(
+            "inherit",
+            Frequency::Daily,
+            EndType::NoEnd,
+            "1",
+            "account.start_date",
+        )
+        .with_adjustment(BusinessDayAdjustment::NextWorkingDay),
+    );
+    p.add_scheduled_transaction("f1", "plain", Timing::StartOfDay, "fee", "1");
+
+    let mut cal_target = Calendar::new("TARGET", false);
+    cal_target.add("Labour Day", d(2027, 5, 1));
+    let rt = AccountTypeRuntime::builder(p)
+        .calendar(cal_us())
+        .calendar(cal_ca())
+        .calendar(cal_target)
+        .default_calendar("TARGET")
+        .build()
+        .unwrap();
+
+    let us_idx = rt.calendar("US").expect("US registered");
+    assert!(!us_idx.is_business_day(d(2027, 7, 5)));
+    assert!(rt.calendar("MISSING").is_none());
+
+    let acc_default = rt.open(OpenParams::new(d(2027, 7, 2))).unwrap();
+    let acc_us = rt
+        .open(OpenParams::new(d(2027, 7, 2)).with_calendar("US"))
+        .unwrap();
+
+    assert_eq!(
+        rt.effective_calendar_names(&acc_default, "plain", d(2027, 7, 2))
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        rt.effective_calendar_names(&acc_default, "joint", d(2027, 7, 2))
+            .unwrap(),
+        Some(&["CA".to_string(), "US".to_string()][..])
+    );
+    assert_eq!(
+        rt.effective_calendar_names(&acc_us, "inherit", d(2027, 7, 2))
+            .unwrap(),
+        Some(&["US".to_string()][..])
+    );
+    assert_eq!(
+        rt.effective_calendar_names(&acc_default, "inherit", d(2027, 7, 2))
+            .unwrap(),
+        Some(&["TARGET".to_string()][..])
+    );
+
+    // is_schedule_due boundaries: true on start_date (kills `< -> <=`), false before start_date
+    // at both start_date - 1d and start_date - 2d (kills `< -> ==`).
+    assert!(
+        rt.is_schedule_due(&acc_default, "plain", d(2027, 7, 2))
+            .unwrap()
+    );
+    assert!(
+        !rt.is_schedule_due(&acc_default, "plain", d(2027, 7, 1))
+            .unwrap()
+    );
+    assert!(
+        !rt.is_schedule_due(&acc_default, "plain", d(2027, 6, 30))
+            .unwrap()
+    );
+}
+
+#[test]
+fn find_rule_binding_and_name_validation_detect_mismatch_across_versions() {
+    // Reject empty OpenParams calendar and whitespace custom calendar name.
+    let p_min = adjusted_fee_product(BusinessDayAdjustment::NextWorkingDay, &["US"]);
+    let calls = Arc::new(AtomicUsize::new(0));
+    assert!(matches!(
+        AccountTypeRuntime::builder(p_min.clone())
+            .calendar_calculator(
+                " US ",
+                Arc::new(CountingCalculator {
+                    calls,
+                    closed_weekday: jiff::civil::Weekday::Wednesday,
+                }),
+            )
+            .build(),
+        Err(Error::InvalidProduct(_))
+    ));
+    let rt_check = AccountTypeRuntime::builder(p_min)
+        .calendar(cal_us())
+        .build()
+        .unwrap();
+    assert!(matches!(
+        rt_check.open(OpenParams::new(d(2027, 1, 4)).with_calendar("")),
+        Err(Error::InvalidParams(_))
+    ));
+    // Tampering serialized schedule.calendar_names on load/reopen must fail restore_plan validation,
+    // even when the schedule uses NoAdjustment so bind_base_schedules does not bind a calendar.
+    let mut tampered_sched: serde_json::Value =
+        serde_json::to_value(rt_check.open(OpenParams::new(d(2027, 1, 4))).unwrap()).unwrap();
+    tampered_sched["schedules"][0]["calendar_names"] = serde_json::json!(["UNREGISTERED"]);
+    assert!(matches!(
+        rt_check.reopen(serde_json::from_value(tampered_sched).unwrap()),
+        Err(Error::InvalidParams(_))
+    ));
+    let rt_plain = AccountTypeRuntime::builder(adjusted_fee_product(
+        BusinessDayAdjustment::NoAdjustment,
+        &[],
+    ))
+    .calendar(cal_us())
+    .build()
+    .unwrap();
+    let mut tampered_plain: serde_json::Value =
+        serde_json::to_value(rt_plain.open(OpenParams::new(d(2027, 1, 4))).unwrap()).unwrap();
+    tampered_plain["schedules"][0]["calendar_names"] = serde_json::json!(["UNREGISTERED"]);
+    assert!(matches!(
+        rt_plain.reopen(serde_json::from_value(tampered_plain).unwrap()),
+        Err(Error::InvalidParams(_))
+    ));
+
+    // Account with two Add schedule rules ("fee_a", "fee_b"), two versions of "fee_b",
+    // plus two Replace schedule rules with distinct IDs.
+    let mut p = AccountType::new("rule-binding-versions");
+    p.add_position_type("bal");
+    p.add_transaction_type("fee", false).debit("bal");
+    p.add_schedule_type(
+        ScheduleType::new(
+            "base_s",
+            Frequency::Monthly,
+            EndType::NoEnd,
+            "1",
+            "account.start_date",
+        )
+        .with_adjustment(BusinessDayAdjustment::NextWorkingDay)
+        .with_calendar("US"),
+    );
+    p.add_scheduled_transaction("f_base", "base_s", Timing::StartOfDay, "fee", "1");
+
+    let mut cal_jp_base = Calendar::new("JP", false);
+    cal_jp_base.add("Mountain Day", d(2027, 8, 11));
+    let mut cal_de_base = Calendar::new("DE", false);
+    cal_de_base.add("German Unity Day", d(2027, 10, 3));
+
+    let build_rt =
+        |mut ca_v: Calendar, mut gb_v: Calendar, mut jp_v: Calendar, mut de_v: Calendar| {
+            ca_v.name = "CA".into();
+            gb_v.name = "GB".into();
+            jp_v.name = "JP".into();
+            de_v.name = "DE".into();
+            AccountTypeRuntime::builder(p.clone())
+                .calendar(cal_us())
+                .calendar(ca_v)
+                .calendar(gb_v)
+                .calendar(jp_v)
+                .calendar(de_v)
+                .calendar(cal_il())
+                .build()
+                .unwrap()
+        };
+
+    let rt = build_rt(cal_ca(), cal_gb(), cal_jp_base.clone(), cal_de_base.clone());
+    let mut fc = rt.open(OpenParams::new(d(2027, 1, 4))).unwrap();
+    let r_add_a = rule(
+        "add-a",
+        d(2027, 2, 1),
+        None,
+        RuleAction::Add(RuleBody::Schedule {
+            definition: ScheduleType::new(
+                "fee_a",
+                Frequency::Monthly,
+                EndType::NoEnd,
+                "1",
+                "date(2027, 2, 1)",
+            )
+            .with_adjustment(BusinessDayAdjustment::NextWorkingDay)
+            .with_calendar("IL"),
+            evaluated: None,
+        }),
+    );
+    let r_add_b1 = rule(
+        "add-b-1",
+        d(2027, 2, 1),
+        Some(d(2027, 4, 1)),
+        RuleAction::Add(RuleBody::Schedule {
+            definition: ScheduleType::new(
+                "fee_b",
+                Frequency::Monthly,
+                EndType::NoEnd,
+                "1",
+                "date(2027, 2, 1)",
+            )
+            .with_adjustment(BusinessDayAdjustment::NextWorkingDay)
+            .with_calendar("US"),
+            evaluated: None,
+        }),
+    );
+    let r_add_b2 = rule(
+        "add-b-2",
+        d(2027, 4, 1),
+        Some(d(2027, 6, 1)),
+        RuleAction::Add(RuleBody::Schedule {
+            definition: ScheduleType::new(
+                "fee_b",
+                Frequency::Monthly,
+                EndType::NoEnd,
+                "1",
+                "date(2027, 4, 1)",
+            )
+            .with_adjustment(BusinessDayAdjustment::NextWorkingDay)
+            .with_calendar("CA"),
+            evaluated: None,
+        }),
+    );
+    let r_add_b3 = rule(
+        "add-b-3",
+        d(2027, 6, 1),
+        None,
+        RuleAction::Add(RuleBody::Schedule {
+            definition: ScheduleType::new(
+                "fee_b",
+                Frequency::Monthly,
+                EndType::NoEnd,
+                "1",
+                "date(2027, 6, 1)",
+            )
+            .with_adjustment(BusinessDayAdjustment::NextWorkingDay)
+            .with_calendar("JP"),
+            evaluated: None,
+        }),
+    );
+    let r_rep_1 = rule(
+        "rep-1",
+        d(2027, 2, 1),
+        Some(d(2027, 5, 1)),
+        RuleAction::Replace(RuleBody::Schedule {
+            definition: ScheduleType::new(
+                "base_s",
+                Frequency::Monthly,
+                EndType::NoEnd,
+                "1",
+                "account.start_date",
+            )
+            .with_adjustment(BusinessDayAdjustment::NextWorkingDay)
+            .with_calendar("US"),
+            evaluated: None,
+        }),
+    );
+    let r_rep_2 = rule(
+        "rep-2",
+        d(2027, 5, 1),
+        Some(d(2027, 8, 1)),
+        RuleAction::Replace(RuleBody::Schedule {
+            definition: ScheduleType::new(
+                "base_s",
+                Frequency::Monthly,
+                EndType::NoEnd,
+                "1",
+                "account.start_date",
+            )
+            .with_adjustment(BusinessDayAdjustment::NextWorkingDay)
+            .with_calendar("GB"),
+            evaluated: None,
+        }),
+    );
+    let r_rep_3 = rule(
+        "rep-3",
+        d(2027, 8, 1),
+        None,
+        RuleAction::Replace(RuleBody::Schedule {
+            definition: ScheduleType::new(
+                "base_s",
+                Frequency::Monthly,
+                EndType::NoEnd,
+                "1",
+                "account.start_date",
+            )
+            .with_adjustment(BusinessDayAdjustment::NextWorkingDay)
+            .with_calendar("DE"),
+            evaluated: None,
+        }),
+    );
+    rt.apply_changes(
+        &mut fc,
+        &[
+            AccountChange::Attach(r_add_a),
+            AccountChange::Attach(r_add_b1),
+            AccountChange::Attach(r_add_b2),
+            AccountChange::Attach(r_add_b3),
+            AccountChange::Attach(r_rep_1),
+            AccountChange::Attach(r_rep_2),
+            AccountChange::Attach(r_rep_3),
+        ],
+        &[],
+    )
+    .unwrap();
+    let json = serde_json::to_string(&fc).unwrap();
+
+    // 1. Mutate only CA (2nd Add version) and only JP (3rd Add version): both must reject!
+    let mut ca_mod = cal_ca();
+    ca_mod.add("Extra CA", d(2027, 8, 2));
+    let rt_ca_mod = build_rt(ca_mod, cal_gb(), cal_jp_base.clone(), cal_de_base.clone());
+    assert!(matches!(
+        rt_ca_mod.reopen(serde_json::from_str(&json).unwrap()),
+        Err(Error::AccountMismatch(_))
+    ));
+    let mut jp_mod = cal_jp_base.clone();
+    jp_mod.add("Extra JP", d(2027, 8, 12));
+    let rt_jp_mod = build_rt(cal_ca(), cal_gb(), jp_mod, cal_de_base.clone());
+    assert!(matches!(
+        rt_jp_mod.reopen(serde_json::from_str(&json).unwrap()),
+        Err(Error::AccountMismatch(_))
+    ));
+
+    // 2. Mutate only GB (2nd Replace rule) and only DE (3rd Replace rule): both must reject!
+    let mut gb_mod = cal_gb();
+    gb_mod.add("Extra GB", d(2027, 8, 30));
+    let rt_gb_mod = build_rt(cal_ca(), gb_mod, cal_jp_base.clone(), cal_de_base.clone());
+    assert!(matches!(
+        rt_gb_mod.reopen(serde_json::from_str(&json).unwrap()),
+        Err(Error::AccountMismatch(_))
+    ));
+    let mut de_mod = cal_de_base;
+    de_mod.add("Extra DE", d(2027, 10, 4));
+    let rt_de_mod = build_rt(cal_ca(), cal_gb(), cal_jp_base, de_mod);
+    assert!(matches!(
+        rt_de_mod.reopen(serde_json::from_str(&json).unwrap()),
+        Err(Error::AccountMismatch(_))
+    ));
+}
+
+#[test]
+fn solver_adjusted_last_payment_clearing_boundaries() {
+    let p = adjusted_loan_product(
+        Timing::EndOfDay,
+        "date(2026, 2, 1)",
+        Frequency::Monthly,
+        "1",
+        EndType::EndDate,
+        BusinessDayAdjustment::NextWorkingDay,
+    );
+    let rt = AccountTypeRuntime::builder(p)
+        .calendar(cal_us())
+        .default_calendar("US")
+        .build()
+        .unwrap();
+
+    // 1. Solve with adjust_last_payment=true, then re-solve from start_date with false,
+    // then apply_calculated_instalment -> last slot MUST NOT be skipped!
+    let mut fc = rt
+        .open(
+            OpenParams::new(d(2026, 1, 2))
+                .with_date("maturity", d(2027, 1, 1))
+                .with_property("advance", dec!(1000))
+                .with_property("daily_rate", dec!(0.0002)),
+        )
+        .unwrap();
+    let s1 = rt.calculate_payment(&mut fc, true).unwrap();
+    assert_ne!(s1.payment, s1.last_payment);
+
+    rt.calculate_payment(&mut fc, false).unwrap();
+    rt.apply_calculated_instalment(&mut fc, dec!(123.45))
+        .unwrap();
+    let insts = rt.instalments(&fc);
+    assert_eq!(insts.last().unwrap().1, dec!(123.45));
+
+    // 2. Solve 12m loan with adjust_last_payment=true, extend maturity to 24m via date change,
+    // then solve_from month 15 (from_off > month-12 adjusted_last <= month-24 to_off) with false:
+    // month-12 adjusted_last MUST remain preserved (kills `&& -> ||` at solver.rs:84).
+    let mut fc2 = rt
+        .open(
+            OpenParams::new(d(2026, 1, 2))
+                .with_date("maturity", d(2027, 1, 1))
+                .with_property("advance", dec!(1000))
+                .with_property("daily_rate", dec!(0.0002)),
+        )
+        .unwrap();
+    let s2 = rt.calculate_payment(&mut fc2, true).unwrap();
+    assert_ne!(s2.payment, s2.last_payment);
+    let insts_before = rt.instalments(&fc2);
+    let m12_idx = insts_before.len() - 1;
+    let m12_amt = insts_before[m12_idx].1;
+    assert_eq!(m12_amt, s2.last_payment);
+
+    rt.apply_changes(
+        &mut fc2,
+        &[AccountChange::Date {
+            name: "maturity".into(),
+            from: d(2027, 2, 1),
+            value: d(2028, 1, 1),
+        }],
+        &[],
+    )
+    .unwrap();
+    rt.calculate_payment_from(&mut fc2, d(2027, 4, 1), false)
+        .unwrap();
+    rt.apply_calculated_instalment(&mut fc2, dec!(777.00))
+        .unwrap();
+    let insts2 = rt.instalments(&fc2);
+    assert_eq!(insts2[m12_idx].1, m12_amt);
+    assert_eq!(insts2.last().unwrap().1, dec!(777.00));
+}

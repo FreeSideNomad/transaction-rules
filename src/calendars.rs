@@ -4,6 +4,7 @@ use crate::error::Error;
 use crate::model::{AccountType, BusinessDayAdjustment};
 use crate::rules::{RuleAction, RuleBody};
 use crate::schedule::Schedule;
+use crate::state::Fnv;
 use business_calendar::{BusinessDayCalculator, Calendar, CalendarIndex};
 use safe_expr::{Arity, ObjectNamespace, Value};
 use std::collections::{BTreeMap, HashMap, VecDeque};
@@ -229,6 +230,18 @@ impl CalendarRegistry {
         Ok(canonical)
     }
 
+    pub(crate) fn validate_schedule_names(
+        &self,
+        names: &[String],
+        schedule_name: &str,
+    ) -> Result<(), String> {
+        if names.is_empty() {
+            return Ok(());
+        }
+        self.validate_and_canonicalize(names, &format!("schedule '{schedule_name}'"))?;
+        Ok(())
+    }
+
     pub(crate) fn resolve_canonical(
         &self,
         canonical: &[String],
@@ -360,7 +373,7 @@ fn aggregate_binding(
 }
 
 fn binding_fingerprint(names: &[String], member_fps: &[u64], joint_fp: u64) -> u64 {
-    let mut h = Hash::new();
+    let mut h = Fnv::new();
     h.str("tx-rules.calendar-binding-entry.v1");
     h.len(names.len());
     for name in names {
@@ -392,35 +405,22 @@ pub(crate) fn compute_calendar_hash(acc: &AccountCore) -> Option<u64> {
                 })
         )
     });
-    let has_seg_cal = acc.plan.schedule_segments.iter().any(|segs| {
-        segs.iter().any(|(_, b)| {
-            b.schedule.adjustment.requires_calendar() || !b.schedule.calendar_names.is_empty()
-        })
-    });
-    if acc.calendar_names.is_empty() && !has_base_cal && !has_rule_cal && !has_seg_cal {
+    if acc.calendar_names.is_empty() && !has_base_cal && !has_rule_cal {
         return None;
     }
 
-    let mut h = Hash::new();
+    let mut h = Fnv::new();
     h.str("tx-rules.calendar-binding.v1");
 
     // Canonical account selector
-    h.len(acc.calendar_names.len());
-    for name in &acc.calendar_names {
-        h.str(name);
-    }
+    h.sorted_names(&acc.calendar_names);
 
-    // Adjusted base schedules in product slot order
+    // Base schedules in product slot order
     h.len(acc.schedules.len());
     for (i, sched) in acc.schedules.iter().enumerate() {
-        if sched.adjustment.requires_calendar() || !sched.calendar_names.is_empty() {
-            h.byte(1);
-            h.u64(adjustment_tag(sched.adjustment) as u64);
-            encode_sorted_names(&mut h, &sched.calendar_names);
-            encode_binding(&mut h, acc.calendar_binding(i));
-        } else {
-            h.byte(0);
-        }
+        h.byte(adjustment_tag(sched.adjustment));
+        h.sorted_names(&sched.calendar_names);
+        encode_binding(&mut h, acc.calendar_binding(i));
     }
 
     // Schedule rules in attach order
@@ -432,32 +432,25 @@ pub(crate) fn compute_calendar_hash(acc: &AccountCore) -> Option<u64> {
             evaluated,
         }) = rule.body()
         {
-            if definition.business_day_adjustment.requires_calendar()
-                || !definition.calendar_names.is_empty()
-                || evaluated.as_ref().is_some_and(|s| {
-                    s.adjustment.requires_calendar() || !s.calendar_names.is_empty()
-                })
-            {
+            h.byte(1);
+            h.str(&rule.id);
+            h.byte(u8::from(rule.action.is_add()));
+            h.str(&definition.name);
+            h.byte(adjustment_tag(definition.business_day_adjustment));
+            h.sorted_names(&definition.calendar_names);
+            if let Some(eval) = evaluated {
                 h.byte(1);
-                h.str(&rule.id);
-                h.byte(u8::from(matches!(rule.action, RuleAction::Add(_))));
-                h.str(&definition.name);
-                h.byte(adjustment_tag(definition.business_day_adjustment));
-                encode_sorted_names(&mut h, &definition.calendar_names);
-                if let Some(eval) = evaluated {
-                    h.byte(1);
-                    h.byte(adjustment_tag(eval.adjustment));
-                    encode_sorted_names(&mut h, &eval.calendar_names);
-                    let binding =
-                        find_rule_binding(acc, rule.action.is_add(), &definition.name, &rule.id);
-                    encode_binding(&mut h, binding);
-                } else {
-                    h.byte(0);
-                }
-                continue;
+                h.byte(adjustment_tag(eval.adjustment));
+                h.sorted_names(&eval.calendar_names);
+                let binding =
+                    find_rule_binding(acc, rule.action.is_add(), &definition.name, &rule.id);
+                encode_binding(&mut h, binding);
+            } else {
+                h.byte(0);
             }
+        } else {
+            h.byte(0);
         }
-        h.byte(0);
     }
 
     // Derived schedule segments in slot & boundary order
@@ -466,19 +459,12 @@ pub(crate) fn compute_calendar_hash(acc: &AccountCore) -> Option<u64> {
         h.u64(slot as u64);
         h.len(segs.len());
         for (boundary, bound) in segs {
-            if bound.schedule.adjustment.requires_calendar()
-                || !bound.schedule.calendar_names.is_empty()
-            {
-                h.byte(1);
-                h.bytes(&boundary.year().to_le_bytes());
-                h.byte(boundary.month() as u8);
-                h.byte(boundary.day() as u8);
-                h.byte(adjustment_tag(bound.schedule.adjustment));
-                encode_sorted_names(&mut h, &bound.schedule.calendar_names);
-                encode_binding(&mut h, bound.calendar.as_deref());
-            } else {
-                h.byte(0);
-            }
+            h.bytes(&boundary.year().to_le_bytes());
+            h.byte(boundary.month() as u8);
+            h.byte(boundary.day() as u8);
+            h.byte(adjustment_tag(bound.schedule.adjustment));
+            h.sorted_names(&bound.schedule.calendar_names);
+            encode_binding(&mut h, bound.calendar.as_deref());
         }
     }
 
@@ -529,16 +515,7 @@ fn adjustment_tag(adj: BusinessDayAdjustment) -> u8 {
     }
 }
 
-fn encode_sorted_names(h: &mut Hash, names: &[String]) {
-    let mut sorted = names.to_vec();
-    sorted.sort();
-    h.len(sorted.len());
-    for n in &sorted {
-        h.str(n);
-    }
-}
-
-fn encode_binding(h: &mut Hash, binding: Option<&CalendarBinding>) {
+fn encode_binding(h: &mut Fnv, binding: Option<&CalendarBinding>) {
     match binding {
         Some(b) => {
             h.byte(1);
@@ -549,33 +526,6 @@ fn encode_binding(h: &mut Hash, binding: Option<&CalendarBinding>) {
             h.u64(b.fingerprint);
         }
         None => h.byte(0),
-    }
-}
-
-struct Hash(u64);
-
-impl Hash {
-    fn new() -> Self {
-        Self(0xcbf2_9ce4_8422_2325)
-    }
-    fn byte(&mut self, b: u8) {
-        self.0 ^= u64::from(b);
-        self.0 = self.0.wrapping_mul(0x0100_0000_01b3);
-    }
-    fn bytes(&mut self, bytes: &[u8]) {
-        for &b in bytes {
-            self.byte(b);
-        }
-    }
-    fn u64(&mut self, v: u64) {
-        self.bytes(&v.to_le_bytes());
-    }
-    fn len(&mut self, v: usize) {
-        self.u64(v as u64);
-    }
-    fn str(&mut self, s: &str) {
-        self.bytes(s.as_bytes());
-        self.byte(0xff);
     }
 }
 
@@ -600,4 +550,91 @@ pub fn calendar_namespace(
                 .map_err(|e| safe_expr::Error::new(e.to_string()))?;
             Ok(Value::Date(d))
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    fn dummy_binding(name: &str) -> Arc<CalendarBinding> {
+        let index = Calendar::new(name, false).to_index().unwrap();
+        single_binding(name, index)
+    }
+
+    #[test]
+    fn aggregate_cache_hits_prunes_dead_and_evicts_oldest() {
+        let mut cache = AggregateCache::default();
+        let b0 = dummy_binding("K0");
+        cache.insert(vec!["K0".into()], &b0);
+        let hit = cache.get(&[String::from("K0")]).expect("live hit");
+        assert!(Arc::ptr_eq(&hit, &b0));
+
+        // Dropped weak entry misses and removes stale key.
+        drop(hit);
+        drop(b0);
+        assert!(cache.get(&[String::from("K0")]).is_none());
+        assert!(!cache.entries.contains_key(&vec![String::from("K0")]));
+
+        // Mix live and dropped entries up to AGGREGATE_CACHE_CAPACITY: dead entries are pruned
+        // while live entries stay cached.
+        let mut live = Vec::new();
+        for i in 0..AGGREGATE_CACHE_CAPACITY {
+            let key = vec![format!("M{i:02}")];
+            let b = dummy_binding(&key[0]);
+            cache.insert(key, &b);
+            if i % 2 == 0 {
+                live.push(b);
+            }
+        }
+        let extra = dummy_binding("EXTRA");
+        cache.insert(vec!["EXTRA".into()], &extra);
+        assert!(cache.entries.len() < AGGREGATE_CACHE_CAPACITY);
+        assert!(cache.get(&[String::from("M00")]).is_some());
+        assert!(cache.get(&[String::from("M01")]).is_none());
+
+        // Fill exclusively with live entries up to capacity + 1 -> evicts oldest ("M00").
+        while cache.entries.len() < AGGREGATE_CACHE_CAPACITY {
+            let key = vec![format!("L{:02}", live.len())];
+            let b = dummy_binding(&key[0]);
+            cache.insert(key, &b);
+            live.push(b);
+        }
+        let overflow = dummy_binding("OVERFLOW");
+        cache.insert(vec!["OVERFLOW".into()], &overflow);
+        assert_eq!(cache.entries.len(), AGGREGATE_CACHE_CAPACITY);
+        assert!(cache.get(&[String::from("M00")]).is_none());
+        assert!(cache.get(&[String::from("OVERFLOW")]).is_some());
+    }
+
+    #[test]
+    fn registry_debug_adjustment_tags_and_name_validation() {
+        let p = AccountType::new("P");
+        let reg = CalendarRegistry::build(
+            vec![CalendarRegistration::Concrete(Calendar::new("US", true))],
+            None,
+            &p,
+        )
+        .unwrap();
+        let dbg = format!("{reg:?}");
+        assert!(dbg.contains("CalendarRegistry"));
+        assert!(dbg.contains("US"));
+
+        let tags: HashSet<u8> = [
+            BusinessDayAdjustment::NoAdjustment,
+            BusinessDayAdjustment::NextWorkingDay,
+            BusinessDayAdjustment::PreviousWorkingDay,
+            BusinessDayAdjustment::ClosestWorkingDay,
+            BusinessDayAdjustment::NextWorkingDayThisMonthOrPrevious,
+        ]
+        .into_iter()
+        .map(adjustment_tag)
+        .collect();
+        assert_eq!(tags.len(), 5);
+
+        assert!(validate_calendar_name("US", "test").is_ok());
+        assert!(validate_calendar_name("", "test").is_err());
+        assert!(validate_calendar_name(" US", "test").is_err());
+        assert!(validate_calendar_name("US ", "test").is_err());
+    }
 }

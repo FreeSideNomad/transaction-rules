@@ -56,35 +56,40 @@ pub struct AccountState {
 }
 
 /// FNV-1a, 64 bit: stable across Rust releases, unlike `DefaultHasher`.
-struct Fnv(u64);
+pub(crate) struct Fnv(pub(crate) u64);
 
 impl Fnv {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self(0xcbf2_9ce4_8422_2325)
     }
 
-    fn byte(&mut self, b: u8) {
+    pub(crate) fn byte(&mut self, b: u8) {
         self.0 ^= u64::from(b);
         self.0 = self.0.wrapping_mul(0x0100_0000_01b3);
     }
-    fn str(&mut self, s: &str) {
+
+    pub(crate) fn str(&mut self, s: &str) {
         for b in s.bytes() {
             self.byte(b);
         }
         self.byte(0xff);
     }
 
-    fn bytes(&mut self, bytes: &[u8]) {
+    pub(crate) fn bytes(&mut self, bytes: &[u8]) {
         for &byte in bytes {
             self.byte(byte);
         }
     }
 
-    fn len(&mut self, len: usize) {
-        self.bytes(&(len as u64).to_le_bytes());
+    pub(crate) fn u64(&mut self, value: u64) {
+        self.bytes(&value.to_le_bytes());
     }
 
-    fn sorted_names(&mut self, names: &[String]) {
+    pub(crate) fn len(&mut self, len: usize) {
+        self.u64(len as u64);
+    }
+
+    pub(crate) fn sorted_names(&mut self, names: &[String]) {
         let mut sorted = names.to_vec();
         sorted.sort();
         self.len(sorted.len());
@@ -250,22 +255,7 @@ pub(crate) fn terms_hash(acc: &AccountCore) -> u64 {
         h.decimal(value);
     }
     h.dated(acc.dated_properties(), Fnv::decimal);
-    let has_calendar_terms = acc.calendar_hash.is_some()
-        || !acc.calendar_names.is_empty()
-        || acc.schedules.iter().any(|s| !s.calendar_names.is_empty())
-        || rules.iter().any(|r| {
-            matches!(
-                r.body(),
-                Some(RuleBody::Schedule {
-                    definition,
-                    evaluated,
-                }) if !definition.calendar_names.is_empty()
-                    || evaluated
-                        .as_ref()
-                        .is_some_and(|s| !s.calendar_names.is_empty())
-            )
-        });
-    if has_calendar_terms {
+    if acc.calendar_hash.is_some() {
         h.str("cal-v1");
         h.sorted_names(&acc.calendar_names);
         h.len(acc.schedules.len());
@@ -289,14 +279,9 @@ pub(crate) fn terms_hash(acc: &AccountCore) -> u64 {
             }
         }
         h.option(acc.calendar_hash, |h, v| h.bytes(&v.to_le_bytes()));
-        if !acc.supplied_schedules.is_empty() {
-            h.byte(1);
-            h.len(acc.supplied_schedules.len());
-            for &b in &acc.supplied_schedules {
-                h.byte(u8::from(b));
-            }
-        } else {
-            h.byte(0);
+        h.len(acc.supplied_schedules.len());
+        for &b in &acc.supplied_schedules {
+            h.byte(u8::from(b));
         }
     }
     h.0.max(1)
@@ -688,5 +673,28 @@ mod tests {
         let empty_json = serde_json::to_value(&empty).unwrap();
         assert_eq!(empty_json["dated_properties"], serde_json::json!([]));
         assert_eq!(empty_json["dated_dates"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn fnv_sorted_names_is_order_invariant_and_sensitive() {
+        let hash = |names: &[&str]| {
+            let mut h = Fnv::new();
+            let owned: Vec<String> = names.iter().map(|s| (*s).to_string()).collect();
+            h.sorted_names(&owned);
+            h.0
+        };
+        assert_eq!(hash(&["US", "CA"]), hash(&["CA", "US"]));
+        assert_ne!(hash(&["US", "CA"]), hash(&["US"]));
+        assert_ne!(hash(&["US", "CA"]), hash(&[]));
+
+        let hash_pair = |a: &[&str], b: &[&str]| {
+            let mut h = Fnv::new();
+            let va: Vec<String> = a.iter().map(|s| (*s).to_string()).collect();
+            let vb: Vec<String> = b.iter().map(|s| (*s).to_string()).collect();
+            h.sorted_names(&va);
+            h.sorted_names(&vb);
+            h.0
+        };
+        assert_ne!(hash_pair(&["A"], &["B"]), hash_pair(&["A", "B"], &[]));
     }
 }

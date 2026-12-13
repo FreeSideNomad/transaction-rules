@@ -2,7 +2,28 @@
 
 ## 0.3.0 (unreleased)
 
-Account-level rules, value-dated account dates, atomic change batches and instalment re-solving.
+Account-level rules, value-dated account dates, atomic change batches, instalment re-solving and native business-day adjustment.
+
+- Native business-day adjustment & `business-calendar 0.1` integration: re-exports
+  `business_calendar` (`Calendar`, `AggregateCalendar`, `WeekendMask`, `BusinessDayCalculation`,
+  `BusinessDayCalculator`, `CalendarIndex`, `HolidayDate`, `CalendarError`) and
+  `calendar_namespace`. All five `BusinessDayAdjustment` conventions are supported natively,
+  adding `BusinessDayAdjustment::NextWorkingDayThisMonthOrPrevious` (Modified Following).
+- Calendar registration, selection & queries: `RuntimeBuilder::{calendar, calendar_calculator,
+  default_calendar, default_calendars}`, `ScheduleType` / `Schedule` `.with_adjustment`,
+  `.with_calendar` and `.with_calendars` (`calendar_names`), `OpenParams::{with_calendar,
+  with_calendars}` (`calendar_names`), and `AccountTypeRuntime::{calendar, default_calendar_names,
+  effective_calendar_names, check_rules_with_calendars, is_schedule_due, payment_cutoff}`.
+  Precedence resolves `Schedule` -> `Account` -> `Runtime default`, intersecting multiple names
+  into a cached joint `CalendarIndex` while preserving no-rule `Plan` sharing across accounts with
+  different calendar selections.
+- Shifted maturity solving & state fingerprinting: `SolveWindow { maturity, cutoff }` and
+  `payment_cutoff` extend instalment solving when a maturity payment shifts onto a later business
+  day (rejecting opening occurrences shifting before `start_date` and shifted cutoffs past the
+  50-year horizon). `AccountState` persists optional `calendar_names` and `calendar_hash` (`None`
+  when unadjusted; `shape_hash` unchanged for 0.2 compatibility), `reopen` / `load_state` verify
+  calendar bindings, and `Pending.terms_hash` tracks resolved calendar bindings
+  (`PendingStaleReason::TermsChanged` on incompatible calendar rule changes).
 
 - Account rules: `AccountRule`, `RuleAction` (`Add`, `Replace`, `Suppress`), `RuleKind`
   (`Schedule`, `ScheduledTransaction`, `Trigger`, `Rate`), `RuleBody` and `Period`. Account-added
@@ -109,20 +130,21 @@ Breaking:
   storage across clones; the JSON wire format is unchanged.
 - `Pending`, `Applied`, `Resolved`, `TransactionDifference` and `Source` are now
   `#[non_exhaustive]` (alongside `Solved`, `PostOutcome` and the other public enums).
-- `BusinessDayAdjustment` values other than `NoAdjustment` are now rejected when building a
-  runtime (`RuntimeBuilder::build` / `AccountTypeRuntime::new`), opening, loading or reopening an
-  account (`open`, `open_live`, `load_state`, `reopen`, `reopen_live`), or attaching/checking
-  account schedule rules (`apply_changes`, `check_rules`). `"NoAdjustment"` in 0.2 JSON keeps
-  working.
+- `Schedule::{is_due, is_due_on, get_all_dates}` (and new `is_due_with`, `is_due_on_with`,
+  `get_all_dates_with`) now return `Result<_, Error>` (`Error::InvalidParams` if an adjusted
+  schedule has no calendar; `Error::Arithmetic` on unadjustable boundaries or fully closed months).
+  Non-`NoAdjustment` variants of `BusinessDayAdjustment` are now supported natively across
+  `RuntimeBuilder`, `open`/`open_live`/`load_state`/`reopen`/`reopen_live`, and schedule rules.
 - `ScheduledTransaction` and `TriggeredTransaction` have a required `name`.
   `add_scheduled_transaction` and `add_trigger_transaction` take it first. Building a runtime
   refuses duplicate names within each of schedules, scheduled transactions, triggers and rate tables,
   and reserves the `accountRate` namespace root (disallowed in product expressions and application
   registrations).
 - `OpenParams.dates` changes from `Vec<(String, Date)>` to `Vec<(String, DateValue)>` (`Date`
-  converts via `Into`), and `OpenParams` gains `rules: Vec<AccountRule>`.
-- `AccountState` and `Pending` gain new fields (`AccountState` struct literals need the new fields;
-  `Pending` is now `#[non_exhaustive]`).
+  converts via `Into`), and `OpenParams` gains `rules: Vec<AccountRule>` and
+  `calendar_names: Vec<String>`. `ScheduleType` and `Schedule` gain `calendar_names: Vec<String>`.
+- `AccountState` (`calendar_names`, `calendar_hash`, ...) and `Pending` gain new fields (`AccountState`
+  struct literals need the new fields; `Pending` is now `#[non_exhaustive]`).
 
 Measured with `cargo run --release --example bench_live` (Apple Silicon), medians of 9 alternating
 runs against `transaction-rules = "=0.2.0"` on the Everyday Savings `LiveAccount` from
@@ -130,24 +152,24 @@ runs against `transaction-rules = "=0.2.0"` on the Everyday Savings `LiveAccount
 
 | Operation | 0.2.0 | 0.3.0 | Target |
 |---|---|---|---|
-| load_state + post + take_postings + save_state | 0.744 µs | 0.496 µs (−33.3 %) | ≤ 20 µs |
-| advance by one ordinary day | 0.408 µs | 0.414 µs (+1.5 %) | ≤ 10 µs |
-| advance over a month-end | 0.852 µs | 0.875 µs (+2.7 %) | ≤ 20 µs |
-| post_back_valued, 10 days back, 100 postings a day | 93.407 µs | 103.346 µs (+10.6 %) | ≤ 2000 µs |
-| load_state, 0 rules | 0.301 µs | 0.249 µs (−52 ns, −17.3 %) | unchanged from 0.2 |
-| load_state, 0 rules, 5 properties + 2 dates | 0.378 µs | 0.346 µs (−32 ns, −8.5 %) | within 50 ns of 0.2 |
-| load_state, 3 rules (cache warm) | — | 4.212 µs | < 11 µs |
-| load_state, 5 rules (cache warm) | — | 5.143 µs | < 15 µs |
-| cache miss: 3-rule load, one new expression text, less warm load | — | 1.101 µs | 5–30 µs |
-| pending, 0 rules | 0.611 µs | 0.354 µs (−42.1 %) | 0.2 comparison |
-| pending, 3 rules | — | 0.359 µs | — |
-| pending, 5 rules | — | 0.361 µs (−40.9 % vs 0.2 0-rule) | < 5 % over 0.2 |
-| day-end (advance one day), 0 rules, 10,000 consecutive | 0.455 µs | 0.461 µs (+6.0 ns) | rate call < 5 ns over 0.2 |
-| day-end (advance one day), 3 rules, 10,000 consecutive | — | 0.481 µs | — |
-| day-end (advance one day), 5 rules (no suppression), 10,000 consecutive | — | 0.483 µs (+6.2 % vs 0.2, +4.8 % vs 0.3 0-rule) | < 5 % over 0.3 0-rule |
-| `accountRate.<name>` over `accountType.<name>` (median of 9 × 10,000 day-ends) | — | −0.5 ns | < 50 ns |
-| `terms_hash` (`LiveAccount`), 0 / 3 / 5 rules | — | 0.110 / 0.347 / 0.575 µs | < 1 µs (5 rules) |
-| 100k accounts, 10 % with 3 rules: load + day-end + hash over 0-rule (derived) | — | 0.042 s | ≈ 0.2 s |
+| load_state + post + take_postings + save_state | 1.022 µs | 0.770 µs (−24.7 %) | ≤ 20 µs |
+| advance by one ordinary day | 0.541 µs | 0.633 µs (+17.0 %) | ≤ 10 µs |
+| advance over a month-end | 1.156 µs | 1.286 µs (+11.2 %) | ≤ 20 µs |
+| post_back_valued, 10 days back, 100 postings a day | 129.327 µs | 145.867 µs (+12.8 %) | ≤ 2000 µs |
+| load_state, 0 rules | 0.423 µs | 0.375 µs (−48 ns, −11.3 %) | unchanged from 0.2 |
+| load_state, 0 rules, 5 properties + 2 dates | 0.527 µs | 0.532 µs (+5 ns, +0.9 %) | within 50 ns of 0.2 |
+| load_state, 3 rules (cache warm) | — | 6.056 µs | < 11 µs |
+| load_state, 5 rules (cache warm) | — | 7.434 µs | < 15 µs |
+| cache miss: 3-rule load, one new expression text, less warm load | — | 1.600 µs | 5–30 µs |
+| pending, 0 rules | 0.847 µs | 0.511 µs (−39.7 %) | 0.2 comparison |
+| pending, 3 rules | — | 0.525 µs | — |
+| pending, 5 rules | — | 0.532 µs (−37.2 % vs 0.2 0-rule) | < 5 % over 0.2 |
+| day-end (advance one day), 0 rules, 10,000 consecutive | 0.610 µs | 0.649 µs (+39.0 ns) | rate call < 5 ns over 0.2 |
+| day-end (advance one day), 3 rules, 10,000 consecutive | — | 0.679 µs | — |
+| day-end (advance one day), 5 rules (no suppression), 10,000 consecutive | — | 0.678 µs (+11.1 % vs 0.2, +4.5 % vs 0.3 0-rule) | < 5 % over 0.3 0-rule |
+| `accountRate.<name>` over `accountType.<name>` (median of 9 × 10,000 day-ends) | — | +5.5 ns | < 50 ns |
+| `terms_hash` (`LiveAccount`), 0 / 3 / 5 rules | — | 0.156 / 0.486 / 0.781 µs | < 1 µs (5 rules) |
+| 100k accounts, 10 % with 3 rules: load + day-end + hash over 0-rule (derived) | — | 0.060 s | ≈ 0.2 s |
 
 ## 0.2.0 (2026-12-11)
 

@@ -29,4 +29,13 @@ exclude_re = [
     # early on v0.2 accounts (even when !rebuilds_schedules) or re-checking when `!p.schedule_types.is_empty()`
     # yields the exact same inferred `supplied_schedules` flags and identical visible account state.
     'rules\.rs:282:(27|64):.*replace && with \|\| in apply_to_clone',
+    # due_flags_with window_end upper bound `(days - 1) as i64`: `flags.get_mut(off)` bounds-checks
+    # `off < days`, so enlarging `window_end` via `days + 1` or `days / 1` writes identical flags.
+    'schedule\.rs:538:.*replace - with (\+|/) in Schedule::due_flags_with',
+    # Infinite-loop mutations on monotonic recurrence steppers (`k += 1` with `*=` at k == 0)
+    # and `nominal_at` constant / `index == 0` mutations that prevent `d` from advancing past `eff_upper`.
+    'schedule\.rs:157:.*replace Schedule::nominal_at -> Option<Date>',
+    'schedule\.rs:160:.*replace == with != in Schedule::nominal_at',
+    'schedule\.rs:(437|491):.*replace \+= with \*= in Schedule::get_all_dates_with',
+    'schedule\.rs:(573|631):.*replace \+= with \*= in Schedule::due_flags_with',
 ]

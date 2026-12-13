@@ -186,7 +186,11 @@ impl Schedule {
                     return (d == self.start_date).then_some(0);
                 }
                 if self.interval == 1 {
-                    return Some(days_from(self.start_date, d));
+                    return Some(if self.end_type == EndType::EndRepeats {
+                        days_from(self.start_date, d)
+                    } else {
+                        0
+                    });
                 }
                 let k = days_from(self.start_date, d);
                 (k % self.interval == 0).then_some(k / self.interval)
@@ -250,8 +254,7 @@ impl Schedule {
             }
             Frequency::Monthly => {
                 let m = months_between(self.start_date, lower);
-                let q = m / self.interval;
-                let mut k = if m % self.interval == 0 { q } else { q + 1 };
+                let mut k = m / self.interval;
                 let candidate = self.nominal_at(k)?;
                 if candidate < lower {
                     k = k.checked_add(1)?;
@@ -338,6 +341,7 @@ impl Schedule {
     /// Returns [`Error::InvalidParams`] if `adjustment != BusinessDayAdjustment::NoAdjustment` and
     /// `calendar` is `None`, or [`Error::Arithmetic`] if business-day adjustment fails on a
     /// representable boundary or fully closed month.
+    #[inline]
     pub fn is_due_on_with(
         &self,
         date: Date,
@@ -352,6 +356,15 @@ impl Schedule {
             }
             return Ok(self.nominal_is_due(date, None));
         }
+        self.is_due_on_adjusted(date, calendar)
+    }
+
+    #[inline(never)]
+    fn is_due_on_adjusted(
+        &self,
+        date: Date,
+        calendar: Option<&CalendarIndex>,
+    ) -> Result<bool, Error> {
         let recurring = self.recurring_due_in(date, calendar, None)?;
         if self.exclude_dates.contains(&date) {
             return Ok(false);
@@ -371,6 +384,7 @@ impl Schedule {
     /// # Errors
     ///
     /// As [`is_due_on_with`](Self::is_due_on_with).
+    #[inline]
     pub fn is_due_with(&self, date: Date, calendar: Option<&CalendarIndex>) -> Result<bool, Error> {
         if self.adjustment == BusinessDayAdjustment::NoAdjustment {
             if self.exclude_dates.contains(&date) {
@@ -606,11 +620,9 @@ impl Schedule {
                     let adj = cal
                         .try_get_calculated_business_day(u, calc)
                         .map_err(|e| self.arithmetic_error(u, e))?;
-                    if adj >= origin && adj <= window_end {
-                        if let Ok(off) = usize::try_from(days_from(origin, adj)) {
-                            if let Some(f) = flags.get_mut(off) {
-                                *f = true;
-                            }
+                    if let Ok(off) = usize::try_from(days_from(origin, adj)) {
+                        if let Some(f) = flags.get_mut(off) {
+                            *f = true;
                         }
                     }
                     if self.interval < 1 {
@@ -626,20 +638,16 @@ impl Schedule {
         }
 
         for &inc in &self.include_dates {
-            if inc >= origin && inc <= window_end {
-                if let Ok(off) = usize::try_from(days_from(origin, inc)) {
-                    if let Some(f) = flags.get_mut(off) {
-                        *f = true;
-                    }
+            if let Ok(off) = usize::try_from(days_from(origin, inc)) {
+                if let Some(f) = flags.get_mut(off) {
+                    *f = true;
                 }
             }
         }
         for &exc in &self.exclude_dates {
-            if exc >= origin && exc <= window_end {
-                if let Ok(off) = usize::try_from(days_from(origin, exc)) {
-                    if let Some(f) = flags.get_mut(off) {
-                        *f = false;
-                    }
+            if let Ok(off) = usize::try_from(days_from(origin, exc)) {
+                if let Some(f) = flags.get_mut(off) {
+                    *f = false;
                 }
             }
         }
@@ -792,5 +800,21 @@ mod tests {
         assert!(!s.is_due_with(d(2070, 1, 3), None).unwrap());
 
         let _ = Weekday::Monday;
+    }
+
+    #[test]
+    fn due_flags_zero_days_and_nominal_at_bounds() {
+        let cal = Calendar::new("W", false).to_index().unwrap();
+        let s = Schedule::new(d(2026, 1, 15), EndType::NoEnd, Frequency::Monthly, 1)
+            .with_adjustment(BusinessDayAdjustment::NextWorkingDay);
+        assert!(
+            s.due_flags_with(d(2026, 1, 1), 0, Some(&cal))
+                .unwrap()
+                .is_empty()
+        );
+        assert!(s.due_flags_with(d(2026, 1, 1), 0, None).is_err());
+        assert_eq!(s.nominal_at(-1), None);
+        assert_eq!(s.nominal_at(0), Some(d(2026, 1, 15)));
+        assert_eq!(s.nominal_at(1), Some(d(2026, 2, 15)));
     }
 }

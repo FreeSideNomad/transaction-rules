@@ -469,6 +469,14 @@ impl AccountCore {
     }
 
     pub(crate) fn bind_base_schedules(&mut self, rt: &AccountTypeRuntime) -> Result<(), Error> {
+        if self
+            .schedules
+            .iter()
+            .all(|s| !s.adjustment.requires_calendar())
+        {
+            self.schedule_calendars = None;
+            return Ok(());
+        }
         let p = rt.product();
         let mut bindings = Vec::with_capacity(self.schedules.len());
         let mut any = false;
@@ -493,9 +501,7 @@ impl AccountCore {
                     self.plan
                         .resolve_schedule(self, SchedRef::Product(i), first)
                 {
-                    if resolved.schedule.start_date == base.start_date
-                        && resolved.schedule.adjustment.requires_calendar()
-                    {
+                    if resolved.schedule.start_date == base.start_date {
                         if let Some(cal) = resolved.calendar_index() {
                             let adj = cal
                                 .try_get_calculated_business_day(
@@ -519,27 +525,25 @@ impl AccountCore {
         if let Some(inst_sched) = self.plan.instalment_sched {
             let base = &self.schedules[inst_sched];
             if let Some((_, u)) = base.first_nominal_on_or_after(self.start_date) {
-                if u >= self.start_date && base.nominal_is_due(u, None) {
+                if base.nominal_is_due(u, None) {
                     if let Some(resolved) =
                         self.plan
                             .resolve_schedule(self, SchedRef::Product(inst_sched), u)
                     {
-                        if resolved.schedule.adjustment.requires_calendar() {
-                            if let Some(cal) = resolved.calendar_index() {
-                                let adj = cal
-                                    .try_get_calculated_business_day(
-                                        u,
-                                        resolved.schedule.adjustment.into(),
-                                    )
-                                    .map_err(|e| resolved.schedule.arithmetic_error(u, e))?;
-                                if adj < self.start_date
-                                    && !resolved.schedule.exclude_dates.contains(&adj)
-                                {
-                                    return Err(Error::InvalidParams(format!(
-                                        "instalment schedule '{}' occurrence on {u} adjusts to {adj} before account start date {}",
-                                        p.schedule_types[inst_sched].name, self.start_date
-                                    )));
-                                }
+                        if let Some(cal) = resolved.calendar_index() {
+                            let adj = cal
+                                .try_get_calculated_business_day(
+                                    u,
+                                    resolved.schedule.adjustment.into(),
+                                )
+                                .map_err(|e| resolved.schedule.arithmetic_error(u, e))?;
+                            if adj < self.start_date
+                                && !resolved.schedule.exclude_dates.contains(&adj)
+                            {
+                                return Err(Error::InvalidParams(format!(
+                                    "instalment schedule '{}' occurrence on {u} adjusts to {adj} before account start date {}",
+                                    p.schedule_types[inst_sched].name, self.start_date
+                                )));
                             }
                         }
                     }

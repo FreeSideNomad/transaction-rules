@@ -576,14 +576,9 @@ impl AccountTypeRuntime {
             .map_err(Error::InvalidParams)?;
         for (st, s) in p.schedule_types.iter().zip(&acc.schedules) {
             check_interval(&st.name, s.interval)?;
-            if !s.calendar_names.is_empty() {
-                self.calendars
-                    .validate_and_canonicalize(
-                        &s.calendar_names,
-                        &format!("schedule '{}'", st.name),
-                    )
-                    .map_err(Error::InvalidParams)?;
-            }
+            self.calendars
+                .validate_schedule_names(&s.calendar_names, &st.name)
+                .map_err(Error::InvalidParams)?;
         }
         acc.bind_base_schedules(self)?;
         acc.collapse_empty_dated();

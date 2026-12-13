@@ -25,8 +25,8 @@ notes for production ledgers and loan origination systems.
 | 14 | [TSYS-Style Revolving Credit Card with Grace Period & Payment Waterfall](#14-tsys-style-revolving-credit-card-with-grace-period--payment-waterfall) | Credit Cards & Revolving Credit | `LiveAccount` | Separate `purchases`/`cash_advances`/`balance_transfers` plans, grace period vs immediate cash interest, 5-stage CARD Act payment waterfall triggers, 0% BT `Replace` `Rate`, limit `AccountChange::Property`, late-fee `Suppress` |
 | 15 | [Revolving Credit Facility (RCF) with Undrawn Commitment Fee](#15-revolving-credit-facility-rcf-with-undrawn-commitment-fee) | Credit Cards & Revolving Credit | `LiveAccount` | Drawn interest + undrawn commitment fee against `account.facility_limit`, negotiated `Replace` `Rate` + `Add` `Rate` (`accountRate.<name>`) |
 | 16 | [Trade Finance / Invoice Factoring Advance](#16-trade-finance--invoice-factoring-advance) | Credit Cards & Revolving Credit | `LiveAccount` | `advance` & `reserve` positions, daily discount fee on funded advance, triggered factoring commission on drawdown, settlement receipts |
-| 17 | [Interest-Bearing Escrow / Trust Account with Holiday Calendar](#17-interest-bearing-escrow--trust-account-with-holiday-calendar) | Treasury Bonds, Escrow & Custody | `LiveAccount` | Daily escrow yield accrual + capitalisation, custom `Calendar` via `RuntimeBuilder::namespace`, `frozen` custody fee, business-day `release_date` |
-| 18 | [Fixed-Coupon Treasury Bond](#18-fixed-coupon-treasury-bond) | Treasury Bonds, Escrow & Custody | `LiveAccount` | Face-value position, `maximum_precision` daily coupon accrual, semi-annual coupon payouts, par redemption on `account.maturity`, rollover via `AccountChange::Date` |
+| 17 | [Interest-Bearing Escrow / Trust Account with Joint Holiday Calendar](#17-interest-bearing-escrow--trust-account-with-joint-holiday-calendar) | Treasury Bonds, Escrow & Custody | `LiveAccount` | Daily escrow yield accrual + capitalisation, native `BusinessDayAdjustment::NextWorkingDay` on joint `["US", "CA"]` calendars + `calendar_namespace`, `frozen` custody fee |
+| 18 | [Fixed-Coupon Treasury Bond](#18-fixed-coupon-treasury-bond) | Treasury Bonds, Escrow & Custody | `LiveAccount` | Face-value position, unadjusted daily coupon accrual, Modified Following (`NextWorkingDayThisMonthOrPrevious`) coupons + `NextWorkingDay` redemption via `OpenParams::with_calendars`, rollover via `AccountChange::Date` |
 | 19 | [Brokerage Margin Account with Tiered Margin Interest & Custody Fee](#19-brokerage-margin-account-with-tiered-margin-interest--custody-fee) | Treasury Bonds, Escrow & Custody | `LiveAccount` | `cash` & `margin_loan` positions, daily margin interest, `RuleAction::Add` `Rate` (`accountRate.<name>`), tiered daily custody fee via `get_daily_fee`, back-dated `apply_changes` |
 | 20 | [Treasury Target-Balance Sweeping Account](#20-treasury-target-balance-sweeping-account) | Treasury Bonds, Escrow & Custody | `LiveAccount` | `operating` & `sweep_reserve` positions, EOD excess sweep & shortfall pull-back with `min`/`max`, `accountRate` negotiated bonus tier |
 
@@ -1414,19 +1414,22 @@ assert_eq!(rt.position(&acc, "advance")?, dec!(0));
 
 ## Category E — Treasury Bonds, Escrow, Custody & Cash Management
 
-### 17. Interest-Bearing Escrow / Trust Account with Holiday Calendar
+### 17. Interest-Bearing Escrow / Trust Account with Joint Holiday Calendar
 
 * **Business overview:** A real-estate or M&A escrow account earning daily trust yield (accrued at
   `maximum_precision` and capitalised at month-end), charging a `frozen` monthly custody fee, and
-  automatically shifting scheduled disbursement off weekends and holidays using a registered
-  [`Calendar`](crate::Calendar).
+  automatically shifting scheduled disbursement off weekends and joint US/Canada holidays using
+  native [`BusinessDayAdjustment::NextWorkingDay`](crate::BusinessDayAdjustment), alongside
+  formula-level [`calendar_namespace`](crate::calendar_namespace) over an
+  [`AggregateCalendar`](crate::AggregateCalendar).
 * **Model blueprint:**
   * **Positions:** `escrow_balance`, `accrued`, `disbursed`, `custody_fees`
   * **Dates:** `release_date`
   * **Rate tables:** `escrow_yield` (`3.65%`)
-  * **Schedules:** `release` (`start = "calendar.next_business_day(account.release_date)"`,
-    `end = "calendar.next_business_day(account.release_date)"`), `month_end` (`capitalise` & `custody_fee`)
-  * **Registered object:** `calendar` via `ObjectNamespace::shared`
+  * **Schedules:** `daily` (`NoAdjustment`), `month_end` (`NoAdjustment`, `capitalise` & `custody_fee`),
+    `release` (`NextWorkingDay` on joint `["US", "CA"]` calendars)
+  * **Registered calendars & formula object:** `RuntimeBuilder::calendar(us).calendar(ca)` +
+    `calendar_namespace("joint_cal", ...)`
 
 ```rust
 use std::sync::Arc;
@@ -1434,8 +1437,10 @@ use transaction_rules::*;
 use rust_decimal_macros::dec;
 
 let d = |y, m, day| Date::new(y, m, day).unwrap();
-let mut cal = Calendar::new("US-Fed", true);
-cal.add("Memorial Day", d(2027, 5, 31)); // Monday holiday; May 29 is Saturday, May 30 is Sunday
+let mut us = Calendar::new("US", false);
+us.add("Memorial Day", d(2027, 5, 31)); // Monday holiday; May 29 is Saturday, May 30 is Sunday
+let mut ca = Calendar::new("CA", false);
+ca.add("Victoria Day", d(2027, 5, 24)); // Canadian Monday holiday
 
 let mut p = AccountType::new("escrow_trust");
 for pos in ["escrow_balance", "accrued", "disbursed", "custody_fees"] {
@@ -1452,9 +1457,12 @@ p.add_transaction_type("release", false).debit("escrow_balance").credit("disburs
 
 p.add_schedule_type(ScheduleType::new("daily", Frequency::Daily, EndType::NoEnd, "1", "account.start_date"));
 p.add_schedule_type(ScheduleType::new("month_end", Frequency::MonthEnd, EndType::NoEnd, "1", "account.start_date"));
-p.add_schedule_type(ScheduleType::new(
-    "release", Frequency::Daily, EndType::EndDate, "1", "calendar.next_business_day(account.release_date)",
-).with_end_date("calendar.next_business_day(account.release_date)"));
+p.add_schedule_type(
+    ScheduleType::new("release", Frequency::Daily, EndType::EndDate, "1", "account.release_date")
+        .with_end_date("account.release_date")
+        .with_adjustment(BusinessDayAdjustment::NextWorkingDay)
+        .with_calendars(["US", "CA"]),
+);
 
 p.add_scheduled_transaction(
     "accrual", "daily", Timing::EndOfDay, "accrual",
@@ -1464,14 +1472,23 @@ p.add_scheduled_transaction("capitalise", "month_end", Timing::EndOfDay, "capita
 p.add_scheduled_transaction("custody_fee", "month_end", Timing::EndOfDay, "custody_fee", "25");
 p.add_scheduled_transaction("release", "release", Timing::StartOfDay, "release", "account.escrow_balance");
 
-let cal_ns = ObjectNamespace::shared("calendar", Arc::new(cal))
-    .method("next_business_day", Arity::Exact(1), |c: &Calendar, a| {
-        Ok(Value::Date(c.get_next_business_day(a[0].as_date()?)))
-    });
-let rt = AccountTypeRuntime::builder(p).namespace(cal_ns).build()?;
+let joint_calc = Arc::new(AggregateCalendar::new(vec![Arc::new(us.clone()), Arc::new(ca.clone())]).unwrap());
+let rt = AccountTypeRuntime::builder(p)
+    .calendar(us)
+    .calendar(ca)
+    .namespace(calendar_namespace("joint_cal", joint_calc))
+    .build()?;
 
-// Target release is Saturday 2027-05-29 -> weekend + Memorial Day pushes disbursement to Tuesday 2027-06-01 (StartOfDay).
+// Target release is Saturday 2027-05-29 -> weekend + US Memorial Day pushes disbursement to Tuesday 2027-06-01 (StartOfDay).
 let mut acc = rt.open_live(OpenParams::new(d(2027, 5, 1)).with_date("release_date", d(2027, 5, 29)))?;
+assert_eq!(
+    rt.evaluate(&acc, "joint_cal.next_business_day(date(2027, 5, 22))", d(2027, 5, 1))?,
+    Value::Date(d(2027, 5, 25)) // Sat May 22 + Sun May 23 + Canadian Victoria Day May 24 -> Tue May 25
+);
+assert!(!rt.is_schedule_due(&acc, "release", d(2027, 5, 29))?);
+assert!(!rt.is_schedule_due(&acc, "release", d(2027, 5, 31))?);
+assert!(rt.is_schedule_due(&acc, "release", d(2027, 6, 1))?);
+
 rt.post(&mut acc, &ExternalTransaction {
     transaction_type: "deposit".into(), amount: dec!(100_000), value_date: d(2027, 5, 1),
 })?;
@@ -1486,30 +1503,41 @@ assert_eq!(rt.position(&acc, "disbursed")?, dec!(100_285));
 # Ok::<(), transaction_rules::Error>(())
 ```
 
-* **Design & production notes:** Since `BusinessDayAdjustment` only supports `NoAdjustment`, moving
-  settlement dates off weekends and bank holidays inside schedule expressions via a shared `Calendar`
-  keeps `AccountType` pure serialisable data while staying deterministic across restarts.
+* **Design & production notes:** Daily yield accrual (`daily`) stays unadjusted
+  (`BusinessDayAdjustment::NoAdjustment`) so interest accrues on every calendar day, while the
+  `release` settlement schedule uses `BusinessDayAdjustment::NextWorkingDay` with joint `["US", "CA"]`
+  calendars. Exposing the same `AggregateCalendar` through [`calendar_namespace`](crate::calendar_namespace)
+  also lets product formulas query `joint_cal.is_business_day(...)` and `joint_cal.next_business_day(...)`
+  while keeping `AccountType` pure serialisable data.
 
 ---
 
 ### 18. Fixed-Coupon Treasury Bond
 
 * **Business overview:** A fixed-coupon Treasury Bond ledger tracking par `face_value`,
-  `maximum_precision` daily coupon accrual (`accrued_coupon`), semi-annual coupon payouts
-  (`Frequency::Monthly`, interval `"6"`), full par redemption at `account.maturity`, secondary-market
-  dirty-price valuation via `evaluate`, and maturity rollover via `AccountChange::Date`.
+  unadjusted `maximum_precision` daily coupon accrual (`accrued_coupon`), semi-annual coupon payouts
+  adjusted with Modified Following ([`BusinessDayAdjustment::NextWorkingDayThisMonthOrPrevious`](crate::BusinessDayAdjustment)),
+  par redemption at `account.maturity` adjusted with [`BusinessDayAdjustment::NextWorkingDay`](crate::BusinessDayAdjustment)
+  on account-bound joint `["US", "CA"]` calendars, secondary-market dirty-price valuation via
+  `evaluate`, and maturity rollover via `AccountChange::Date`.
 * **Model blueprint:**
   * **Positions:** `face_value`, `accrued_coupon`, `coupons_paid`, `redemption_paid`
   * **Properties / Dates:** `par`, `coupon_rate`, `maturity`
-  * **Schedules:** `issue` (start date), `daily` (accrual), `coupon_dates` (`Frequency::Monthly`,
-    interval `"6"`, `start = "account.start_date + months(6)"`, `end = "account.maturity"`),
-    `maturity` (`start = "account.maturity"`, `end = "account.maturity"`)
+  * **Schedules:** `issue` (start date, `NoAdjustment`), `daily` (accrual, `NoAdjustment`),
+    `coupon_dates` (`Frequency::Monthly`, interval `"6"`, `NextWorkingDayThisMonthOrPrevious`),
+    `maturity` (`NextWorkingDay`, `start = "account.maturity"`, `end = "account.maturity"`)
+  * **Account calendars:** `OpenParams::with_calendars(["US", "CA"])`
 
 ```rust
 use transaction_rules::*;
 use rust_decimal_macros::dec;
 
 let d = |y, m, day| Date::new(y, m, day).unwrap();
+let mut us = Calendar::new("US", false);
+us.add("MLK Day", d(2028, 1, 17)); // Monday holiday; Jan 15, 2028 is Saturday
+let mut ca = Calendar::new("CA", false);
+ca.add("Canada Day", d(2027, 7, 1));
+
 let mut p = AccountType::new("treasury_bond");
 for pos in ["face_value", "accrued_coupon", "coupons_paid", "redemption_paid"] {
     p.add_position_type(pos);
@@ -1527,10 +1555,16 @@ p.add_transaction_type("redeem", false).debit("face_value").credit("redemption_p
 p.add_schedule_type(ScheduleType::new("issue", Frequency::Daily, EndType::EndDate, "1", "account.start_date")
     .with_end_date("account.start_date"));
 p.add_schedule_type(ScheduleType::new("daily", Frequency::Daily, EndType::NoEnd, "1", "account.start_date"));
-p.add_schedule_type(ScheduleType::new("coupon_dates", Frequency::Monthly, EndType::EndDate, "6", "account.start_date + months(6)")
-    .with_end_date("account.maturity"));
-p.add_schedule_type(ScheduleType::new("maturity", Frequency::Daily, EndType::EndDate, "1", "account.maturity")
-    .with_end_date("account.maturity"));
+p.add_schedule_type(
+    ScheduleType::new("coupon_dates", Frequency::Monthly, EndType::EndDate, "6", "account.start_date + months(6)")
+        .with_end_date("account.maturity")
+        .with_adjustment(BusinessDayAdjustment::NextWorkingDayThisMonthOrPrevious),
+);
+p.add_schedule_type(
+    ScheduleType::new("maturity", Frequency::Daily, EndType::EndDate, "1", "account.maturity")
+        .with_end_date("account.maturity")
+        .with_adjustment(BusinessDayAdjustment::NextWorkingDay),
+);
 
 p.add_scheduled_transaction("issue", "issue", Timing::StartOfDay, "issue", "account.par");
 p.add_scheduled_transaction(
@@ -1544,12 +1578,13 @@ p.add_scheduled_transaction(
 p.add_scheduled_transaction("reset_coupon", "coupon_dates", Timing::EndOfDay, "reset_coupon", "0");
 p.add_scheduled_transaction("redeem", "maturity", Timing::EndOfDay, "redeem", "account.face_value");
 
-let rt = AccountTypeRuntime::new(p)?;
+let rt = AccountTypeRuntime::builder(p).calendar(us).calendar(ca).build()?;
 let mut acc = rt.open_live(
     OpenParams::new(d(2027, 1, 15))
         .with_property("par", dec!(100_000))
         .with_property("coupon_rate", dec!(0.05))
-        .with_date("maturity", d(2028, 1, 15)),
+        .with_date("maturity", d(2028, 1, 15))
+        .with_calendars(["US", "CA"]),
 )?;
 // Secondary-market dirty price after 11 StartOfDay accruals (Jan 15..=25: 11 * 100k * 5% / 365):
 rt.advance(&mut acc, d(2027, 1, 25))?;
@@ -1557,27 +1592,34 @@ let dirty = rt.evaluate(&acc, "round(account.face_value + account.accrued_coupon
 assert_eq!(dirty, Value::Num(dec!(100150.68)));
 rt.take_postings(&mut acc)?;
 
-// Rollover / extend bond maturity by 6 months to 2028-07-15 via AccountChange::Date:
+// Rollover / extend bond maturity by 6 months to Sat 2028-07-15 via AccountChange::Date:
 rt.apply_changes(&mut acc, &[AccountChange::Date {
     name: "maturity".into(), from: d(2027, 1, 25), value: d(2028, 7, 15),
 }], &[])?;
 
-// First two semi-annual coupons (Jul 2027, Jan 2028) pay 2,500 each, bond remains active until Jul 2028.
-rt.advance(&mut acc, d(2028, 1, 16))?;
+// Coupon 1 pays Thu 2027-07-15; nominal coupon 2 (Sat 2028-01-15) skips Mon MLK Day and pays Tue 2028-01-18.
+assert!(!rt.is_schedule_due(&acc, "coupon_dates", d(2028, 1, 17))?);
+assert!(rt.is_schedule_due(&acc, "coupon_dates", d(2028, 1, 18))?);
+rt.advance(&mut acc, d(2028, 1, 18))?;
+assert_eq!(rt.position(&acc, "coupons_paid")?, dec!(2500.00));
+rt.advance(&mut acc, d(2028, 1, 19))?;
 assert_eq!(rt.position(&acc, "coupons_paid")?, dec!(5000.00));
 assert_eq!(rt.position(&acc, "face_value")?, dec!(100_000));
 
-// On 2028-07-15 EOD: third coupon + full par redemption -> face_value 0.
-rt.advance(&mut acc, d(2028, 7, 16))?;
+// Nominal maturity Sat 2028-07-15 shifts to Mon 2028-07-17 EOD: third coupon + full par redemption -> face_value 0.
+assert!(rt.is_schedule_due(&acc, "maturity", d(2028, 7, 17))?);
+rt.advance(&mut acc, d(2028, 7, 18))?;
 assert_eq!(rt.position(&acc, "coupons_paid")?, dec!(7500.00));
 assert_eq!(rt.position(&acc, "redemption_paid")?, dec!(100_000.00));
 assert_eq!(rt.position(&acc, "face_value")?, dec!(0));
 # Ok::<(), transaction_rules::Error>(())
 ```
 
-* **Design & production notes:** Using an `internal` `reset_coupon` (`Op::Set` `"0"`) immediately
-  after `coupon_payout` zeroes `accrued_coupon` cleanly on every semi-annual coupon date without
-  emitting spurious zero-reset postings in `take_postings`.
+* **Design & production notes:** Keeping `daily` unadjusted ensures continuous daily accrual while
+  `coupon_dates` (`NextWorkingDayThisMonthOrPrevious`) and `maturity` (`NextWorkingDay`) settle on
+  joint US+CA business days via `OpenParams::with_calendars(["US", "CA"])`. Using an `internal`
+  `reset_coupon` (`Op::Set` `"0"`) immediately after `coupon_payout` zeroes `accrued_coupon` cleanly
+  on every adjusted coupon date without emitting spurious zero-reset postings in `take_postings`.
 
 ---
 
