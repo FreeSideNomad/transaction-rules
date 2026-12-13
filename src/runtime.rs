@@ -10,6 +10,7 @@
 //! let solved = product.calculate_payment(&mut acc, true)?;
 //! ```
 use crate::account::{AccountCore, ForecastAccount, LiveAccount, OpenParams, check_interval};
+use crate::calendars::{CalendarRegistration, CalendarRegistry, compute_calendar_hash};
 use crate::error::Error;
 use crate::expressions::{AccountExpressions, Expressions};
 use crate::forecast;
@@ -19,11 +20,12 @@ use crate::namespaces::{
     ACCOUNT_RATE_ROOT, AccountRateNamespace, RateMethods, ReservedRateRoot, standard_environment,
     standard_rate_methods,
 };
-use crate::plan::{NEXT_RUNTIME_ID, Plan, account_plan, build_product_plan};
+use crate::plan::{NEXT_RUNTIME_ID, Plan, SchedRef, account_plan, build_product_plan};
 use crate::rules::{AccountChange, AccountRule, CheckCtx, Resolved, apply_to_clone, check_load};
 use crate::schedule::Schedule;
 use crate::solver::{self, Solved};
 use crate::state::{self, AccountState};
+use business_calendar::{BusinessDayCalculator, Calendar, CalendarIndex};
 use jiff::civil::Date;
 use rust_decimal::Decimal;
 use safe_expr::{Arity, Environment, Namespace, Value};
@@ -96,6 +98,7 @@ pub struct AccountTypeRuntime {
     expressions: Expressions,
     pub(crate) account_expressions: AccountExpressions,
     pub(crate) rate_methods: RateMethods,
+    calendars: CalendarRegistry,
     /// Compiled product plan.
     plan: Arc<Plan>,
 }
@@ -115,11 +118,49 @@ pub struct RuntimeBuilder {
     product: AccountType,
     rate_methods: RateMethods,
     registrations: Vec<Registration>,
+    calendars: Vec<CalendarRegistration>,
+    default_calendars: Option<Vec<String>>,
     reserved_account_rate: bool,
     expression_cache_capacity: usize,
 }
 
 impl RuntimeBuilder {
+    /// Register a concrete [`Calendar`] for business-day schedule adjustment.
+    pub fn calendar(mut self, calendar: Calendar) -> Self {
+        self.calendars
+            .push(CalendarRegistration::Concrete(calendar));
+        self
+    }
+
+    /// Register a custom [`BusinessDayCalculator`] under `name`, frozen once during [`build`](Self::build).
+    pub fn calendar_calculator(
+        mut self,
+        name: impl Into<String>,
+        calculator: Arc<dyn BusinessDayCalculator>,
+    ) -> Self {
+        self.calendars.push(CalendarRegistration::Custom {
+            name: name.into(),
+            calculator,
+        });
+        self
+    }
+
+    /// Set a single default calendar by registered name (replaces any prior default selection).
+    pub fn default_calendar(mut self, name: impl Into<String>) -> Self {
+        self.default_calendars = Some(vec![name.into()]);
+        self
+    }
+
+    /// Set the default calendars by registered name (joint intersection; replaces any prior
+    /// default selection).
+    pub fn default_calendars<I, S>(mut self, names: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.default_calendars = Some(names.into_iter().map(Into::into).collect());
+        self
+    }
     /// A standalone function, e.g. `pmt(rate, n, pv)`.
     pub fn function<F>(mut self, name: &str, arity: Arity, f: F) -> Self
     where
@@ -185,19 +226,21 @@ impl RuntimeBuilder {
         self
     }
 
-    /// Compile every product expression.
+    /// Compile every product expression and validate calendar registrations.
     ///
     /// # Errors
     ///
     /// A formula does not parse, uses an unknown name or calls something with the wrong number
-    /// of arguments. Duplicate names within a kind of rule, unsupported business-day adjustments,
-    /// trigger cycles and registration of the reserved `accountRate` namespace also cause errors.
+    /// of arguments. Duplicate names within a kind of rule, invalid or unresolved calendar
+    /// registrations, trigger cycles and registration of the reserved `accountRate` namespace also
+    /// cause errors.
     pub fn build(self) -> Result<AccountTypeRuntime, Error> {
         if self.reserved_account_rate {
             return Err(ReservedRateRoot::error());
         }
         model::check_names(&self.product)?;
-        model::check_schedule_adjustments(&self.product)?;
+        let calendars =
+            CalendarRegistry::build(self.calendars, self.default_calendars, &self.product)?;
         model::check_trigger_cycles(&self.product)?;
         model::check_kinds(&self.product)?;
         let mut product_env = standard_environment(&self.product, self.rate_methods.clone());
@@ -223,6 +266,7 @@ impl RuntimeBuilder {
                 self.expression_cache_capacity,
             ),
             rate_methods: self.rate_methods,
+            calendars,
             plan,
         })
     }
@@ -235,6 +279,8 @@ impl AccountTypeRuntime {
             product,
             rate_methods: standard_rate_methods(),
             registrations: Vec::new(),
+            calendars: Vec::new(),
+            default_calendars: None,
             reserved_account_rate: false,
             expression_cache_capacity: AccountExpressions::DEFAULT_CAPACITY,
         }
@@ -249,22 +295,99 @@ impl AccountTypeRuntime {
         Self::builder(product).build()
     }
 
-    /// Check stored account rules against this runtime's product before loading or deploying it.
+    pub(crate) fn calendars(&self) -> &CalendarRegistry {
+        &self.calendars
+    }
+
+    /// Look up a compiled calendar index registered on this runtime by name.
+    pub fn calendar(&self, name: &str) -> Option<&CalendarIndex> {
+        self.calendars.get(name)
+    }
+
+    /// The runtime's canonical default calendar names (empty if no default was configured).
+    pub fn default_calendar_names(&self) -> &[String] {
+        self.calendars.defaults()
+    }
+
+    /// Resolve the effective canonical calendar names for `schedule` on `value_date`, or `None` if
+    /// the schedule is unadjusted or inactive on `value_date`.
+    ///
+    /// # Errors
+    ///
+    /// The account belongs to another product or runtime, or `schedule` is unknown.
+    pub fn effective_calendar_names<'a>(
+        &'a self,
+        account: &'a AccountCore,
+        schedule: &str,
+        value_date: Date,
+    ) -> Result<Option<&'a [String]>, Error> {
+        self.check_core(account)?;
+        let sched = self.resolve_schedule_ref(account, schedule)?;
+        Ok(account
+            .plan
+            .resolve_schedule(account, sched, value_date)
+            .and_then(|r| r.calendar.map(|b| b.names.as_ref())))
+    }
+
+    /// Check stored account rules against this runtime's product (using no account-level calendar
+    /// override) before loading or deploying them.
     ///
     /// # Errors
     ///
     /// A rule has an invalid period, name, expression, identity, overlap, transaction kind,
-    /// trigger cycle, or rate tier shape.
+    /// trigger cycle, calendar binding, or rate tier shape.
     pub fn check_rules(&self, rules: &[AccountRule]) -> Result<(), Error> {
+        self.check_rules_with_calendars(rules, &[])
+    }
+
+    /// Check stored account rules against this runtime's product with explicit account-level
+    /// calendar selection.
+    ///
+    /// # Errors
+    ///
+    /// `account_calendars` references an unknown or invalid calendar, or a rule has an invalid
+    /// period, name, expression, identity, overlap, transaction kind, trigger cycle, calendar
+    /// binding, or rate tier shape.
+    pub fn check_rules_with_calendars(
+        &self,
+        rules: &[AccountRule],
+        account_calendars: &[String],
+    ) -> Result<(), Error> {
+        let canonical = self
+            .calendars
+            .validate_and_canonicalize(account_calendars, "account")
+            .map_err(Error::InvalidParams)?;
         check_load(
             &CheckCtx {
                 p: &self.product,
                 rt: self,
                 start_date: None,
                 check_evaluated: true,
+                calendar_names: &canonical,
             },
             rules,
         )
+    }
+
+    fn resolve_schedule_ref(&self, acc: &AccountCore, name: &str) -> Result<SchedRef, Error> {
+        if let Some(i) = self
+            .product
+            .schedule_types
+            .iter()
+            .position(|s| s.name == name)
+        {
+            return Ok(SchedRef::Product(i));
+        }
+        let acct_name = name.strip_prefix("account:").unwrap_or(name);
+        if let Some(i) = acc
+            .plan
+            .account_schedules
+            .iter()
+            .position(|(k, _)| k == acct_name)
+        {
+            return Ok(SchedRef::Account(i));
+        }
+        Err(Error::InvalidParams(format!("unknown schedule '{name}'")))
     }
 
     /// The account's stored rule versions, in attach order.
@@ -447,27 +570,46 @@ impl AccountTypeRuntime {
                 p.schedule_types.len()
             )));
         }
+        acc.calendar_names = self
+            .calendars
+            .validate_and_canonicalize(&acc.calendar_names, "account")
+            .map_err(Error::InvalidParams)?;
         for (st, s) in p.schedule_types.iter().zip(&acc.schedules) {
-            model::check_business_day_adjustment(&st.name, s.adjustment)?;
             check_interval(&st.name, s.interval)?;
+            if !s.calendar_names.is_empty() {
+                self.calendars
+                    .validate_and_canonicalize(
+                        &s.calendar_names,
+                        &format!("schedule '{}'", st.name),
+                    )
+                    .map_err(Error::InvalidParams)?;
+            }
         }
+        acc.bind_base_schedules(self)?;
         acc.collapse_empty_dated();
         if acc.rules.is_none() && acc.dated_dates.is_none() {
             if acc.plan.runtime_id != self.plan.runtime_id {
                 acc.plan = self.plan.clone();
             }
-            return Ok(());
+        } else {
+            check_load(
+                &CheckCtx {
+                    p,
+                    rt: self,
+                    start_date: Some(acc.start_date),
+                    check_evaluated: true,
+                    calendar_names: &acc.calendar_names,
+                },
+                acc.rules_slice(),
+            )?;
+            acc.plan = account_plan(self, acc)?;
         }
-        check_load(
-            &CheckCtx {
-                p,
-                rt: self,
-                start_date: Some(acc.start_date),
-                check_evaluated: true,
-            },
-            acc.rules_slice(),
-        )?;
-        acc.plan = account_plan(self, acc)?;
+        let expected_hash = compute_calendar_hash(acc);
+        if acc.calendar_hash != expected_hash {
+            return Err(Error::AccountMismatch(
+                "account calendar bindings differ from the saved account; restore the original calendar definitions or migrate the account".into(),
+            ));
+        }
         Ok(())
     }
 
@@ -560,6 +702,7 @@ impl AccountTypeRuntime {
         if changes.is_empty() {
             return Ok(Applied { solved: None });
         }
+        let old_window = acc.solve_window;
         let (next_core, a) = apply_to_clone(self, &acc.core, changes)?;
         let mut next = ForecastAccount {
             core: next_core,
@@ -567,23 +710,53 @@ impl AccountTypeRuntime {
             adjusted_last: acc.adjusted_last,
             opened: acc.opened,
             due: Vec::new(),
+            solve_window: None,
         };
         next.derive(&self.product)?;
         let mut solved = None;
-        if let Some(maturity) = next.maturity() {
-            let moved = acc.maturity() != Some(maturity);
+        if let Some(new_window) = next.solve_window {
+            let maturity = new_window.maturity;
+            let cutoff = new_window.cutoff;
+            let old_maturity = old_window.map(|w| w.maturity);
+            let old_cutoff = old_window.map_or(cutoff, |w| w.cutoff);
+            let moved = old_maturity != Some(maturity);
             let unsolvable = || {
-                Error::UnsolvablePayment(format!(
-                    "the loan cannot be repaid by its maturity {maturity}: no instalment on or after {a}"
-                ))
+                if cutoff == maturity {
+                    Error::UnsolvablePayment(format!(
+                        "the loan cannot be repaid by its maturity {maturity}: no instalment on or after {a}"
+                    ))
+                } else {
+                    Error::UnsolvablePayment(format!(
+                        "the loan cannot be repaid by its cutoff {cutoff} (maturity {maturity}): no instalment on or after {a}"
+                    ))
+                }
             };
-            if maturity < a {
-                // R7.5: a batch that moves the maturity before A; else R7.3: a change after
-                // the loan's last instalment re-solves nothing
+            if cutoff < a {
+                // R7.5: moving maturity before A fails; otherwise if A is also past the old
+                // settlement cutoff the batch is wholly after the loan (R7.3). If a shifted
+                // post-maturity slot was removed/suppressed, verify the closing balance at cutoff.
                 if moved {
                     return Err(unsolvable());
+                } else if old_cutoff >= a {
+                    let (timing, _, pos, _) = next
+                        .core
+                        .plan
+                        .instalment
+                        .expect("maturity exists only with an instalment");
+                    let balance = solver::closing_balance(
+                        &self.product,
+                        &self.expressions,
+                        &mut next,
+                        cutoff,
+                        timing,
+                        pos,
+                    )?;
+                    if balance.abs() >= Decimal::new(1, 2) {
+                        return Err(unsolvable());
+                    }
+                    next.reset();
                 }
-            } else if next.has_instalment_between(a, maturity) {
+            } else if next.has_instalment_between(a, cutoff) {
                 solved = Some(solver::calculate_payment_from(
                     &self.product,
                     &self.expressions,
@@ -601,7 +774,7 @@ impl AccountTypeRuntime {
                     &self.product,
                     &self.expressions,
                     &mut next,
-                    maturity,
+                    cutoff,
                     timing,
                     pos,
                 )?;
@@ -854,9 +1027,41 @@ impl AccountTypeRuntime {
     /// # Errors
     ///
     /// The account belongs to another product or runtime, or must be reopened; the product has no
-    /// such schedule.
+    /// such schedule; or calendar adjustment fails.
     pub fn schedule_dates(&self, acc: &ForecastAccount, name: &str) -> Result<Vec<Date>, Error> {
         self.check_forecast(acc)?;
         acc.schedule_dates(&self.product, name)
+    }
+
+    /// Whether `name` (a product schedule or account-added schedule) is due on `date`, using the
+    /// active rule version, derived date segment, and bound calendar.
+    ///
+    /// # Errors
+    ///
+    /// The account belongs to another product or runtime, or must be reopened; `name` is unknown;
+    /// or calendar adjustment fails.
+    pub fn is_schedule_due(
+        &self,
+        acc: &AccountCore,
+        name: &str,
+        date: Date,
+    ) -> Result<bool, Error> {
+        self.check_core(acc)?;
+        let sched = self.resolve_schedule_ref(acc, name)?;
+        if date < acc.start_date {
+            return Ok(false);
+        }
+        acc.plan.is_due(acc, sched, date)
+    }
+
+    /// Effective instalment payment cutoff (`max(maturity, latest eligible shifted maturity
+    /// instalment)`), or `None` if the product has no instalment.
+    ///
+    /// # Errors
+    ///
+    /// The account belongs to another product or runtime, or must be reopened.
+    pub fn payment_cutoff(&self, acc: &ForecastAccount) -> Result<Option<Date>, Error> {
+        self.check_forecast(acc)?;
+        Ok(acc.solve_window.map(|w| w.cutoff))
     }
 }

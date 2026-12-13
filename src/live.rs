@@ -241,7 +241,7 @@ pub(crate) fn run_scheduled(
             continue;
         }
         if !acc.core.plan.scheduled_for(timing)[k].active.on(d)
-            || !acc.core.plan.is_due(&acc.core, sched, d)
+            || !acc.core.plan.is_due(&acc.core, sched, d)?
         {
             continue;
         }

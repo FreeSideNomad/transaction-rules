@@ -270,8 +270,11 @@ fn an_account_must_fit_its_horizon_within_the_calendar() {
 
 #[test]
 fn a_schedule_stepping_past_the_last_date_stops() {
-    let mut s = Schedule::new(d(2025, 1, 1), EndType::NoEnd, Frequency::Monthly, 1_000_000);
-    assert_eq!(s.get_all_dates(d(9999, 12, 31)), vec![d(2025, 1, 1)]);
+    let s = Schedule::new(d(2025, 1, 1), EndType::NoEnd, Frequency::Monthly, 1_000_000);
+    assert_eq!(
+        s.get_all_dates(d(9999, 12, 31)).unwrap(),
+        vec![d(2025, 1, 1)]
+    );
 }
 
 #[test]

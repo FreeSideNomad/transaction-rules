@@ -1,5 +1,6 @@
 //! Product configuration types, rate tables, transaction data and product validation.
 use crate::error::Error;
+use business_calendar::BusinessDayCalculation;
 use jiff::civil::Date;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
@@ -54,10 +55,7 @@ pub enum EndType {
 }
 
 /// How schedule dates falling on non-business days move.
-///
-/// Only [`BusinessDayAdjustment::NoAdjustment`] is currently supported; other variants are
-/// rejected when building a runtime, opening or loading an account, or attaching schedule rules.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum BusinessDayAdjustment {
     /// Keep the date.
@@ -67,8 +65,31 @@ pub enum BusinessDayAdjustment {
     NextWorkingDay,
     /// Move to the previous business day.
     PreviousWorkingDay,
-    /// Move to the closest business day.
+    /// Move to the closest business day (ties go to the next business day).
     ClosestWorkingDay,
+    /// Move to the next business day if in the same year and month, otherwise the previous business day.
+    NextWorkingDayThisMonthOrPrevious,
+}
+
+impl BusinessDayAdjustment {
+    /// Whether this adjustment requires a calendar binding.
+    pub const fn requires_calendar(self) -> bool {
+        !matches!(self, Self::NoAdjustment)
+    }
+}
+
+impl From<BusinessDayAdjustment> for BusinessDayCalculation {
+    fn from(value: BusinessDayAdjustment) -> Self {
+        match value {
+            BusinessDayAdjustment::NoAdjustment => Self::AnyDay,
+            BusinessDayAdjustment::NextWorkingDay => Self::NextBusinessDay,
+            BusinessDayAdjustment::PreviousWorkingDay => Self::PreviousBusinessDay,
+            BusinessDayAdjustment::ClosestWorkingDay => Self::ClosestBusinessDayOrNext,
+            BusinessDayAdjustment::NextWorkingDayThisMonthOrPrevious => {
+                Self::NextBusinessDayThisMonthOrPrevious
+            }
+        }
+    }
 }
 
 /// One band of a tiered rate table: `rate` applies to amounts in `from..=to`.
@@ -275,10 +296,12 @@ pub struct ScheduleType {
     pub frequency: Frequency,
     /// How the schedule ends.
     pub end_type: EndType,
-    /// Business-day adjustment. Only [`BusinessDayAdjustment::NoAdjustment`] is currently
-    /// supported.
+    /// Business-day adjustment convention.
     #[serde(default)]
     pub business_day_adjustment: BusinessDayAdjustment,
+    /// Calendar names used when adjusting dates. Empty inherits account or runtime default.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub calendar_names: Vec<String>,
     /// Interval, e.g. `"1"`.
     pub interval_expression: String,
     /// First date, e.g. `"account.start_date + months(1)"`.
@@ -296,6 +319,7 @@ impl Default for ScheduleType {
             frequency: Frequency::Daily,
             end_type: EndType::NoEnd,
             business_day_adjustment: BusinessDayAdjustment::NoAdjustment,
+            calendar_names: Vec::new(),
             interval_expression: String::new(),
             start_date_expression: String::new(),
             end_date_expression: None,
@@ -318,11 +342,31 @@ impl ScheduleType {
             frequency,
             end_type,
             business_day_adjustment: BusinessDayAdjustment::NoAdjustment,
+            calendar_names: Vec::new(),
             interval_expression: interval.into(),
             start_date_expression: start.into(),
             end_date_expression: None,
             number_of_repeats_expression: None,
         }
+    }
+    /// Set the business-day adjustment convention.
+    pub fn with_adjustment(mut self, adjustment: BusinessDayAdjustment) -> Self {
+        self.business_day_adjustment = adjustment;
+        self
+    }
+    /// Select a single calendar for business-day adjustment (replaces any prior selection).
+    pub fn with_calendar(mut self, name: impl Into<String>) -> Self {
+        self.calendar_names = vec![name.into()];
+        self
+    }
+    /// Select calendars for joint business-day adjustment (replaces any prior selection).
+    pub fn with_calendars<I, S>(mut self, names: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.calendar_names = names.into_iter().map(Into::into).collect();
+        self
     }
     /// Set the end-date expression.
     pub fn with_end_date(mut self, expression: &str) -> Self {
@@ -619,32 +663,6 @@ pub struct ExternalTransaction {
 }
 
 // ---- product validation ---------------------------------------------------------
-
-/// Reject unsupported business-day adjustments on a schedule or schedule type.
-pub(crate) fn check_business_day_adjustment(
-    schedule: &str,
-    adjustment: BusinessDayAdjustment,
-) -> Result<(), Error> {
-    if adjustment != BusinessDayAdjustment::NoAdjustment {
-        return Err(Error::InvalidParams(format!(
-            "schedule '{schedule}' uses unsupported business-day adjustment {adjustment:?}; only NoAdjustment is supported"
-        )));
-    }
-    Ok(())
-}
-
-/// Reject product schedules with unsupported business-day adjustments.
-pub(crate) fn check_schedule_adjustments(p: &AccountType) -> Result<(), Error> {
-    for s in &p.schedule_types {
-        if s.business_day_adjustment != BusinessDayAdjustment::NoAdjustment {
-            return Err(Error::InvalidProduct(format!(
-                "schedule '{}' uses unsupported business-day adjustment {:?}; only NoAdjustment is supported",
-                s.name, s.business_day_adjustment
-            )));
-        }
-    }
-    Ok(())
-}
 
 /// Require unique names within each kind of product item and check index limits.
 pub(crate) fn check_names(p: &AccountType) -> Result<(), Error> {

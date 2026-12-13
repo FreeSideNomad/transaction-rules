@@ -1,5 +1,6 @@
 //! Compiled product rules and the activity periods used to resolve plan entries.
 use crate::account::{AccountCore, evaluate_schedule, evaluate_schedule_with, expr_id};
+use crate::calendars::{CalendarBinding, bind_schedule};
 use crate::error::Error;
 use crate::expressions::Expressions;
 use crate::model::{AccountType, Op, RateType, Timing, product_index_of};
@@ -8,6 +9,7 @@ use crate::rules::{
 };
 use crate::runtime::AccountTypeRuntime;
 use crate::schedule::Schedule;
+use business_calendar::CalendarIndex;
 use jiff::civil::Date;
 use rust_decimal::Decimal;
 use safe_expr::{Program, Value};
@@ -92,13 +94,31 @@ pub(crate) struct TriggerEntry {
 }
 
 #[derive(Debug, Clone)]
-struct Version<T> {
-    period: Period,
-    value: T,
-    id: String,
+pub(crate) struct Version<T> {
+    pub(crate) period: Period,
+    pub(crate) value: T,
+    pub(crate) id: String,
 }
 
-type ScheduleSegment = (Date, Schedule);
+#[derive(Debug, Clone)]
+pub(crate) struct BoundSchedule {
+    pub(crate) schedule: Schedule,
+    pub(crate) calendar: Option<Arc<CalendarBinding>>,
+}
+
+pub(crate) struct ResolvedSchedule<'a> {
+    pub(crate) schedule: &'a Schedule,
+    pub(crate) calendar: Option<&'a CalendarBinding>,
+}
+
+impl<'a> ResolvedSchedule<'a> {
+    #[inline]
+    pub(crate) fn calendar_index(&self) -> Option<&'a CalendarIndex> {
+        self.calendar.map(|b| &b.index)
+    }
+}
+
+type ScheduleSegment = (Date, BoundSchedule);
 type RateVersion = Version<Arc<RateType>>;
 
 #[inline]
@@ -123,9 +143,9 @@ pub(crate) struct Plan {
     pub(crate) instalment_sched: Option<usize>,
     pub(crate) validations: Vec<Vec<Expr>>,
     pub(crate) constraints: Vec<Expr>,
-    schedule_overrides: Vec<Vec<Version<Option<Schedule>>>>,
+    pub(crate) schedule_overrides: Vec<Vec<Version<Option<BoundSchedule>>>>,
     pub(crate) schedule_segments: Vec<Vec<ScheduleSegment>>,
-    account_schedules: Vec<(String, Vec<Version<Schedule>>)>,
+    pub(crate) account_schedules: Vec<(String, Vec<Version<BoundSchedule>>)>,
     rate_overrides: Vec<Vec<RateVersion>>,
     added_rates: Vec<(String, Vec<RateVersion>)>,
     pub(crate) has_account_terms: bool,
@@ -142,41 +162,73 @@ impl Plan {
     }
 
     #[inline]
-    pub(crate) fn is_due(&self, acc: &AccountCore, sched: SchedRef, d: Date) -> bool {
-        self.check_due(acc, sched, d, false)
-    }
-
-    #[inline]
-    pub(crate) fn is_due_forecast(&self, acc: &AccountCore, sched: SchedRef, d: Date) -> bool {
-        self.check_due(acc, sched, d, true)
-    }
-
-    #[inline]
-    fn check_due(&self, acc: &AccountCore, sched: SchedRef, d: Date, forecast: bool) -> bool {
-        let due = |s: &Schedule| {
-            if forecast {
-                s.is_due_in_forecast(d)
-            } else {
-                s.is_due_on(d)
-            }
-        };
+    pub(crate) fn resolve_schedule<'a>(
+        &'a self,
+        acc: &'a AccountCore,
+        sched: SchedRef,
+        d: Date,
+    ) -> Option<ResolvedSchedule<'a>> {
         match sched {
             SchedRef::Product(i) => {
                 if !self.has_account_terms {
-                    return due(&acc.schedules[i]);
+                    return Some(ResolvedSchedule {
+                        schedule: &acc.schedules[i],
+                        calendar: acc.calendar_binding(i),
+                    });
                 }
                 if let Some(replacement) = active_version(&self.schedule_overrides[i], d) {
-                    return replacement.value.as_ref().is_some_and(due);
+                    return replacement.value.as_ref().map(|b| ResolvedSchedule {
+                        schedule: &b.schedule,
+                        calendar: b.calendar.as_deref(),
+                    });
                 }
-                let schedule = self.schedule_segments[i]
+                if let Some((_, b)) = self.schedule_segments[i]
                     .iter()
                     .rev()
                     .find(|(from, _)| *from <= d)
-                    .map_or(&acc.schedules[i], |(_, schedule)| schedule);
-                due(schedule)
+                {
+                    return Some(ResolvedSchedule {
+                        schedule: &b.schedule,
+                        calendar: b.calendar.as_deref(),
+                    });
+                }
+                Some(ResolvedSchedule {
+                    schedule: &acc.schedules[i],
+                    calendar: acc.calendar_binding(i),
+                })
             }
-            SchedRef::Account(i) => active_version(&self.account_schedules[i].1, d)
-                .is_some_and(|version| due(&version.value)),
+            SchedRef::Account(i) => {
+                active_version(&self.account_schedules[i].1, d).map(|version| ResolvedSchedule {
+                    schedule: &version.value.schedule,
+                    calendar: version.value.calendar.as_deref(),
+                })
+            }
+        }
+    }
+
+    #[inline]
+    pub(crate) fn is_due(
+        &self,
+        acc: &AccountCore,
+        sched: SchedRef,
+        d: Date,
+    ) -> Result<bool, Error> {
+        match self.resolve_schedule(acc, sched, d) {
+            Some(r) => r.schedule.is_due_on_with(d, r.calendar_index()),
+            None => Ok(false),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn is_due_forecast(
+        &self,
+        acc: &AccountCore,
+        sched: SchedRef,
+        d: Date,
+    ) -> Result<bool, Error> {
+        match self.resolve_schedule(acc, sched, d) {
+            Some(r) => r.schedule.is_due_with(d, r.calendar_index()),
+            None => Ok(false),
         }
     }
 
@@ -285,11 +337,12 @@ pub(crate) fn boundary_dates(acc: &AccountCore) -> Vec<Date> {
 
 /// Derive product schedule segments after the start-date schedules stored on the account.
 fn build_segments(
-    p: &AccountType,
-    b: &Expressions,
+    rt: &AccountTypeRuntime,
     acc: &AccountCore,
     plan: &Arc<Plan>,
 ) -> Result<Vec<Vec<ScheduleSegment>>, Error> {
+    let p = rt.product();
+    let b = rt.expressions();
     let mut segments = vec![Vec::new(); p.schedule_types.len()];
     let boundaries = boundary_dates(acc);
     let later = boundaries.partition_point(|&date| date <= acc.start_date);
@@ -308,7 +361,15 @@ fn build_segments(
             if acc.supplied_schedules.get(i).copied().unwrap_or_default() {
                 continue;
             }
-            schedule_segments.push((boundary, evaluate_schedule(schedule_type, b, &scratch)?));
+            let schedule = evaluate_schedule(schedule_type, b, &scratch)?;
+            let calendar = bind_schedule(
+                rt.calendars(),
+                &acc.calendar_names,
+                &schedule_type.name,
+                &schedule,
+            )
+            .map_err(Error::InvalidParams)?;
+            schedule_segments.push((boundary, BoundSchedule { schedule, calendar }));
         }
     }
     Ok(segments)
@@ -316,12 +377,12 @@ fn build_segments(
 
 /// Reuse the product plan when the account has no rules or dated dates.
 pub(crate) fn account_plan(rt: &AccountTypeRuntime, acc: &AccountCore) -> Result<Arc<Plan>, Error> {
-    let mut plan = plan_with_rules(rt, acc.rules_slice(), true)?;
+    let mut plan = plan_with_rules(rt, acc.rules_slice(), &acc.calendar_names, true)?;
     if !acc.dated_dates().iter().any(Option::is_some) {
         return Ok(plan);
     }
     // Segment expressions see the final account rules, including its rate tables.
-    let segments = build_segments(rt.product(), rt.expressions(), acc, &plan)?;
+    let segments = build_segments(rt, acc, &plan)?;
     let plan_mut = Arc::make_mut(&mut plan);
     plan_mut.schedule_segments = segments;
     if !plan_mut.has_account_terms {
@@ -452,6 +513,7 @@ impl Plan {
 pub(crate) fn plan_with_rules(
     rt: &AccountTypeRuntime,
     rules: &[AccountRule],
+    account_calendars: &[String],
     include_schedules: bool,
 ) -> Result<Arc<Plan>, Error> {
     let mut base = rt.plan();
@@ -471,33 +533,46 @@ pub(crate) fn plan_with_rules(
                     Some(RuleBody::Schedule {
                         evaluated: Some(s), ..
                     }) => {
-                        overrides.push(Version::new(rule, Some(s.clone())));
+                        let calendar =
+                            bind_schedule(rt.calendars(), account_calendars, &schedule.name, s)
+                                .map_err(|e| rule.error(e))?;
+                        overrides.push(Version::new(
+                            rule,
+                            Some(BoundSchedule {
+                                schedule: s.clone(),
+                                calendar,
+                            }),
+                        ));
                     }
                     _ => {}
                 }
             }
         }
     }
-    plan.account_schedules = schedules
-        .added
-        .iter()
-        .map(|(name, versions)| {
-            let schedules = versions
-                .iter()
-                .filter(|_| include_schedules)
-                .filter_map(|rule| {
-                    let Some(RuleBody::Schedule {
-                        evaluated: Some(s), ..
-                    }) = rule.body()
-                    else {
-                        return None;
-                    };
-                    Some(Version::new(rule, s.clone()))
-                })
-                .collect();
-            ((*name).into(), schedules)
-        })
-        .collect();
+    let mut account_schedules = Vec::with_capacity(schedules.added.len());
+    for (name, versions) in &schedules.added {
+        let mut bound_versions = Vec::new();
+        if include_schedules {
+            for rule in versions {
+                if let Some(RuleBody::Schedule {
+                    evaluated: Some(s), ..
+                }) = rule.body()
+                {
+                    let calendar = bind_schedule(rt.calendars(), account_calendars, name, s)
+                        .map_err(|e| rule.error(e))?;
+                    bound_versions.push(Version::new(
+                        rule,
+                        BoundSchedule {
+                            schedule: s.clone(),
+                            calendar,
+                        },
+                    ));
+                }
+            }
+        }
+        account_schedules.push(((*name).into(), bound_versions));
+    }
+    plan.account_schedules = account_schedules;
 
     let rates = RuleSlots::new(rules, RuleKind::Rate);
     for (table, overrides) in p.rates.iter().zip(&mut plan.rate_overrides) {
@@ -612,7 +687,7 @@ pub(crate) fn evaluate_schedule_bodies(
     }
     let mut scratch = acc.clone();
     scratch.positions.fill(Decimal::ZERO);
-    scratch.plan = plan_with_rules(rt, acc.rules_slice(), false)?;
+    scratch.plan = plan_with_rules(rt, acc.rules_slice(), &acc.calendar_names, false)?;
     for rule in acc
         .rules_mut()
         .iter_mut()

@@ -101,7 +101,7 @@ pub mod guide {}
 pub mod products {}
 
 mod account;
-mod calendar;
+mod calendars;
 mod diff;
 mod error;
 mod expressions;
@@ -117,7 +117,11 @@ mod solver;
 mod state;
 
 pub use account::{AccountCore, ForecastAccount, LiveAccount, OpenParams, PropertyValue};
-pub use calendar::{BusinessDayCalculation, Calendar, HolidayDate};
+pub use business_calendar::{
+    self, AggregateCalendar, BusinessDayCalculation, BusinessDayCalculator, Calendar,
+    CalendarError, CalendarIndex, HolidayDate, WeekendMask,
+};
+pub use calendars::calendar_namespace;
 pub use diff::{TransactionDifference, valuation_difference};
 pub use error::{Error, PendingStaleReason};
 pub use expressions::Expressions;

@@ -45,6 +45,12 @@ pub struct AccountState {
     /// Whether each schedule was supplied at open, by schedule index.
     #[serde(default)]
     pub supplied_schedules: Vec<bool>,
+    /// Account-level calendar selection.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub calendar_names: Vec<String>,
+    /// Fingerprint of resolved calendar bindings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub calendar_hash: Option<u64>,
     /// Positions before start-of-day, for the open day and up to `max_back_value_days` before it.
     pub snapshots: Vec<(Date, Vec<Decimal>)>,
 }
@@ -76,6 +82,15 @@ impl Fnv {
 
     fn len(&mut self, len: usize) {
         self.bytes(&(len as u64).to_le_bytes());
+    }
+
+    fn sorted_names(&mut self, names: &[String]) {
+        let mut sorted = names.to_vec();
+        sorted.sort();
+        self.len(sorted.len());
+        for name in &sorted {
+            self.str(name);
+        }
     }
 
     fn option<T>(&mut self, value: Option<T>, encode: impl FnOnce(&mut Self, T)) {
@@ -131,6 +146,7 @@ impl Fnv {
             BusinessDayAdjustment::NextWorkingDay => 1,
             BusinessDayAdjustment::PreviousWorkingDay => 2,
             BusinessDayAdjustment::ClosestWorkingDay => 3,
+            BusinessDayAdjustment::NextWorkingDayThisMonthOrPrevious => 4,
         });
     }
 
@@ -234,6 +250,55 @@ pub(crate) fn terms_hash(acc: &AccountCore) -> u64 {
         h.decimal(value);
     }
     h.dated(acc.dated_properties(), Fnv::decimal);
+    let has_calendar_terms = acc.calendar_hash.is_some()
+        || !acc.calendar_names.is_empty()
+        || acc.schedules.iter().any(|s| !s.calendar_names.is_empty())
+        || rules.iter().any(|r| {
+            matches!(
+                r.body(),
+                Some(RuleBody::Schedule {
+                    definition,
+                    evaluated,
+                }) if !definition.calendar_names.is_empty()
+                    || evaluated
+                        .as_ref()
+                        .is_some_and(|s| !s.calendar_names.is_empty())
+            )
+        });
+    if has_calendar_terms {
+        h.str("cal-v1");
+        h.sorted_names(&acc.calendar_names);
+        h.len(acc.schedules.len());
+        for schedule in &acc.schedules {
+            h.sorted_names(&schedule.calendar_names);
+        }
+        h.len(rules.len());
+        for rule in rules {
+            if let Some(RuleBody::Schedule {
+                definition,
+                evaluated,
+            }) = rule.body()
+            {
+                h.byte(1);
+                h.sorted_names(&definition.calendar_names);
+                h.option(evaluated.as_ref(), |h, s| {
+                    h.sorted_names(&s.calendar_names);
+                });
+            } else {
+                h.byte(0);
+            }
+        }
+        h.option(acc.calendar_hash, |h, v| h.bytes(&v.to_le_bytes()));
+        if !acc.supplied_schedules.is_empty() {
+            h.byte(1);
+            h.len(acc.supplied_schedules.len());
+            for &b in &acc.supplied_schedules {
+                h.byte(u8::from(b));
+            }
+        } else {
+            h.byte(0);
+        }
+    }
     h.0.max(1)
 }
 
@@ -296,6 +361,8 @@ pub(crate) fn save(
         } else {
             Vec::new()
         },
+        calendar_names: acc.core.calendar_names.clone(),
+        calendar_hash: acc.core.calendar_hash,
         snapshots: acc.snapshots.clone(),
     })
 }

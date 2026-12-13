@@ -73,24 +73,18 @@ fn solve_from(
         .plan
         .instalment
         .ok_or_else(|| Error::UnsolvablePayment("account type has no instalment".into()))?;
-    let to = acc
-        .maturity()
-        .expect("an account with an instalment has a maturity");
-    let from_off = if from <= acc.core.start_date {
-        0
-    } else {
-        acc.core.offset(from)
-    };
+    let window = acc
+        .solve_window
+        .ok_or_else(|| Error::UnsolvablePayment("account type has no instalment".into()))?;
+    let maturity = window.maturity;
+    let to = window.cutoff;
+    let from_off = acc.core.checked_offset(from).unwrap_or(0);
+    let to_off = acc.core.checked_offset(to);
     if let Some(off) = acc.adjusted_last {
-        if off >= from_off {
+        if off >= from_off && to_off.is_some_and(|t| off <= t) {
             acc.adjusted_last = None;
         }
     }
-    let to_off = if to >= acc.core.start_date {
-        Some(acc.core.offset(to))
-    } else {
-        None
-    };
     let mut first_slot = None;
     let mut last_slot = None;
     let mut has_unfixed = false;
@@ -106,11 +100,19 @@ fn solve_from(
         }
     }
     let Some(payment) = first_slot else {
-        return unsolvable(format!(
-            "no instalment to solve on or after {from} and on or before the maturity {to} ({})",
-            p.dates[date_idx]
-        ));
+        return if to == maturity {
+            unsolvable(format!(
+                "no instalment to solve on or after {from} and on or before the maturity {maturity} ({})",
+                p.dates[date_idx]
+            ))
+        } else {
+            unsolvable(format!(
+                "no instalment to solve on or after {from} and on or before the cutoff {to} (maturity {maturity}, {})",
+                p.dates[date_idx]
+            ))
+        };
     };
+    let to_off = to_off.expect("cutoff >= start_date");
     let mut forecasts = 0;
     let mut run = |acc: &mut ForecastAccount| -> Result<Decimal, Error> {
         forecasts += 1;
@@ -138,8 +140,9 @@ fn solve_from(
     let root = brentq(
         &mut |x: f64| {
             // pydantic v1 converts the float via str(), so do the same
-            acc.apply_calculated_instalment_from(
+            acc.apply_calculated_instalment_range(
                 from_off,
+                to_off,
                 Decimal::from_str(&format!("{x}")).unwrap_or_default(),
                 false,
             );
@@ -163,17 +166,16 @@ fn solve_from(
     let rounded = Decimal::from_str(&format!("{root:.2}"))
         .map_err(|e| Error::UnsolvablePayment(e.to_string()))?;
     let (payment, mut balance) = smallest_repaying_cent(rounded, &mut |payment| {
-        acc.apply_calculated_instalment_from(from_off, payment, false);
+        acc.apply_calculated_instalment_range(from_off, to_off, payment, false);
         run(acc)
     })?;
-    acc.apply_calculated_instalment_from(from_off, payment, false);
+    acc.apply_calculated_instalment_range(from_off, to_off, payment, false);
 
     let mut last_payment = payment;
     if adjust_last_payment && !balance.is_zero() {
-        let to_off = to_off.expect("maturity >= start_date");
         let off = (from_off..=to_off)
             .rev()
-            .find(|&o| matches!(acc.instalments[o], Some(i) if !i.is_fixed))
+            .find(|&o| matches!(acc.instalments.get(o).copied().flatten(), Some(i) if !i.is_fixed))
             .ok_or_else(|| {
                 Error::UnsolvablePayment(
                     "no instalment on or before the solve date to adjust".into(),
@@ -201,12 +203,9 @@ fn solve_from(
             ));
         }
     }
-    let last_payment = to_off
-        .and_then(|to_off| {
-            (from_off..=to_off)
-                .rev()
-                .find_map(|o| acc.instalments[o].map(|i| i.amount))
-        })
+    let last_payment = (from_off..=to_off)
+        .rev()
+        .find_map(|o| acc.instalments.get(o).copied().flatten().map(|i| i.amount))
         .unwrap_or(last_payment);
     acc.reset();
     Ok(Solved {

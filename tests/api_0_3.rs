@@ -158,65 +158,86 @@ fn non_exhaustive_return_types_and_config_defaults() {
     assert_eq!(*amount, dec!(2.00));
 }
 
+fn std_calendar() -> Calendar {
+    let mut cal = Calendar::new("US", true);
+    cal.add("New Year's Day", d(2027, 1, 1));
+    cal
+}
+
 #[test]
-fn unsupported_business_day_adjustment_rejected_at_build() {
+fn unresolved_business_day_adjustment_rejected_and_resolved_accepted_at_build() {
     for adj in [
         BusinessDayAdjustment::NextWorkingDay,
         BusinessDayAdjustment::PreviousWorkingDay,
         BusinessDayAdjustment::ClosestWorkingDay,
+        BusinessDayAdjustment::NextWorkingDayThisMonthOrPrevious,
     ] {
         let mut p = simple_product();
         p.schedule_types[0].business_day_adjustment = adj;
-        let err = AccountTypeRuntime::new(p).unwrap_err();
+        let err = AccountTypeRuntime::new(p.clone()).unwrap_err();
         assert!(matches!(err, Error::InvalidProduct(_)));
         assert!(
-            err.message().contains("monthly") && err.message().contains("NoAdjustment"),
+            err.message().contains("monthly"),
             "unexpected error for {adj:?}: {}",
             err.message()
         );
+
+        let rt = AccountTypeRuntime::builder(p)
+            .calendar(std_calendar())
+            .build()
+            .unwrap();
+        assert_eq!(rt.default_calendar_names(), &["US".to_string()]);
     }
 }
 
 #[test]
-fn unsupported_business_day_adjustment_rejected_at_open_and_open_live() {
-    let rt = AccountTypeRuntime::new(simple_product()).unwrap();
-    let start = d(2027, 1, 1);
+fn unresolved_business_day_adjustment_rejected_and_resolved_accepted_at_open_and_open_live() {
+    let rt_no_cal = AccountTypeRuntime::new(simple_product()).unwrap();
+    let rt_with_cal = AccountTypeRuntime::builder(simple_product())
+        .calendar(std_calendar())
+        .build()
+        .unwrap();
+    let start = d(2027, 1, 4);
 
     for adj in [
         BusinessDayAdjustment::NextWorkingDay,
         BusinessDayAdjustment::PreviousWorkingDay,
         BusinessDayAdjustment::ClosestWorkingDay,
+        BusinessDayAdjustment::NextWorkingDayThisMonthOrPrevious,
     ] {
-        let mut bad_sched = Schedule::new(start, EndType::NoEnd, Frequency::Monthly, 1);
-        bad_sched.adjustment = adj;
+        let bad_sched = Schedule::new(start, EndType::NoEnd, Frequency::Monthly, 1)
+            .with_adjustment(adj)
+            .with_calendar("MISSING");
         let params = OpenParams::new(start)
             .with_property("fee", dec!(5))
             .with_schedule("monthly", bad_sched);
 
-        let err_open = rt.open(params.clone()).unwrap_err();
+        let err_open = rt_no_cal.open(params.clone()).unwrap_err();
         assert!(matches!(err_open, Error::InvalidParams(_)));
-        assert!(
-            err_open.message().contains("monthly") && err_open.message().contains("NoAdjustment"),
-            "unexpected open error for {adj:?}: {}",
-            err_open.message()
-        );
-        let err_live = rt.open_live(params).unwrap_err();
+        assert!(err_open.message().contains("monthly"));
+        let err_live = rt_no_cal.open_live(params).unwrap_err();
         assert!(matches!(err_live, Error::InvalidParams(_)));
-        assert!(
-            err_live.message().contains("monthly") && err_live.message().contains("NoAdjustment"),
-            "unexpected open_live error for {adj:?}: {}",
-            err_live.message()
-        );
+        assert!(err_live.message().contains("monthly"));
 
-        // Also reject via OpenParams::rules.
-        let mut bad_def = ScheduleType::new(
+        // Resolves cleanly when the runtime provides the default calendar.
+        let ok_sched =
+            Schedule::new(start, EndType::NoEnd, Frequency::Monthly, 1).with_adjustment(adj);
+        let ok_params = OpenParams::new(start)
+            .with_property("fee", dec!(5))
+            .with_schedule("monthly", ok_sched);
+        assert!(rt_with_cal.open(ok_params.clone()).is_ok());
+        assert!(rt_with_cal.open_live(ok_params).is_ok());
+
+        // Unknown rule calendar rejected via OpenParams::rules.
+        let bad_def = ScheduleType::new(
             "extra",
             Frequency::Monthly,
             EndType::NoEnd,
             "1",
             "account.start_date",
-        );
-        bad_def.business_day_adjustment = adj;
+        )
+        .with_adjustment(adj)
+        .with_calendar("MISSING");
         let rule = AccountRule {
             id: "r1".into(),
             effective_from: start,
@@ -231,43 +252,40 @@ fn unsupported_business_day_adjustment_rejected_at_open_and_open_live() {
             .with_property("fee", dec!(5))
             .with_rule(rule);
         assert!(matches!(
-            rt.open(rule_params.clone()),
+            rt_with_cal.open(rule_params.clone()),
             Err(Error::InvalidRule(_))
         ));
         assert!(matches!(
-            rt.open_live(rule_params),
+            rt_with_cal.open_live(rule_params),
             Err(Error::InvalidRule(_))
         ));
     }
 }
 
 #[test]
-fn unsupported_business_day_adjustment_rejected_at_load_state_reopen_and_rules() {
+fn unresolved_business_day_adjustment_rejected_at_load_state_reopen_and_rules() {
     let rt = AccountTypeRuntime::new(simple_product()).unwrap();
-    let start = d(2027, 1, 1);
+    let start = d(2027, 1, 4);
     let mut acc = rt
         .open_live(OpenParams::new(start).with_property("fee", dec!(5)))
         .unwrap();
 
-    // Reject on load_state when a stored schedule has a non-NoAdjustment adjustment.
+    // Reject on load_state when a stored schedule requires a calendar that is absent.
     let base_state = rt.save_state(&acc).unwrap();
     for adj in [
         BusinessDayAdjustment::NextWorkingDay,
         BusinessDayAdjustment::PreviousWorkingDay,
         BusinessDayAdjustment::ClosestWorkingDay,
+        BusinessDayAdjustment::NextWorkingDayThisMonthOrPrevious,
     ] {
         let mut bad_state = base_state.clone();
         bad_state.schedules[0].adjustment = adj;
         let err = rt.load_state(bad_state).unwrap_err();
         assert!(matches!(err, Error::InvalidParams(_)));
-        assert!(
-            err.message().contains("monthly") && err.message().contains("NoAdjustment"),
-            "unexpected load_state error for {adj:?}: {}",
-            err.message()
-        );
+        assert!(err.message().contains("monthly"));
     }
 
-    // Reject on reopen when a deserialised ForecastAccount carries a non-NoAdjustment schedule.
+    // Reject on reopen when a deserialised ForecastAccount carries an unresolvable adjustment.
     let forecast_acc = rt
         .open(OpenParams::new(start).with_property("fee", dec!(5)))
         .unwrap();
@@ -276,33 +294,25 @@ fn unsupported_business_day_adjustment_rejected_at_load_state_reopen_and_rules()
     let bad_acc: ForecastAccount = serde_json::from_value(acc_json).unwrap();
     let err = rt.reopen(bad_acc).unwrap_err();
     assert!(matches!(err, Error::InvalidParams(_)));
-    assert!(
-        err.message().contains("monthly") && err.message().contains("NoAdjustment"),
-        "unexpected reopen error: {}",
-        err.message()
-    );
+    assert!(err.message().contains("monthly"));
 
-    // Reject on reopen_live when a deserialised LiveAccount carries a non-NoAdjustment schedule.
+    // Reject on reopen_live when a deserialised LiveAccount carries an unresolvable adjustment.
     let mut live_json = serde_json::to_value(&acc).unwrap();
     live_json["schedules"][0]["adjustment"] = serde_json::json!("NextWorkingDay");
     let bad_live: LiveAccount = serde_json::from_value(live_json).unwrap();
     let err = rt.reopen_live(bad_live).unwrap_err();
     assert!(matches!(err, Error::InvalidParams(_)));
-    assert!(
-        err.message().contains("monthly") && err.message().contains("NoAdjustment"),
-        "unexpected reopen_live error: {}",
-        err.message()
-    );
+    assert!(err.message().contains("monthly"));
 
-    // Reject on apply_changes and check_rules for an account schedule rule.
-    let mut bad_def = ScheduleType::new(
+    // Reject on apply_changes and check_rules for an account schedule rule with no calendar.
+    let bad_def = ScheduleType::new(
         "monthly",
         Frequency::Monthly,
         EndType::NoEnd,
         "1",
         "account.start_date",
-    );
-    bad_def.business_day_adjustment = BusinessDayAdjustment::PreviousWorkingDay;
+    )
+    .with_adjustment(BusinessDayAdjustment::PreviousWorkingDay);
     let bad_rule = AccountRule {
         id: "sched-replace".into(),
         effective_from: d(2027, 2, 1),
@@ -318,14 +328,13 @@ fn unsupported_business_day_adjustment_rejected_at_load_state_reopen_and_rules()
         .unwrap_err();
     assert!(matches!(err, Error::InvalidRule(_)));
     assert!(err.message().contains("sched-replace"));
-    assert!(err.message().contains("NoAdjustment"));
     assert!(matches!(
         rt.check_rules(&[bad_rule]),
         Err(Error::InvalidRule(_))
     ));
 
     // Reject on load_state and check_rules when a stored rule's evaluated schedule has
-    // an unsupported adjustment even if definition has NoAdjustment.
+    // a mismatched adjustment even if definition has NoAdjustment.
     let mut bad_eval = Schedule::new(d(2027, 2, 1), EndType::NoEnd, Frequency::Monthly, 1);
     bad_eval.adjustment = BusinessDayAdjustment::ClosestWorkingDay;
     let tampered_rule = AccountRule {
@@ -353,7 +362,6 @@ fn unsupported_business_day_adjustment_rejected_at_load_state_reopen_and_rules()
     let err = rt.load_state(tampered_state).unwrap_err();
     assert!(matches!(err, Error::InvalidRule(_)));
     assert!(err.message().contains("sched-eval"));
-    assert!(err.message().contains("NoAdjustment"));
 }
 
 #[test]

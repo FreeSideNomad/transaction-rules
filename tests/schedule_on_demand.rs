@@ -35,11 +35,16 @@ fn schedules() -> Vec<Schedule> {
 #[test]
 fn is_due_on_agrees_with_get_all_dates() {
     let to = d(2028, 12, 31);
-    for mut s in schedules() {
-        let all: std::collections::HashSet<Date> = s.get_all_dates(to).into_iter().collect();
+    for s in schedules() {
+        let all: std::collections::HashSet<Date> =
+            s.get_all_dates(to).unwrap().into_iter().collect();
         let mut day = d(2024, 11, 1);
         while day <= to {
-            assert_eq!(s.is_due_on(day), all.contains(&day), "{s:?} on {day}");
+            assert_eq!(
+                s.is_due_on(day).unwrap(),
+                all.contains(&day),
+                "{s:?} on {day}"
+            );
             day = day.tomorrow().unwrap();
         }
     }
@@ -48,14 +53,14 @@ fn is_due_on_agrees_with_get_all_dates() {
 #[test]
 fn month_end_is_due_on_the_last_day_of_every_month_from_the_first_month_end() {
     let s = Schedule::new(d(2027, 2, 10), EndType::NoEnd, Frequency::MonthEnd, 1);
-    assert!(!s.is_due_on(d(2027, 2, 10)));
-    assert!(s.is_due_on(d(2027, 2, 28)));
-    assert!(s.is_due_on(d(2027, 3, 31)));
-    assert!(s.is_due_on(d(2027, 4, 30)));
-    assert!(!s.is_due_on(d(2027, 4, 29)));
+    assert!(!s.is_due_on(d(2027, 2, 10)).unwrap());
+    assert!(s.is_due_on(d(2027, 2, 28)).unwrap());
+    assert!(s.is_due_on(d(2027, 3, 31)).unwrap());
+    assert!(s.is_due_on(d(2027, 4, 30)).unwrap());
+    assert!(!s.is_due_on(d(2027, 4, 29)).unwrap());
     let nov = Schedule::new(d(2026, 11, 30), EndType::NoEnd, Frequency::MonthEnd, 1);
-    assert!(nov.is_due_on(d(2026, 11, 30)));
-    assert!(nov.is_due_on(d(2027, 1, 31)));
+    assert!(nov.is_due_on(d(2026, 11, 30)).unwrap());
+    assert!(nov.is_due_on(d(2027, 1, 31)).unwrap());
 }
 
 #[test]
@@ -107,9 +112,15 @@ fn zero_interval_schedules_are_due_only_on_their_first_date() {
         ),
     ];
     for (freq, start, first, later) in cases {
-        let mut s = Schedule::new(start, EndType::NoEnd, freq, 0);
-        assert_eq!(s.get_all_dates(d(2027, 12, 31)), vec![first]);
-        assert!(s.is_due_on(first), "{freq:?} should be due on {first}");
-        assert!(!s.is_due_on(later), "{freq:?} should not be due on {later}");
+        let s = Schedule::new(start, EndType::NoEnd, freq, 0);
+        assert_eq!(s.get_all_dates(d(2027, 12, 31)).unwrap(), vec![first]);
+        assert!(
+            s.is_due_on(first).unwrap(),
+            "{freq:?} should be due on {first}"
+        );
+        assert!(
+            !s.is_due_on(later).unwrap(),
+            "{freq:?} should not be due on {later}"
+        );
     }
 }

@@ -1,10 +1,11 @@
 //! Account terms supplied independently of the product.
 use crate::account::{AccountCore, evaluate_schedule};
+use crate::calendars::{bind_schedule, canonicalize_names, compute_calendar_hash};
 use crate::error::Error;
 use crate::expressions::AccountExpressions;
 use crate::model::{
-    AccountType, RateTier, ScheduleType, ScheduledTransaction, TriggeredTransaction,
-    check_business_day_adjustment, check_kinds, check_trigger_cycles, index_of,
+    AccountType, RateTier, ScheduleType, ScheduledTransaction, TriggeredTransaction, check_kinds,
+    check_trigger_cycles, index_of,
 };
 use crate::namespaces::AccountRateNamespace;
 use crate::plan::{Expr, Period, account_plan, evaluate_schedule_bodies, plan_with_rules};
@@ -273,6 +274,7 @@ pub(crate) fn apply_to_clone(
             rt,
             start_date: Some(start),
             check_evaluated: false,
+            calendar_names: &acc.calendar_names,
         },
         acc.rules_slice(),
         next.rules_slice(),
@@ -299,15 +301,20 @@ pub(crate) fn apply_to_clone(
     if earliest == start {
         let mut scratch = next.clone();
         scratch.positions.fill(Decimal::ZERO);
-        scratch.plan = plan_with_rules(rt, next.rules_slice(), false)?;
+        scratch.plan = plan_with_rules(rt, next.rules_slice(), &next.calendar_names, false)?;
         scratch.set_frame(start, None);
         for (i, schedule_type) in p.schedule_types.iter().enumerate() {
             if !next.supplied_schedules.get(i).copied().unwrap_or(false) {
                 next.schedules[i] = evaluate_schedule(schedule_type, rt.expressions(), &scratch)?;
             }
         }
+        next.bind_base_schedules(rt)?;
     }
     next.plan = account_plan(rt, &next)?;
+    if earliest == start {
+        next.check_start_adjustments(p)?;
+    }
+    next.calendar_hash = compute_calendar_hash(&next);
     Ok((next, earliest))
 }
 
@@ -334,6 +341,7 @@ pub(crate) struct CheckCtx<'a> {
     pub(crate) rt: &'a AccountTypeRuntime,
     pub(crate) start_date: Option<Date>,
     pub(crate) check_evaluated: bool,
+    pub(crate) calendar_names: &'a [String],
 }
 
 pub(crate) fn compile_account_expr(rt: &AccountTypeRuntime, src: &str) -> Result<Expr, Error> {
@@ -545,7 +553,29 @@ fn check_rule(c: &CheckCtx<'_>, rule: &AccountRule, groups: &RuleGroups<'_>) -> 
             definition,
             evaluated,
         } => {
-            check_business_day_adjustment(&definition.name, definition.business_day_adjustment)?;
+            let ctx_name = format!("schedule '{}'", definition.name);
+            let def_canon =
+                c.rt.calendars()
+                    .validate_and_canonicalize(&definition.calendar_names, &ctx_name)
+                    .map_err(Error::InvalidRule)?;
+            if definition.business_day_adjustment.requires_calendar() {
+                let effective = if !def_canon.is_empty() {
+                    &def_canon
+                } else if !c.calendar_names.is_empty() {
+                    c.calendar_names
+                } else {
+                    c.rt.calendars().defaults()
+                };
+                if effective.is_empty() {
+                    return Err(Error::InvalidRule(format!(
+                        "schedule '{}' uses {:?} but no calendar was selected and the runtime has no default calendar",
+                        definition.name, definition.business_day_adjustment
+                    )));
+                }
+                c.rt.calendars()
+                    .resolve_canonical(effective, &ctx_name)
+                    .map_err(Error::InvalidRule)?;
+            }
             if c.check_evaluated {
                 match evaluated {
                     None if rule.is_empty() => {}
@@ -555,13 +585,42 @@ fn check_rule(c: &CheckCtx<'_>, rule: &AccountRule, groups: &RuleGroups<'_>) -> 
                         ));
                     }
                     Some(schedule) => {
-                        check_business_day_adjustment(&definition.name, schedule.adjustment)?;
                         if schedule.interval < 1 {
                             return Err(Error::InvalidRule(format!(
                                 "schedule '{}' interval must be at least 1, got {}",
                                 definition.name, schedule.interval
                             )));
                         }
+                        if schedule.adjustment != definition.business_day_adjustment {
+                            return Err(Error::InvalidRule(format!(
+                                "schedule '{}' evaluated adjustment {:?} does not match definition {:?}",
+                                definition.name,
+                                schedule.adjustment,
+                                definition.business_day_adjustment
+                            )));
+                        }
+                        let eval_canon = if schedule.calendar_names.is_empty() {
+                            Vec::new()
+                        } else {
+                            let validated =
+                                c.rt.calendars()
+                                    .validate_and_canonicalize(&schedule.calendar_names, &ctx_name)
+                                    .map_err(Error::InvalidRule)?;
+                            canonicalize_names(&validated, &ctx_name).map_err(Error::InvalidRule)?
+                        };
+                        if eval_canon != def_canon {
+                            return Err(Error::InvalidRule(format!(
+                                "schedule '{}' evaluated calendars {:?} do not match definition {:?}",
+                                definition.name, schedule.calendar_names, definition.calendar_names
+                            )));
+                        }
+                        bind_schedule(
+                            c.rt.calendars(),
+                            c.calendar_names,
+                            &definition.name,
+                            schedule,
+                        )
+                        .map_err(Error::InvalidRule)?;
                     }
                 }
             }
@@ -852,6 +911,7 @@ mod tests {
             rt: &rt,
             start_date: Some(date(1)),
             check_evaluated: false,
+            calendar_names: &[],
         };
         let a = rate("a", 2, Some(3), RuleAction::Add, "bonus", dec!(100));
         let b = rate("b", 3, None, RuleAction::Add, "bonus", dec!(100));
@@ -905,6 +965,7 @@ mod tests {
             rt: &rt,
             start_date: Some(date(1)),
             check_evaluated: false,
+            calendar_names: &[],
         };
         let old = rate("old", 5, None, RuleAction::Replace, "interest", dec!(100));
         let error = check_attach(&ctx, &[], std::slice::from_ref(&old)).unwrap_err();

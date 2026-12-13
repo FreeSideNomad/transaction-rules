@@ -1,13 +1,13 @@
 //! Accounts: opening parameters, runtime state, derived schedules and instalments.
+use crate::calendars::{CalendarBinding, bind_schedule, compute_calendar_hash};
 use crate::error::Error;
 use crate::expressions::Expressions;
-use crate::model::{
-    AccountType, ScheduleType, Transaction, check_business_day_adjustment, index_of,
-};
+use crate::model::{AccountType, ScheduleType, Transaction, index_of};
 use crate::plan::{Plan, SchedRef, account_plan, evaluate_schedule_bodies, plan_with_rules};
 use crate::rules::{AccountRule, CheckCtx, DateValue, check_attach};
 use crate::runtime::AccountTypeRuntime;
 use crate::schedule::{Schedule, add_days, days_from, horizon};
+use business_calendar::CalendarIndex;
 use jiff::civil::Date;
 use rust_decimal::Decimal;
 use safe_expr::Value;
@@ -19,6 +19,12 @@ use std::ops::Deref;
 use std::sync::Arc;
 
 type DatedSlots<T> = Vec<Option<BTreeMap<Date, T>>>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SolveWindow {
+    pub(crate) maturity: Date,
+    pub(crate) cutoff: Date,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Instalment {
@@ -62,6 +68,8 @@ pub struct OpenParams {
     pub schedules: Vec<(String, Schedule)>,
     /// Rules to attach before evaluating schedules and opening the account.
     pub rules: Vec<AccountRule>,
+    /// Account-level calendar selection (joint intersection when multiple; empty = runtime default).
+    pub calendar_names: Vec<String>,
 }
 
 impl OpenParams {
@@ -98,6 +106,22 @@ impl OpenParams {
     /// Attach an account rule at open.
     pub fn with_rule(mut self, rule: AccountRule) -> Self {
         self.rules.push(rule);
+        self
+    }
+
+    /// Select a single account-level calendar (replaces any prior selection).
+    pub fn with_calendar(mut self, name: impl Into<String>) -> Self {
+        self.calendar_names = vec![name.into()];
+        self
+    }
+
+    /// Select account-level calendars for joint adjustment (replaces any prior selection).
+    pub fn with_calendars<I, S>(mut self, names: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.calendar_names = names.into_iter().map(Into::into).collect();
         self
     }
 }
@@ -137,6 +161,12 @@ pub struct AccountCore {
     /// Whether each schedule was supplied at open, by schedule index.
     #[serde(default)]
     pub(crate) supplied_schedules: Vec<bool>,
+    /// Account-level calendar selection (canonical sorted names; empty inherits runtime default).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) calendar_names: Vec<String>,
+    /// Stable deterministic fingerprint of resolved calendar bindings (`None` when unadjusted).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) calendar_hash: Option<u64>,
     /// Posted transactions, in posting order (all forecast postings, or untaken live postings).
     pub(crate) transactions: Vec<Transaction>,
     // ---- derived at open (not serialised; reopen or load to rebuild) ----
@@ -148,6 +178,8 @@ pub struct AccountCore {
     extensions: Extensions,
     #[serde(skip)]
     pub(crate) plan: Arc<Plan>,
+    #[serde(skip)]
+    pub(crate) schedule_calendars: Option<Arc<Vec<Option<Arc<CalendarBinding>>>>>,
 }
 
 /// An account used for forecasting and payment solving.
@@ -172,6 +204,8 @@ pub struct ForecastAccount {
     pub(crate) opened: bool,
     #[serde(skip)]
     pub(crate) due: Vec<Vec<bool>>,
+    #[serde(skip)]
+    pub(crate) solve_window: Option<SolveWindow>,
 }
 
 /// A live account kept open on one day at a time.
@@ -301,6 +335,24 @@ impl AccountCore {
         &self.schedules
     }
 
+    /// Account-level calendar selection (canonical sorted names; empty inherits runtime default).
+    pub fn calendar_names(&self) -> &[String] {
+        &self.calendar_names
+    }
+
+    #[inline]
+    pub(crate) fn calendar_binding(&self, i: usize) -> Option<&CalendarBinding> {
+        self.schedule_calendars
+            .as_deref()
+            .and_then(|v| v.get(i))
+            .and_then(|b| b.as_deref())
+    }
+
+    #[inline]
+    pub(crate) fn calendar_index(&self, i: usize) -> Option<&CalendarIndex> {
+        self.calendar_binding(i).map(|b| &b.index)
+    }
+
     /// Posted transactions, in posting order.
     pub fn transactions(&self) -> &[Transaction] {
         self.transactions_read.set(true);
@@ -401,6 +453,8 @@ impl AccountCore {
             rules: self.rules.clone(),
             schedules: self.schedules.clone(),
             supplied_schedules: Vec::new(),
+            calendar_names: self.calendar_names.clone(),
+            calendar_hash: self.calendar_hash,
             transactions: if self.transactions.is_empty() {
                 Vec::new()
             } else {
@@ -410,7 +464,89 @@ impl AccountCore {
             transactions_read: Cell::new(false),
             extensions: self.extensions.clone(),
             plan: self.plan.clone(),
+            schedule_calendars: self.schedule_calendars.clone(),
         }
+    }
+
+    pub(crate) fn bind_base_schedules(&mut self, rt: &AccountTypeRuntime) -> Result<(), Error> {
+        let p = rt.product();
+        let mut bindings = Vec::with_capacity(self.schedules.len());
+        let mut any = false;
+        for (st, s) in p.schedule_types.iter().zip(&self.schedules) {
+            let binding = bind_schedule(rt.calendars(), &self.calendar_names, &st.name, s)
+                .map_err(Error::InvalidParams)?;
+            if binding.is_some() {
+                any = true;
+            }
+            bindings.push(binding);
+        }
+        self.schedule_calendars = any.then(|| Arc::new(bindings));
+        Ok(())
+    }
+
+    pub(crate) fn check_start_adjustments(&self, p: &AccountType) -> Result<(), Error> {
+        for (i, st) in p.schedule_types.iter().enumerate() {
+            let base = &self.schedules[i];
+            let first = base.first_nominal();
+            if first >= self.start_date && base.nominal_is_due(first, None) {
+                if let Some(resolved) =
+                    self.plan
+                        .resolve_schedule(self, SchedRef::Product(i), first)
+                {
+                    if resolved.schedule.start_date == base.start_date
+                        && resolved.schedule.adjustment.requires_calendar()
+                    {
+                        if let Some(cal) = resolved.calendar_index() {
+                            let adj = cal
+                                .try_get_calculated_business_day(
+                                    first,
+                                    resolved.schedule.adjustment.into(),
+                                )
+                                .map_err(|e| resolved.schedule.arithmetic_error(first, e))?;
+                            if adj < self.start_date
+                                && !resolved.schedule.exclude_dates.contains(&adj)
+                            {
+                                return Err(Error::InvalidParams(format!(
+                                    "schedule '{}' first occurrence on {first} adjusts to {adj} before account start date {}",
+                                    st.name, self.start_date
+                                )));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(inst_sched) = self.plan.instalment_sched {
+            let base = &self.schedules[inst_sched];
+            if let Some((_, u)) = base.first_nominal_on_or_after(self.start_date) {
+                if u >= self.start_date && base.nominal_is_due(u, None) {
+                    if let Some(resolved) =
+                        self.plan
+                            .resolve_schedule(self, SchedRef::Product(inst_sched), u)
+                    {
+                        if resolved.schedule.adjustment.requires_calendar() {
+                            if let Some(cal) = resolved.calendar_index() {
+                                let adj = cal
+                                    .try_get_calculated_business_day(
+                                        u,
+                                        resolved.schedule.adjustment.into(),
+                                    )
+                                    .map_err(|e| resolved.schedule.arithmetic_error(u, e))?;
+                                if adj < self.start_date
+                                    && !resolved.schedule.exclude_dates.contains(&adj)
+                                {
+                                    return Err(Error::InvalidParams(format!(
+                                        "instalment schedule '{}' occurrence on {u} adjusts to {adj} before account start date {}",
+                                        p.schedule_types[inst_sched].name, self.start_date
+                                    )));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Check the parameters and evaluate the start-date schedules.
@@ -423,6 +559,10 @@ impl AccountCore {
         let start_date = params
             .start_date
             .ok_or_else(|| Error::InvalidParams("start_date is required".into()))?;
+        let calendar_names = rt
+            .calendars()
+            .validate_and_canonicalize(&params.calendar_names, "account")
+            .map_err(Error::InvalidParams)?;
         let mut properties = vec![Decimal::ZERO; p.properties.len()];
         let mut dated_properties = vec![None; p.properties.len()];
         let mut set = vec![false; p.properties.len()];
@@ -473,6 +613,7 @@ impl AccountCore {
                     rt,
                     start_date: Some(start_date),
                     check_evaluated: false,
+                    calendar_names: &calendar_names,
                 },
                 &[],
                 &params.rules,
@@ -480,9 +621,11 @@ impl AccountCore {
         }
         for (name, given) in &params.schedules {
             p.schedule_type(name)?;
-            check_business_day_adjustment(name, given.adjustment)?;
+            check_interval(name, given.interval)?;
+            bind_schedule(rt.calendars(), &calendar_names, name, given)
+                .map_err(Error::InvalidParams)?;
         }
-        let plan = plan_with_rules(rt, &params.rules, false)?;
+        let plan = plan_with_rules(rt, &params.rules, &calendar_names, false)?;
         let mut core = AccountCore {
             product: p.name.clone(),
             product_shape: Some(rt.shape_hash),
@@ -501,6 +644,8 @@ impl AccountCore {
             rules: (!params.rules.is_empty()).then(|| Arc::new(params.rules)),
             schedules: Vec::new(),
             supplied_schedules: Vec::new(),
+            calendar_names,
+            calendar_hash: None,
             transactions: Vec::new(),
             frame: Cell::new(Frame {
                 value_date: start_date,
@@ -509,6 +654,7 @@ impl AccountCore {
             transactions_read: Cell::new(false),
             extensions: Extensions::default(),
             plan,
+            schedule_calendars: None,
         };
 
         // schedules: expressions evaluated with value_date = account start
@@ -528,8 +674,11 @@ impl AccountCore {
                 };
             core.schedules.push(schedule);
         }
+        core.bind_base_schedules(rt)?;
         evaluate_schedule_bodies(rt, &mut core, &[])?;
         core.plan = account_plan(rt, &core)?;
+        core.check_start_adjustments(p)?;
+        core.calendar_hash = compute_calendar_hash(&core);
         Ok(core)
     }
 
@@ -603,13 +752,16 @@ impl AccountCore {
         Ok(&self.schedules[p.schedule_type(name)?])
     }
 
-    fn resolved_due_flags(&self, schedule: SchedRef, days: usize) -> Vec<bool> {
-        (0..days)
-            .map(|offset| {
-                add_days(self.start_date, offset as i64)
-                    .is_some_and(|day| self.plan.is_due_forecast(self, schedule, day))
-            })
-            .collect()
+    fn resolved_due_flags(&self, schedule: SchedRef, days: usize) -> Result<Vec<bool>, Error> {
+        let mut flags = Vec::with_capacity(days);
+        for offset in 0..days {
+            let due = match add_days(self.start_date, offset as i64) {
+                Some(day) => self.plan.is_due_forecast(self, schedule, day)?,
+                None => false,
+            };
+            flags.push(due);
+        }
+        Ok(flags)
     }
 
     /// Value-dated property on `d`, or the scalar value for a plain property.
@@ -636,6 +788,11 @@ impl AccountCore {
     }
 
     #[inline]
+    pub(crate) fn checked_offset(&self, d: Date) -> Option<usize> {
+        usize::try_from(days_from(self.start_date, d)).ok()
+    }
+
+    #[inline]
     pub(crate) fn offset(&self, d: Date) -> usize {
         days_from(self.start_date, d) as usize
     }
@@ -649,6 +806,7 @@ impl ForecastAccount {
             adjusted_last: None,
             opened: false,
             due: Vec::new(),
+            solve_window: None,
         }
     }
 
@@ -701,17 +859,19 @@ impl ForecastAccount {
         self.due = if self.core.plan.has_account_terms {
             let mut flags = vec![Vec::new(); self.core.plan.due_index.len()];
             for (&schedule, &index) in &self.core.plan.due_index {
-                flags[index] = self.core.resolved_due_flags(schedule, days);
+                flags[index] = self.core.resolved_due_flags(schedule, days)?;
             }
             flags
         } else {
             self.core
                 .schedules
-                .iter_mut()
-                .map(|s| s.due_flags(start_date, days))
-                .collect()
+                .iter()
+                .enumerate()
+                .map(|(i, s)| s.due_flags_with(start_date, days, self.core.calendar_index(i)))
+                .collect::<Result<Vec<_>, _>>()?
         };
         let mut instalments = vec![None; days];
+        let mut solve_window = None;
         if let Some(i) = &p.instalment {
             let sched = self
                 .core
@@ -737,6 +897,23 @@ impl ForecastAccount {
                     );
                 }
             }
+            let last_horizon = add_days(self.core.start_date, days as i64 - 1).unwrap_or(Date::MAX);
+            let maturity = self
+                .maturity()
+                .expect("an account with an instalment has a maturity");
+            if maturity < self.core.start_date || maturity > last_horizon {
+                return Err(Error::InvalidParams(format!(
+                    "{} {maturity} must be between the start date {} and the account horizon {last_horizon}",
+                    i.solve_for_date, self.core.start_date
+                )));
+            }
+            let cutoff = compute_payment_cutoff(&self.core, sched, maturity)?;
+            if cutoff > last_horizon {
+                return Err(Error::InvalidParams(format!(
+                    "adjusted instalment date {cutoff} exceeds the account horizon {last_horizon}"
+                )));
+            }
+            solve_window = Some(SolveWindow { maturity, cutoff });
         }
         self.instalments = instalments;
         if self
@@ -745,15 +922,7 @@ impl ForecastAccount {
         {
             self.adjusted_last = None;
         }
-        if let (Some(solve), Some(i)) = (self.maturity(), &p.instalment) {
-            let last = add_days(self.core.start_date, days as i64 - 1).unwrap_or(Date::MAX);
-            if solve < self.core.start_date || solve > last {
-                return Err(Error::InvalidParams(format!(
-                    "{} {solve} must be between the start date {} and the account horizon {last}",
-                    i.solve_for_date, self.core.start_date
-                )));
-            }
-        }
+        self.solve_window = solve_window;
         self.opened = true;
         Ok(())
     }
@@ -775,11 +944,38 @@ impl ForecastAccount {
         }
     }
 
+    /// Set the amount of every calculated (not fixed) instalment in `from_off..=to_off`.
+    pub(crate) fn apply_calculated_instalment_range(
+        &mut self,
+        from_off: usize,
+        to_off: usize,
+        amount: Decimal,
+        skip_adjusted: bool,
+    ) {
+        let adjusted = skip_adjusted.then_some(self.adjusted_last).flatten();
+        for (off, slot) in self
+            .instalments
+            .iter_mut()
+            .enumerate()
+            .take(to_off.saturating_add(1))
+            .skip(from_off)
+        {
+            if let Some(i) = slot {
+                if !i.is_fixed && adjusted != Some(off) {
+                    i.amount = amount;
+                }
+            }
+        }
+    }
+
     pub(crate) fn fix_instalment(&mut self, date: Date, amount: Decimal) -> Result<(), Error> {
+        let off = self
+            .core
+            .checked_offset(date)
+            .ok_or_else(|| Error::InvalidParams(format!("no instalment slot on {date}")))?;
         let slot = self.instalment_slot_mut(date)?;
         slot.amount = amount;
         slot.is_fixed = true;
-        let off = self.core.offset(date);
         if self.adjusted_last == Some(off) {
             self.adjusted_last = None;
         }
@@ -793,8 +989,7 @@ impl ForecastAccount {
     }
 
     fn instalment_slot_mut(&mut self, date: Date) -> Result<&mut Instalment, Error> {
-        if date >= self.core.start_date {
-            let off = self.core.offset(date);
+        if let Some(off) = self.core.checked_offset(date) {
             if let Some(Some(slot)) = self.instalments.get_mut(off) {
                 return Ok(slot);
             }
@@ -818,8 +1013,9 @@ impl ForecastAccount {
             .collect()
     }
 
-    /// The instalment's maturity: the latest value of its solve date (R7.1).
-    pub(crate) fn maturity(&self) -> Option<Date> {
+    /// The instalment's contractual maturity: the latest value of its solve date, or `None` if
+    /// the product has no instalment or the account has not been opened/reopened.
+    pub fn maturity(&self) -> Option<Date> {
         let (_, _, _, date) = self.core.plan.instalment?;
         Some(self.core.date_at(date, Date::MAX))
     }
@@ -840,7 +1036,7 @@ impl ForecastAccount {
         } else {
             uncached = self
                 .core
-                .resolved_due_flags(schedule, horizon_days(self.core.start_date)?);
+                .resolved_due_flags(schedule, horizon_days(self.core.start_date)?)?;
             &uncached
         };
         Ok(flags
@@ -905,6 +1101,8 @@ impl LiveAccount {
                 rules: (!s.rules.is_empty()).then(|| Arc::new(s.rules)),
                 schedules: s.schedules,
                 supplied_schedules: s.supplied_schedules,
+                calendar_names: s.calendar_names,
+                calendar_hash: s.calendar_hash,
                 transactions: Vec::new(),
                 frame: Cell::new(Frame {
                     value_date: s.open_day,
@@ -913,6 +1111,7 @@ impl LiveAccount {
                 transactions_read: Cell::new(false),
                 extensions: Extensions::default(),
                 plan,
+                schedule_calendars: None,
             },
             open_day: s.open_day,
             next_sequence: s.next_sequence,
@@ -989,12 +1188,12 @@ pub(crate) fn evaluate_schedule_with(
     s: &ScheduleType,
     eval: impl Fn(&str) -> Result<Value, Error>,
 ) -> Result<Schedule, Error> {
-    check_business_day_adjustment(&s.name, s.business_day_adjustment)?;
     let start = eval(&s.start_date_expression)?.as_date()?;
     let interval = eval(&s.interval_expression)?.as_int()?;
     check_interval(&s.name, interval)?;
     let mut sched = Schedule::new(start, s.end_type, s.frequency, interval);
     sched.adjustment = s.business_day_adjustment;
+    sched.calendar_names = s.calendar_names.clone();
     if let Some(e) = &s.end_date_expression {
         sched.end_date = Some(eval(e)?.as_date()?);
     }
@@ -1002,6 +1201,59 @@ pub(crate) fn evaluate_schedule_with(
         sched.number_of_repeats = eval(e)?.as_int()?;
     }
     Ok(sched)
+}
+
+fn compute_payment_cutoff(acc: &AccountCore, sched: usize, maturity: Date) -> Result<Date, Error> {
+    let mut cutoff = maturity;
+    let mut seen_fps: Vec<u64> = Vec::new();
+    let mut cals: Vec<&CalendarIndex> = Vec::new();
+
+    fn push_cal<'a>(
+        seen_fps: &mut Vec<u64>,
+        cals: &mut Vec<&'a CalendarIndex>,
+        binding: Option<&'a CalendarBinding>,
+    ) {
+        if let Some(b) = binding {
+            if !seen_fps.contains(&b.index.fingerprint()) {
+                seen_fps.push(b.index.fingerprint());
+                cals.push(&b.index);
+            }
+        }
+    }
+
+    push_cal(&mut seen_fps, &mut cals, acc.calendar_binding(sched));
+    if acc.plan.has_account_terms {
+        for v in &acc.plan.schedule_overrides[sched] {
+            if let Some(bound) = &v.value {
+                push_cal(&mut seen_fps, &mut cals, bound.calendar.as_deref());
+            }
+        }
+        for (_, bound) in &acc.plan.schedule_segments[sched] {
+            push_cal(&mut seen_fps, &mut cals, bound.calendar.as_deref());
+        }
+    }
+
+    for cal in cals {
+        let Some(cand) = cal.next_after(maturity) else {
+            continue;
+        };
+        if cand <= cutoff {
+            continue;
+        }
+        if let Some(resolved) = acc
+            .plan
+            .resolve_schedule(acc, SchedRef::Product(sched), cand)
+        {
+            if resolved.schedule.recurring_due_with_nominal_limit(
+                cand,
+                resolved.calendar_index(),
+                maturity,
+            )? {
+                cutoff = cutoff.max(cand);
+            }
+        }
+    }
+    Ok(cutoff)
 }
 
 pub(crate) fn expr_id(b: &Expressions, src: &str) -> Result<usize, Error> {
