@@ -527,8 +527,7 @@ impl AccountTypeRuntime {
         Ok(acc)
     }
 
-    /// Make a directly deserialised [`LiveAccount`] (including a 0.2 directly serialised live
-    /// `Account` JSON) usable again by rebuilding its runtime plan and terms hash. Prefer
+    /// Rebuild the runtime plan and terms hash of a directly deserialised [`LiveAccount`]. Prefer
     /// [`save_state`](Self::save_state) and [`load_state`](Self::load_state) for new persistence.
     ///
     /// # Errors

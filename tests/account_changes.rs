@@ -674,7 +674,7 @@ fn a_product_that_removes_a_targeted_rule_fails_to_load_the_account() {
     assert!(matches!(err, Error::InvalidRule(_)));
     assert_eq!(err.message(), expected);
     let stored_account = serde_json::from_str(&serde_json::to_string(&acc).unwrap()).unwrap();
-    let err = changed.reopen(stored_account).unwrap_err();
+    let err = changed.reopen_live(stored_account).unwrap_err();
     assert!(matches!(err, Error::InvalidRule(_)));
     assert_eq!(err.message(), expected);
 }

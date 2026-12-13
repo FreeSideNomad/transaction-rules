@@ -689,7 +689,6 @@ pub struct Pending {
     /// The product's [`shape_hash`](crate::AccountType::shape_hash) when the figures were computed.
     pub product_shape: u64,
     /// Hash of the account's start date, dates, schedules, rules, dated terms and properties.
-    #[serde(default)]
     pub terms_hash: u64,
     /// The account's positions when the figures were computed.
     pub base_positions: Vec<Decimal>,

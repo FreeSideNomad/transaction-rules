@@ -280,24 +280,6 @@ pub(crate) fn apply_to_clone(
         next.rules_slice(),
     )?;
     evaluate_schedule_bodies(rt, &mut next, acc.rules_slice())?;
-    let rebuilds_schedules = earliest == start || next.dated_dates().iter().any(Option::is_some);
-    if rebuilds_schedules && acc.supplied_schedules.is_empty() && !p.schedule_types.is_empty() {
-        // v0.2.0 JSON did not record `supplied_schedules`; infer custom start-date schedules
-        // against the pre-batch account before re-evaluating or building later segments.
-        let mut orig = acc.clone();
-        orig.positions.fill(Decimal::ZERO);
-        orig.set_frame(start, None);
-        for (i, schedule_type) in p.schedule_types.iter().enumerate() {
-            let derived = evaluate_schedule(schedule_type, rt.expressions(), &orig);
-            if derived.as_ref().ok() != acc.schedules.get(i) {
-                if next.supplied_schedules.is_empty() {
-                    next.supplied_schedules
-                        .resize(p.schedule_types.len(), false);
-                }
-                next.supplied_schedules[i] = true;
-            }
-        }
-    }
     if earliest == start {
         let mut scratch = next.clone();
         scratch.positions.fill(Decimal::ZERO);

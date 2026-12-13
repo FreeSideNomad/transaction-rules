@@ -35,15 +35,12 @@ pub struct AccountState {
     /// Date values.
     pub dates: Vec<Date>,
     /// Value-dated date series, by date index.
-    #[serde(default)]
     pub dated_dates: Vec<Option<BTreeMap<Date, Date>>>,
     /// Account rule versions, in attach order.
-    #[serde(default)]
     pub rules: Vec<AccountRule>,
     /// Schedule definitions.
     pub schedules: Vec<Schedule>,
     /// Whether each schedule was supplied at open, by schedule index.
-    #[serde(default)]
     pub supplied_schedules: Vec<bool>,
     /// Account-level calendar selection.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

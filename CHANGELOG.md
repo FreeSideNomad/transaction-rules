@@ -24,7 +24,7 @@ Account-level rules, value-dated account dates, atomic change batches, instalmen
   `payment_cutoff` extend instalment solving when a maturity payment shifts onto a later business
   day (rejecting opening occurrences shifting before `start_date` and shifted cutoffs past the
   50-year horizon). `AccountState` persists optional `calendar_names` and `calendar_hash` (`None`
-  when unadjusted; `shape_hash` unchanged for 0.2 compatibility), `reopen` / `load_state` verify
+  when unadjusted), `reopen` / `load_state` verify
   calendar bindings, and `Pending.terms_hash` tracks resolved calendar bindings
   (`PendingStaleReason::TermsChanged` on incompatible calendar rule changes).
 
@@ -77,19 +77,16 @@ Account-level rules, value-dated account dates, atomic change batches, instalmen
   checked on direct `reopen`/`reopen_live`, scheduled `Op::Set` (`TransactionType::set`)
   execution when evaluating to zero, and `OpenParams` duplicate property normalisation &
   schedule-name validation).
-- Legacy 0.2 migration: `reopen` migrates v0.2 solver-adjusted `is_fixed: true` + `adjusted_last`
-  slots to unfixed adjusted slots, and `apply_changes` infers pre-existing custom schedules when
-  a migrated 0.2 account lacks `supplied_schedules`.
 - Clean constructors and `Default` on configuration/input types: `OpenParams::new` with
   `with_property`, `with_date`, `with_schedule` and `with_rule`, `TransactionType::new`, and
   `Default` for `ScheduleType`.
-- Compatibility: a 0.2 `AccountState` loads into `LiveAccount` via `load_state` with no rules; a
-  0.2-serialised forecast `Account` deserialises into `ForecastAccount` and reopens via `reopen`; a
-  0.2 directly serialised live `Account` deserialises into `LiveAccount` and reopens via
-  `reopen_live`; a 0.2 `Pending` deserialises with `terms_hash = 0` and is refused once by `roll`.
 
 Breaking:
 
+- The 0.3 persistence format is a breaking change. Transaction-rules 0.2.0 account snapshots,
+  compact account state, and pending day-ends are unsupported. Direct account snapshots require
+  a product shape hash. Compact state records supplied schedules explicitly, and pending day-ends
+  require a terms hash.
 - `Error` is now a crate-owned `#[non_exhaustive]` enum (`Display`, `std::error::Error`,
   `From<safe_expr::Error>`, `Error::message`) replacing `pub use safe_expr::Error`, with variants
   `Formula(safe_expr::Error)`, `InvalidProduct(String)`, `InvalidParams(String)`,

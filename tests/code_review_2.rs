@@ -191,46 +191,7 @@ fn b3_retired_frozen_schedule_fails_replay_atomically_across_compatible_upgrade(
 }
 
 #[test]
-fn b4_legacy_v02_adjusted_last_and_supplied_schedule_migrate_cleanly() {
-    let adjusted_02_json = r#"{
-      "product": "loan",
-      "start_date": "2027-01-01",
-      "positions": ["0"],
-      "properties": ["100.01"],
-      "dated_properties": [null],
-      "dates": ["2027-01-04"],
-      "schedules": [
-        {
-          "start_date": "2027-01-01",
-          "end_type": "EndDate",
-          "frequency": "Daily",
-          "interval": 1,
-          "adjustment": "NoAdjustment",
-          "end_date": "2027-01-01",
-          "number_of_repeats": 0,
-          "include_dates": [],
-          "exclude_dates": []
-        },
-        {
-          "start_date": "2027-01-02",
-          "end_type": "EndDate",
-          "frequency": "Daily",
-          "interval": 1,
-          "adjustment": "NoAdjustment",
-          "end_date": "2027-01-04",
-          "number_of_repeats": 0,
-          "include_dates": [],
-          "exclude_dates": []
-        }
-      ],
-      "transactions": [],
-      "instalments": [[1, "33.34", false], [2, "33.34", false], [3, "33.33", true]],
-      "adjusted_last": 3,
-      "open_day": null,
-      "next_sequence": 0,
-      "snapshots": []
-    }"#;
-
+fn persisted_fixed_instalments_and_supplied_schedules_keep_their_meaning() {
     let mut p = AccountType::new("loan");
     p.add_position_type("principal");
     p.add_date_type("maturity");
@@ -264,26 +225,11 @@ fn b4_legacy_v02_adjusted_last_and_supplied_schedule_migrate_cleanly() {
     });
     let rt = AccountTypeRuntime::new(p).unwrap();
 
-    let mut legacy = rt
-        .reopen(serde_json::from_str(adjusted_02_json).unwrap())
-        .unwrap();
     let batch = [AccountChange::Property {
         name: "draw".into(),
         from: day(1),
         value: dec!(120),
     }];
-    let solved = rt
-        .apply_changes(&mut legacy, &batch, &[])
-        .unwrap()
-        .solved
-        .unwrap();
-    assert_eq!(solved.payment, dec!(40));
-    assert_eq!(
-        rt.instalments(&legacy),
-        vec![(day(2), dec!(40)), (day(3), dec!(40)), (day(4), dec!(40))]
-    );
-
-    // A native 0.3 explicit user-fixed final slot IS preserved across reopen and re-solve.
     let mut native = rt
         .open(
             OpenParams::new(day(1))
@@ -301,33 +247,6 @@ fn b4_legacy_v02_adjusted_last_and_supplied_schedule_migrate_cleanly() {
         vec![(day(2), dec!(50)), (day(3), dec!(50)), (day(4), dec!(20))]
     );
 
-    // B4b: v0.2.0 AccountState without `supplied_schedules` preserves custom schedule across later Date change.
-    let supplied_02_json = r#"{
-      "product": "supplied",
-      "version": 0,
-      "shape": 3228061108409771688,
-      "start_date": "2027-01-01",
-      "open_day": "2027-01-01",
-      "next_sequence": 0,
-      "positions": ["0"],
-      "properties": [],
-      "dated_properties": [],
-      "dates": ["2027-01-07"],
-      "schedules": [
-        {
-          "start_date": "2027-01-01",
-          "end_type": "NoEnd",
-          "frequency": "Daily",
-          "interval": 2,
-          "adjustment": "NoAdjustment",
-          "end_date": null,
-          "number_of_repeats": 0,
-          "include_dates": [],
-          "exclude_dates": []
-        }
-      ],
-      "snapshots": [["2027-01-01", ["0"]]]
-    }"#;
     let mut sp = AccountType::new("supplied");
     sp.add_position_type("balance");
     sp.add_date_type("review");
@@ -341,10 +260,21 @@ fn b4_legacy_v02_adjusted_last_and_supplied_schedule_migrate_cleanly() {
     ));
     sp.add_scheduled_transaction("award", "cadence", Timing::EndOfDay, "bonus", "10");
     let srt = AccountTypeRuntime::new(sp).unwrap();
-    let mut s_legacy = srt
-        .load_state(serde_json::from_str(supplied_02_json).unwrap())
+    let opened = srt
+        .open_live(
+            OpenParams::new(day(1))
+                .with_date("review", day(7))
+                .with_schedule(
+                    "cadence",
+                    Schedule::new(day(1), EndType::NoEnd, Frequency::Daily, 2),
+                ),
+        )
         .unwrap();
-    let mut s_start = s_legacy.clone();
+    let state = srt.save_state(&opened).unwrap();
+    let mut restored = srt
+        .load_state(serde_json::from_value(serde_json::to_value(state).unwrap()).unwrap())
+        .unwrap();
+    let mut s_start = restored.clone();
     srt.apply_changes(
         &mut s_start,
         &[AccountChange::Attach(rule(
@@ -365,7 +295,7 @@ fn b4_legacy_v02_adjusted_last_and_supplied_schedule_migrate_cleanly() {
     .unwrap();
     assert_eq!(srt.schedule(&s_start, "cadence").unwrap().interval, 2);
     srt.apply_changes(
-        &mut s_legacy,
+        &mut restored,
         &[AccountChange::Date {
             name: "review".into(),
             from: day(2),
@@ -374,8 +304,8 @@ fn b4_legacy_v02_adjusted_last_and_supplied_schedule_migrate_cleanly() {
         &[],
     )
     .unwrap();
-    srt.advance(&mut s_legacy, day(5)).unwrap();
-    assert_eq!(srt.position(&s_legacy, "balance").unwrap(), dec!(20));
+    srt.advance(&mut restored, day(5)).unwrap();
+    assert_eq!(srt.position(&restored, "balance").unwrap(), dec!(20));
 }
 
 #[test]

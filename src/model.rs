@@ -453,7 +453,7 @@ pub struct AccountType {
     /// Product version, saved in every [`AccountState`](crate::AccountState).
     #[serde(default)]
     pub version: u32,
-    /// Earlier versions whose saved states this version loads.
+    /// Earlier product versions whose states this version loads within the current persistence format.
     #[serde(default)]
     pub compatible_versions: Vec<u32>,
     /// How far before the open day `post_back_valued` may go, in days.

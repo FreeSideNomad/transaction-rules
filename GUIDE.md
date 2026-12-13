@@ -591,27 +591,26 @@ compiled lookups) is not saved, so a loaded forecast account must go through
 [`reopen`](crate::AccountTypeRuntime::reopen) before it is forecast or solved. For live accounts,
 prefer [`save_state`](crate::AccountTypeRuntime::save_state) and
 [`load_state`](crate::AccountTypeRuntime::load_state); a directly deserialised
-[`LiveAccount`](crate::LiveAccount) (including a 0.2 live `Account` JSON) can be restored with
+[`LiveAccount`](crate::LiveAccount) can be restored with
 [`reopen_live`](crate::AccountTypeRuntime::reopen_live). Accounts use serde `flatten`, so 0.3
 supports self-describing formats such as JSON (not non-self-describing binary formats such as
-`bincode`); always deserialise into the matching type, as reading a serialised `LiveAccount` as a
-`ForecastAccount` drops its live state. Per-account objects
+`bincode`). Deserialise each snapshot into its matching account type. Per-account objects
 ([`ForecastAccount::insert_extension`](crate::ForecastAccount::insert_extension) /
 [`LiveAccount::insert_extension`](crate::LiveAccount::insert_extension)) are not saved either;
 attach them again after loading.
 
-An account records the name, product shape (`product_shape`, present on 0.3 accounts) and runtime
+An account records the name, product shape (`product_shape`) and runtime
 id of the runtime that opened or reopened it, plus its resolved calendar selection and
 [`AccountState::calendar_hash`](crate::AccountState) when any schedule uses calendars (`None` when
-unadjusted, keeping `shape_hash` and unadjusted state sizes unchanged). Every runtime method
+unadjusted). Every runtime method
 (including `take_postings`, `position`, `schedule`, `is_schedule_due`, `evaluate` and
 `resolved_on`, which returns `Result<Resolved, Error>`) rejects an account from another product or
 runtime, and `reopen` / `reopen_live` / `load_state` rejects one whose product changed shape
-(names, kinds, order, or field counts; 0.2 JSON without `product_shape` still checks counts) or
+(names, kinds, order, or field counts) or
 whose resolved calendar bindings differ from the runtime's registered calendars.
 
 For compatible product upgrades on live accounts (`version` and `compatible_versions`), `load_state`
-loads saved states from older listed versions and re-validates attached rules against the new
+loads 0.3-format states from listed product versions and re-validates attached rules against the new
 product. If a compatible upgrade retired a frozen scheduled slot, replaying history over that day
 refuses atomically with `Error::AccountMismatch` so stored frozen postings are never silently dropped.
 [`valuation_difference`](crate::valuation_difference) compares two transaction lists by
@@ -1254,7 +1253,5 @@ financial-product examples using these features. Key changes when upgrading from
 * **Structured errors & hardened results:** `Error` replaces `safe_expr::Error`; `take_postings`,
   `resolved_on` and `valuation_difference` return `Result<_, Error>`; `Pending`, `Applied`,
   `Resolved`, `TransactionDifference` and `Source` are `#[non_exhaustive]`.
-* **Compatibility:** 0.2 `AccountState` loads via `load_state`; 0.2 forecast and live `Account` JSON
-  deserialise into `ForecastAccount` / `LiveAccount` and reopen via `reopen` / `reopen_live`
-  (migrating v0.2 `adjusted_last` slots and inferring supplied schedules); 0.2 `Pending` is refused
-  once by `roll`.
+* **Persistence break:** Transaction-rules 0.3 rejects 0.2.0 account snapshots, compact state,
+  and pending day-ends. Open accounts and compute new pending day-ends with 0.3.

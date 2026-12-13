@@ -136,9 +136,8 @@ impl OpenParams {
 pub struct AccountCore {
     /// Name of the product that opened the account.
     product: String,
-    /// Product shape hash when opened or last reopened (`None` in v0.2 JSON).
-    #[serde(default)]
-    pub(crate) product_shape: Option<u64>,
+    /// Shape hash of the product that opened the account.
+    pub(crate) product_shape: u64,
     /// Start date.
     pub(crate) start_date: Date,
     /// Position balances, in [`AccountType::positions`] order.
@@ -151,15 +150,14 @@ pub struct AccountCore {
     /// Date values in effect on the start date, in [`AccountType::dates`] order.
     pub(crate) dates: Vec<Date>,
     /// Value-dated date series, by date index.
-    #[serde(default, with = "opt_arc_vec")]
+    #[serde(with = "opt_arc_vec")]
     pub(crate) dated_dates: Option<Arc<DatedSlots<Date>>>,
     /// Account rule versions, in attach order.
-    #[serde(default, with = "opt_arc_vec")]
+    #[serde(with = "opt_arc_vec")]
     pub(crate) rules: Option<Arc<Vec<AccountRule>>>,
     /// Schedules in effect on the start date, in [`AccountType::schedule_types`] order.
     pub(crate) schedules: Vec<Schedule>,
     /// Whether each schedule was supplied at open, by schedule index.
-    #[serde(default)]
     pub(crate) supplied_schedules: Vec<bool>,
     /// Account-level calendar selection (canonical sorted names; empty inherits runtime default).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -194,9 +192,9 @@ pub struct ForecastAccount {
     #[serde(flatten)]
     pub(crate) core: AccountCore,
     /// Instalment amounts, by day offset from the start date.
-    #[serde(default, with = "sparse_instalments")]
+    #[serde(with = "sparse_instalments")]
     pub(crate) instalments: Vec<Option<Instalment>>,
-    /// Offset of a last instalment fixed by `calculate_payment(.., adjust_last_payment = true)`.
+    /// Offset of the instalment last adjusted by `calculate_payment(.., adjust_last_payment = true)`.
     #[serde(default)]
     pub(crate) adjusted_last: Option<usize>,
     // ---- derived at open (not serialised; reopen an account to rebuild) ----
@@ -215,7 +213,7 @@ pub struct ForecastAccount {
 /// [`AccountCore`] for read-only getters and shared runtime operations. Prefer
 /// [`AccountTypeRuntime::save_state`](crate::AccountTypeRuntime::save_state) and
 /// [`AccountTypeRuntime::load_state`](crate::AccountTypeRuntime::load_state) for persistence; a
-/// directly deserialised `LiveAccount` (including a 0.2 live `Account` JSON) must be passed to
+/// directly deserialised `LiveAccount` must be passed to
 /// [`AccountTypeRuntime::reopen_live`](crate::AccountTypeRuntime::reopen_live) before use.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LiveAccount {
@@ -224,10 +222,8 @@ pub struct LiveAccount {
     /// The open day of this live account.
     pub(crate) open_day: Date,
     /// The sequence the next returned posting takes.
-    #[serde(default)]
     pub(crate) next_sequence: u64,
     /// Positions before start-of-day processing, by day, oldest first.
-    #[serde(default)]
     pub(crate) snapshots: Vec<(Date, Vec<Decimal>)>,
     #[serde(skip)]
     pub(crate) terms_hash: u64,
@@ -632,7 +628,7 @@ impl AccountCore {
         let plan = plan_with_rules(rt, &params.rules, &calendar_names, false)?;
         let mut core = AccountCore {
             product: p.name.clone(),
-            product_shape: Some(rt.shape_hash),
+            product_shape: rt.shape_hash,
             start_date,
             positions: vec![Decimal::ZERO; p.positions.len()],
             properties,
@@ -737,13 +733,11 @@ impl AccountCore {
                 p.transaction_types.len()
             )));
         }
-        if let Some(saved_shape) = self.product_shape {
-            if saved_shape != shape_hash {
-                return Err(Error::AccountMismatch(format!(
-                    "account's product shape differs from product '{}'; it was opened with a different version of the product",
-                    p.name
-                )));
-            }
+        if self.product_shape != shape_hash {
+            return Err(Error::AccountMismatch(format!(
+                "account's product shape differs from product '{}'; it was opened with a different version of the product",
+                p.name
+            )));
         }
         Ok(())
     }
@@ -828,18 +822,7 @@ impl ForecastAccount {
     ) -> Result<ForecastAccount, Error> {
         let p = rt.product();
         acc.core.check_reopen_shape(p, rt.shape_hash)?;
-        // v0.2.0 stored solver-adjusted last instalments with `is_fixed: true` alongside
-        // `adjusted_last: Some(off)`. In 0.3, `fix_instalment` clears `adjusted_last`, so both
-        // set together identifies a migrated v0.2.0 adjustment rather than a user-fixed slot.
-        if let Some(off) = acc.adjusted_last {
-            if let Some(Some(slot)) = acc.instalments.get_mut(off) {
-                if slot.is_fixed {
-                    slot.is_fixed = false;
-                }
-            }
-        }
         rt.restore_plan(&mut acc.core)?;
-        acc.core.product_shape = Some(rt.shape_hash);
         acc.derive(p)?;
         Ok(acc)
     }
@@ -1094,7 +1077,7 @@ impl LiveAccount {
         LiveAccount {
             core: AccountCore {
                 product: p.name.clone(),
-                product_shape: Some(shape_hash),
+                product_shape: shape_hash,
                 start_date: s.start_date,
                 positions: s.positions,
                 properties: s.properties,
@@ -1124,8 +1107,7 @@ impl LiveAccount {
         }
     }
 
-    /// Rebuild runtime state for a directly deserialised live account (including 0.2 live
-    /// `Account` JSON).
+    /// Rebuild runtime state for a directly deserialised live account.
     pub(crate) fn reopen_live(
         rt: &AccountTypeRuntime,
         mut acc: LiveAccount,
@@ -1145,7 +1127,6 @@ impl LiveAccount {
         }
         crate::state::check_snapshots(&acc.snapshots, p.positions.len(), acc.open_day, "account")?;
         rt.restore_plan(&mut acc.core)?;
-        acc.core.product_shape = Some(rt.shape_hash);
         acc.core.set_frame(acc.open_day, None);
         acc.terms_hash = crate::state::terms_hash(&acc.core);
         Ok(acc)

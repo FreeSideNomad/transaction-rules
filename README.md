@@ -60,8 +60,9 @@ credit, treasury bonds, escrow & brokerage margin).
   cycles, fail when the runtime is built, not in the middle of a forecast.
 - **Persistent accounts:** separate `ForecastAccount` and `LiveAccount` types over a shared
   `AccountCore` expression context expose read-only getters, serialise with serde and are reopened
-  (or loaded from compact `AccountState`) against their product.
-- **Live accounts (0.2):** keep a `LiveAccount` open on its current day, post one transaction at a
+  (or loaded from compact `AccountState`) against their product. Transaction-rules 0.3 rejects
+  account snapshots, compact state, and pending day-ends saved with 0.2.0.
+- **Live accounts:** keep a `LiveAccount` open on its current day, post one transaction at a
   time (with validations and constraints that reject), advance one day-end at a time, back-value a
   posting within a window (frozen types keep closed periods closed; differences come back as
   adjustment postings), and store compact versioned state. See the
