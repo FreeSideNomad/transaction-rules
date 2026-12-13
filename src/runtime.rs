@@ -17,8 +17,8 @@ use crate::forecast;
 use crate::live::{self, Pending, PostOutcome};
 use crate::model::{self, AccountType, ExternalTransaction, RateType, Transaction};
 use crate::namespaces::{
-    ACCOUNT_RATE_ROOT, AccountRateNamespace, RateMethods, ReservedRateRoot, standard_environment,
-    standard_rate_methods,
+    ACCOUNT_RATE_ROOT, AccountRateNamespace, RateMethods, reserved_rate_root_error,
+    standard_environment, standard_rate_methods,
 };
 use crate::plan::{NEXT_RUNTIME_ID, Plan, SchedRef, account_plan, build_product_plan};
 use crate::rules::{AccountChange, AccountRule, CheckCtx, Resolved, apply_to_clone, check_load};
@@ -120,7 +120,6 @@ pub struct RuntimeBuilder {
     registrations: Vec<Registration>,
     calendars: Vec<CalendarRegistration>,
     default_calendars: Option<Vec<String>>,
-    reserved_account_rate: bool,
     expression_cache_capacity: usize,
 }
 
@@ -132,7 +131,8 @@ impl RuntimeBuilder {
         self
     }
 
-    /// Register a custom [`BusinessDayCalculator`] under `name`, frozen once during [`build`](Self::build).
+    /// Register a custom [`BusinessDayCalculator`] under `name`, referenced directly without
+    /// scanning the date range (implementations must be pure and deterministic).
     pub fn calendar_calculator(
         mut self,
         name: impl Into<String>,
@@ -191,10 +191,6 @@ impl RuntimeBuilder {
     /// Registering a built-in root (`account`, ...) replaces it.
     /// The root `accountRate` is reserved for account rate tables.
     pub fn namespace<N: Namespace<AccountCore> + 'static>(mut self, ns: N) -> Self {
-        if ns.root() == ACCOUNT_RATE_ROOT {
-            self.reserved_account_rate = true;
-            return self;
-        }
         self.registrations.push(Box::new(move |env| {
             env.namespace(ns);
         }));
@@ -235,21 +231,17 @@ impl RuntimeBuilder {
     /// registrations, trigger cycles and registration of the reserved `accountRate` namespace also
     /// cause errors.
     pub fn build(self) -> Result<AccountTypeRuntime, Error> {
-        if self.reserved_account_rate {
-            return Err(ReservedRateRoot::error());
-        }
         model::check_names(&self.product)?;
         let calendars =
             CalendarRegistry::build(self.calendars, self.default_calendars, &self.product)?;
         model::check_trigger_cycles(&self.product)?;
         model::check_kinds(&self.product)?;
         let mut product_env = standard_environment(&self.product, self.rate_methods.clone());
-        if !self.registrations.is_empty() {
-            let mut reserved = ReservedRateRoot::register(&mut product_env);
-            for r in self.registrations {
-                r(&mut product_env);
-                reserved.check_after_callback(&mut product_env)?;
-            }
+        for r in self.registrations {
+            r(&mut product_env);
+        }
+        if product_env.has_namespace(ACCOUNT_RATE_ROOT) {
+            return Err(reserved_rate_root_error());
         }
         let mut account_env = product_env.clone();
         account_env.namespace(AccountRateNamespace::permissive(self.rate_methods.clone()));
@@ -281,7 +273,6 @@ impl AccountTypeRuntime {
             registrations: Vec::new(),
             calendars: Vec::new(),
             default_calendars: None,
-            reserved_account_rate: false,
             expression_cache_capacity: AccountExpressions::DEFAULT_CAPACITY,
         }
     }

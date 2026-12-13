@@ -796,7 +796,7 @@ fn check_added_rate_readers(rt: &AccountTypeRuntime, rules: &[AccountRule]) -> R
     for rule in rules {
         let Some(body) = rule.body() else { continue };
         for src in body.expressions() {
-            if AccountExpressions::literal(src).is_some() {
+            if safe_expr::parse_decimal_literal(src).is_some() {
                 continue;
             }
             AccountExpressions::compile(&env, src).map_err(|e| rule.error(e))?;

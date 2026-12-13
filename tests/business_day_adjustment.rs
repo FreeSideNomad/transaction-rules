@@ -248,7 +248,19 @@ fn business_calendar_reexports_weekends_aggregates_and_errors() {
     );
     let only_weekdays = Calendar::new("WEEKDAY_ONLY", false);
     assert!(matches!(
-        AggregateCalendar::new(vec![Arc::new(only_weekends), Arc::new(only_weekdays)]),
+        CalendarIndex::intersection(&[
+            only_weekends.to_index().unwrap(),
+            only_weekdays.to_index().unwrap(),
+        ]),
+        Err(CalendarError::NoBusinessDay)
+    ));
+    let agg_disjoint =
+        AggregateCalendar::new(vec![Arc::new(only_weekends), Arc::new(only_weekdays)]).unwrap();
+    assert!(matches!(
+        agg_disjoint.try_get_calculated_business_day(
+            d(2027, 2, 1),
+            BusinessDayCalculation::ClosestBusinessDayOrNext,
+        ),
         Err(CalendarError::NoBusinessDay)
     ));
 
@@ -2280,7 +2292,7 @@ fn c10_m9_m10_pending_equivalence_cross_runtime_mismatch_frozen_replay_and_revis
 }
 
 #[test]
-fn custom_calendar_calculator_is_frozen_once_at_build() {
+fn custom_calendar_calculator_evaluates_directly_without_full_domain_scan() {
     let calls = Arc::new(AtomicUsize::new(0));
     let calc = Arc::new(CountingCalculator {
         calls: calls.clone(),
@@ -2292,18 +2304,20 @@ fn custom_calendar_calculator_is_frozen_once_at_build() {
         .build()
         .unwrap();
 
-    let calls_after_build = calls.load(Ordering::Relaxed);
-    assert!(calls_after_build > 0);
+    // Direct reference wrapping must not scan Date::MIN..=Date::MAX at build time.
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
 
     let mut fc = rt.open(OpenParams::new(d(2027, 1, 1))).unwrap();
     rt.forecast(&mut fc, d(2027, 6, 1)).unwrap();
+    let calls_after_forecast = calls.load(Ordering::Relaxed);
+    assert!(calls_after_forecast > 0);
+    assert!(calls_after_forecast < 10_000);
+
     let mut live = rt.open_live(OpenParams::new(d(2027, 1, 1))).unwrap();
     let pend = rt.pending(&live).unwrap();
     rt.roll(&mut live, &pend).unwrap();
     rt.advance(&mut live, d(2027, 3, 1)).unwrap();
-
-    // After build(), runtime never re-invokes the raw BusinessDayCalculator predicate
-    assert_eq!(calls.load(Ordering::Relaxed), calls_after_build);
+    assert!(calls.load(Ordering::Relaxed) >= calls_after_forecast);
 }
 
 #[test]

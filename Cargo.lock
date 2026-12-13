@@ -454,9 +454,7 @@ dependencies = [
 
 [[package]]
 name = "safe-expr"
-version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "756c47075f2c7431306274a1b1271a7b9c07bbfd999ccdf0286b7a0c7342b355"
+version = "0.2.0"
 dependencies = [
  "jiff",
  "rust_decimal",

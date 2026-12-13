@@ -55,10 +55,8 @@ Account-level rules, value-dated account dates, atomic change batches, instalmen
   reported no sign change).
 - Inspection, upgrades and caching: `AccountTypeRuntime::rules`, `AccountTypeRuntime::resolved_on`
   (`Result<Resolved, Error>`, `Source`), `AccountTypeRuntime::check_rules`, and
-  `RuntimeBuilder::expression_cache_capacity` (bounded runtime-wide cache for compiled
-  account-rule expressions; plain decimal literals following `safe-expr`'s exact number grammar and
-  8192-byte limit skip compilation, and compilation runs outside the cache write lock with poison
-  recovery).
+  `RuntimeBuilder::expression_cache_capacity` (backed by `safe-expr 0.2`'s bounded `ProgramCache`,
+  `parse_decimal_literal`, and `Environment::has_namespace`).
 - `Pending` records `terms_hash` (FNV-1a over `start_date`, plain `dates`, `schedules`, `rules`,
   dated dates, properties and dated properties, hashing decimals as normalised `(mantissa, scale)`
   and allocating no dated series when none are present) plus `base_untaken` when custom namespaces

@@ -912,4 +912,14 @@ fn partial_eq_and_eq_on_public_types() {
 
     let diff = valuation_difference(&AccountType::new("p"), &[], &[]).unwrap();
     assert!(diff.is_empty());
+
+    // Replacing the whole environment in RuntimeBuilder::environment must still reject accountRate.
+    let err = AccountTypeRuntime::builder(AccountType::new("p"))
+        .environment(|env| {
+            *env = safe_expr::Environment::new();
+            env.variable("accountRate", |_| Ok(safe_expr::Value::Num(dec!(1))));
+        })
+        .build()
+        .unwrap_err();
+    assert!(matches!(err, Error::InvalidProduct(_)));
 }

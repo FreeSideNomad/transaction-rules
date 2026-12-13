@@ -332,8 +332,9 @@ times a year; the capitalisation that moves the accrued total is then rounded on
   with [`RuntimeBuilder::calendar`](crate::RuntimeBuilder::calendar) (if `is_default` is `true`, it
   becomes the implicit default) or any custom
   [`BusinessDayCalculator`](crate::BusinessDayCalculator) with
-  [`RuntimeBuilder::calendar_calculator`](crate::RuntimeBuilder::calendar_calculator) (compiled and
-  frozen into a [`CalendarIndex`](crate::CalendarIndex) once during `build()`), and optionally set
+  [`RuntimeBuilder::calendar_calculator`](crate::RuntimeBuilder::calendar_calculator) (wrapped
+  directly by reference in a [`CalendarIndex`](crate::CalendarIndex) without scanning the date
+  range; custom calculators must be pure and deterministic), and optionally set
   runtime defaults with [`default_calendar`](crate::RuntimeBuilder::default_calendar) /
   [`default_calendars`](crate::RuntimeBuilder::default_calendars). Select single or joint calendars
   on [`ScheduleType`](crate::ScheduleType) / [`Schedule`](crate::Schedule) via `.with_adjustment` /

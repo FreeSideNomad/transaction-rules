@@ -122,9 +122,7 @@ impl CalendarRegistry {
                             "duplicate calendar registration '{name}'"
                         )));
                     }
-                    let index = calculator.to_index().map_err(|e| {
-                        Error::InvalidProduct(format!("invalid calendar '{name}': {e}"))
-                    })?;
+                    let index = CalendarIndex::from_calculator(calculator);
                     let binding = single_binding(&name, index);
                     named.insert(name, binding);
                 }
