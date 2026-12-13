@@ -1,11 +1,12 @@
 [package]
 name = "transaction-rules"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2024"
 rust-version = "1.85"
 description = "Configurable transaction accounts (savings, loans, mortgages): daily forecasts, rule-driven postings and payment solving, with product formulas in safe-expr"
 license = "MIT"
 repository = "https://github.com/FreeSideNomad/transaction-rules"
+documentation = "https://docs.rs/transaction-rules"
 readme = "README.md"
 keywords = ["banking", "loans", "mortgage", "interest", "accounts"]
 categories = ["finance", "simulation"]

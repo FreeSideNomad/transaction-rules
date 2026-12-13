@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1 (2026-12-13)
+
+- Add the explicit crates.io documentation link to docs.rs.
+
 ## 0.3.0 (2026-12-13)
 
 Account-level rules, value-dated account dates, atomic change batches, instalment re-solving and native business-day adjustment.
