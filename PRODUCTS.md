@@ -22,7 +22,7 @@ notes for production ledgers and loan origination systems.
 | 11 | [Deferred-Interest Promotional Retail Financing](#11-deferred-interest-promotional-retail-financing) | Consumer Loans & Leases | `ForecastAccount` | Daily accrual into `deferred_interest`, waived when paid off by `account.promo_end`, capitalised if balance remains + `calculate_payment_from`, `NextWorkingDay` promo check & repayment on runtime default `"US"` |
 | 12 | [Student Loan with Grace Period & Capitalised In-School Interest](#12-student-loan-with-grace-period--capitalised-in-school-interest) | Consumer Loans & Leases | `ForecastAccount` | In-school accrual before `account.repayment_start`, grace-end capitalisation, amortisation to `account.maturity`, grace extension via `AccountChange::Date`, `NextWorkingDay` on runtime default `"US"` |
 | 13 | [Overdraft Facility with Credit Limit Constraint & Tiered Usage Fee](#13-overdraft-facility-with-credit-limit-constraint--tiered-usage-fee) | Credit Cards & Revolving Credit | `LiveAccount` | `balance >= -account.overdraft_limit`, debit interest on negative balance, tiered `get_fee`, temporary limit increase via `AccountChange::Property`, `PreviousWorkingDay` monthly settlement on `"GB"` |
-| 14 | [TSYS-Style Revolving Credit Card with Grace Period & Payment Waterfall](#14-tsys-style-revolving-credit-card-with-grace-period--payment-waterfall) | Credit Cards & Revolving Credit | `LiveAccount` | Separate `purchases`/`cash_advances`/`balance_transfers` plans, grace period vs immediate cash interest, 5-stage CARD Act payment waterfall triggers, 0% BT `Replace` `Rate`, limit `AccountChange::Property`, late-fee `Suppress`, Reg Z `NextWorkingDay` due date on `"US"` |
+| 14 | [TSYS-Style Revolving Credit Card with Grace Period & Payment Waterfall](#14-tsys-style-revolving-credit-card-with-grace-period--payment-waterfall) | Credit Cards & Revolving Credit | `LiveAccount` | Separate `purchases`/`cash_advances`/`balance_transfers` plans, grace period vs immediate cash interest, 5-stage payment waterfall triggers, 0% BT `Replace` `Rate`, limit `AccountChange::Property`, late-fee `Suppress`, `NextWorkingDay` due date on `"US"` |
 | 15 | [Revolving Credit Facility (RCF) with Undrawn Commitment Fee](#15-revolving-credit-facility-rcf-with-undrawn-commitment-fee) | Credit Cards & Revolving Credit | `LiveAccount` | Drawn interest + undrawn commitment fee against `account.facility_limit`, negotiated `Replace` `Rate` + `Add` `Rate` (`accountRate.<name>`), quarterly billing with `NextWorkingDayThisMonthOrPrevious` via `OpenParams::with_calendars(["US", "GB"])` |
 | 16 | [Trade Finance / Invoice Factoring Advance](#16-trade-finance--invoice-factoring-advance) | Credit Cards & Revolving Credit | `LiveAccount` | `advance` & `reserve` positions, daily discount fee on funded advance, triggered factoring commission on drawdown, `NextWorkingDay` settlement on joint `["US", "IL"]` (`IL` using `WeekendMask::FRIDAY_SATURDAY` -> Mon–Thu business week) |
 | 17 | [Interest-Bearing Escrow / Trust Account with Joint Holiday Calendar](#17-interest-bearing-escrow--trust-account-with-joint-holiday-calendar) | Treasury Bonds, Escrow & Custody | `LiveAccount` | Daily escrow yield accrual + capitalisation, native `BusinessDayAdjustment::NextWorkingDay` on joint `["US", "CA"]` calendars + `calendar_namespace`, `frozen` custody fee |
@@ -1256,13 +1256,13 @@ assert_eq!(rt.position(&acc, "balance")?, dec!(-1016.66));
 
 ### 14. TSYS-Style Revolving Credit Card with Grace Period & Payment Waterfall
 
-* **Business overview:** A full TSYS-style revolving credit card with separate balance plans
+* **Business overview:** An illustrative TSYS-style revolving credit card with separate balance plans
   (`purchases`, `cash_advances`, `balance_transfers`, `billed_interest`, `fees`), unadjusted
   `maximum_precision` daily accrual buckets (`NoAdjustment`), purchase grace period (accrued
   purchase interest is waived when `cycle_payments >= statement_balance`, otherwise capitalised),
-  immediate cash-advance interest + triggered fee, a 5-stage CARD Act payment allocation waterfall
+  immediate cash-advance interest + triggered fee, a 5-stage payment allocation waterfall
   (`billed_interest` -> `fees` -> `cash_advances` -> `purchases` -> `balance_transfers`), statement
-  cut & Reg Z / CARD Act `NextWorkingDay` due-date late-fee check on runtime default `"US"`, 0%
+  cut & `NextWorkingDay` due-date late-fee check on runtime default `"US"`, 0%
   Balance Transfer promo (`Replace` `Rate`), limit increase (`AccountChange::Property`), and
   hardship late-fee waiver (`Suppress`).
 * **Model blueprint:**
@@ -1311,7 +1311,7 @@ p.add_transaction_type("late_fee", false).credit("fees").frozen();
 p.add_transaction_type("payment", false).credit("payment_clearing").credit("cycle_payments")
     .validate("transaction.amount > 0", "positive_amount");
 
-// 5-stage TSYS / CARD Act payment allocation waterfall (depth-1 triggers, zero cycles):
+// 5-stage payment allocation waterfall (depth-1 triggers, zero cycles):
 p.add_transaction_type("pay_billed_interest", false).debit("billed_interest").debit("payment_clearing");
 p.add_transaction_type("pay_fees", false).debit("fees").debit("payment_clearing");
 p.add_transaction_type("pay_cash", false).debit("cash_advances").debit("payment_clearing");
@@ -1378,7 +1378,7 @@ let mut acc = rt.open_live(
         .with_property("credit_limit", PropertyValue::dated([(d(2027, 1, 1), dec!(2500))]))
         .with_property("min_due_floor", dec!(25)),
 )?;
-// Reg Z / CARD Act: Presidents' Day (Mon Feb 15) shifts due_date to Tue Feb 16; Sat May 15 shifts to Mon May 17:
+// Presidents' Day (Mon Feb 15) shifts due_date to Tue Feb 16; Sat May 15 shifts to Mon May 17:
 assert!(!rt.is_schedule_due(&acc, "due_date", d(2027, 2, 15))?);
 assert!(rt.is_schedule_due(&acc, "due_date", d(2027, 2, 16))?);
 assert!(rt.is_schedule_due(&acc, "due_date", d(2027, 5, 17))?);
@@ -1409,7 +1409,7 @@ rt.post(&mut acc, &ExternalTransaction { transaction_type: "balance_transfer".in
 rt.post(&mut acc, &ExternalTransaction { transaction_type: "cash_advance".into(), amount: dec!(200), value_date: d(2027, 2, 1) })?;
 assert_eq!(rt.position(&acc, "fees")?, dec!(10));
 
-// Customer pays $100 on the shifted Reg Z due date (Tue Feb 16) -> no late fee! Waterfall clears $10 fees, $90 cash_advances.
+// Customer pays $100 on the shifted due date (Tue Feb 16) -> no late fee! Waterfall clears $10 fees, $90 cash_advances.
 rt.advance(&mut acc, d(2027, 2, 16))?;
 rt.post(&mut acc, &ExternalTransaction { transaction_type: "payment".into(), amount: dec!(100), value_date: d(2027, 2, 16) })?;
 assert_eq!(rt.position(&acc, "fees")?, dec!(0));
@@ -1427,9 +1427,12 @@ assert_eq!(rt.position(&acc, "billed_interest")?, dec!(17.10));
 * **Design & production notes:** Because `live.rs` evaluates triggers in insertion order and
   updates `account.payment_clearing` immediately after each trigger posting, a 5-stage depth-1
   trigger waterfall allocates payments deterministically with zero trigger cycles. Adjusting
-  `due_date` with `NextWorkingDay` on `"US"` implements Reg Z / CARD Act holiday due-date rules
-  (a payment received on the next US business day counts as timely), and hardship late-fee waivers
-  attach cleanly via `RuleAction::Suppress { kind: RuleKind::ScheduledTransaction, name: "late_fee".into() }`.
+  `due_date` with `NextWorkingDay` on `"US"` shifts this example's late-fee check past weekends
+  and registered holidays. The example uses a fixed allocation order for the whole payment.
+  A US consumer credit-card product needs separate rules for excess payments, generally in
+  descending APR order, with exceptions such as certain deferred-interest balances.
+  See [CFPB Regulation Z § 1026.53](https://www.consumerfinance.gov/rules-policy/regulations/1026/53/).
+  Hardship late-fee waivers can be attached via `RuleAction::Suppress { kind: RuleKind::ScheduledTransaction, name: "late_fee".into() }`.
 
 ---
 

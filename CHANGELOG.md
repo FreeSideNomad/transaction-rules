@@ -18,7 +18,8 @@ Account-level rules, value-dated account dates, atomic change batches, instalmen
   effective_calendar_names, check_rules_with_calendars, is_schedule_due, payment_cutoff}`.
   Precedence resolves `Schedule` -> `Account` -> `Runtime default`, intersecting multiple names
   into a cached joint `CalendarIndex` while preserving no-rule `Plan` sharing across accounts with
-  different calendar selections.
+  different calendar selections. Expired joint-calendar entries are removed from both the
+  lookup map and the eviction queue.
 - Shifted maturity solving & state fingerprinting: `SolveWindow { maturity, cutoff }` and
   `payment_cutoff` extend instalment solving when a maturity payment shifts onto a later business
   day (rejecting opening occurrences shifting before `start_date` and shifted cutoffs past the

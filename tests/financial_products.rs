@@ -2342,7 +2342,7 @@ fn product_14_tsys_cash_advance_immediate_accrual_and_fee() {
 }
 
 #[test]
-fn product_14_tsys_card_act_5_stage_payment_waterfall() {
+fn product_14_tsys_5_stage_payment_waterfall() {
     let rt = tsys_runtime(0);
     let mut acc = open_tsys(&rt, dec!(5000));
 
@@ -2505,7 +2505,7 @@ fn product_14_tsys_delinquency_late_fee_and_hardship_waiver() {
     let rt = tsys_runtime(15);
     let mut acc = open_tsys(&rt, dec!(2500));
 
-    // Reg Z / CARD Act: Presidents' Day (Mon Feb 15) shifts due_date to Tue Feb 16; Sat May 15 -> Mon May 17.
+    // Presidents' Day (Mon Feb 15) shifts due_date to Tue Feb 16; Sat May 15 -> Mon May 17.
     assert!(
         !rt.is_schedule_due(&acc, "due_date", d(2027, 2, 15))
             .unwrap()

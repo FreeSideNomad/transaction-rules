@@ -334,7 +334,10 @@ times a year; the capitalisation that moves the accrued total is then rounded on
   [`BusinessDayCalculator`](crate::BusinessDayCalculator) with
   [`RuntimeBuilder::calendar_calculator`](crate::RuntimeBuilder::calendar_calculator) (wrapped
   directly by reference in a [`CalendarIndex`](crate::CalendarIndex) without scanning the date
-  range; custom calculators must be pure and deterministic), and optionally set
+  range; custom calculators must be pure and deterministic). Implement
+  `BusinessDayCalculator::fingerprint` if changing a custom calendar's availability should
+  invalidate saved account bindings. An opaque calculator contributes no definition fingerprint.
+  Optionally set
   runtime defaults with [`default_calendar`](crate::RuntimeBuilder::default_calendar) /
   [`default_calendars`](crate::RuntimeBuilder::default_calendars). Select single or joint calendars
   on [`ScheduleType`](crate::ScheduleType) / [`Schedule`](crate::Schedule) via `.with_adjustment` /
@@ -691,6 +694,9 @@ between calls ([`AccountTypeRuntime::open_live`](crate::AccountTypeRuntime::open
   * `AccountChanged` — positions, sequence, or untaken postings observed by custom namespaces via
     `acc.transactions()` (`base_untaken`) changed after `pending` was computed.
   * `ShapeMismatch` — position counts or sequence deltas do not match the account's product.
+
+  Recompute `Pending` whenever a custom formula's host inputs change, such as per-account
+  extensions or data held outside the runtime. The built-in checks cover recorded engine state.
 * **State.** [`save_state`](crate::AccountTypeRuntime::save_state) gives an
   [`AccountState`](crate::AccountState): positions, properties, dates (including value-dated
   dates), account rules, schedules, optional `calendar_names` and `calendar_hash`, the open day, the

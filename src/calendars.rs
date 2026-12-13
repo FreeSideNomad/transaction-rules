@@ -42,6 +42,7 @@ impl AggregateCache {
             return Some(strong);
         }
         self.entries.remove(key);
+        self.order.retain(|queued| queued != key);
         None
     }
 
@@ -256,10 +257,9 @@ impl CalendarRegistry {
                 return Ok(def.clone());
             }
         }
-        let key = canonical.to_vec();
         {
             let mut cache = self.aggregates.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(hit) = cache.get(&key) {
+            if let Some(hit) = cache.get(canonical) {
                 return Ok(hit);
             }
         }
@@ -278,10 +278,10 @@ impl CalendarRegistry {
         let binding = aggregate_binding(canonical, &member_fps, index);
         {
             let mut cache = self.aggregates.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(hit) = cache.get(&key) {
+            if let Some(hit) = cache.get(canonical) {
                 return Ok(hit);
             }
-            cache.insert(key, &binding);
+            cache.insert(canonical.to_vec(), &binding);
         }
         Ok(binding)
     }
@@ -559,6 +559,19 @@ mod tests {
     }
 
     #[test]
+    fn repeated_expiration_of_one_key_keeps_fifo_bounded() {
+        let mut cache = AggregateCache::default();
+        let key = vec!["joint".to_string()];
+        for _ in 0..2 * AGGREGATE_CACHE_CAPACITY {
+            assert!(cache.get(&key).is_none());
+            let binding = dummy_binding("joint");
+            cache.insert(key.clone(), &binding);
+        }
+        assert_eq!(cache.entries.len(), 1);
+        assert_eq!(cache.order.len(), 1);
+    }
+
+    #[test]
     fn aggregate_cache_hits_prunes_dead_and_evicts_oldest() {
         let mut cache = AggregateCache::default();
         let b0 = dummy_binding("K0");
@@ -566,11 +579,12 @@ mod tests {
         let hit = cache.get(&[String::from("K0")]).expect("live hit");
         assert!(Arc::ptr_eq(&hit, &b0));
 
-        // Dropped weak entry misses and removes stale key.
+        // A dropped weak entry misses and removes the stale key.
         drop(hit);
         drop(b0);
         assert!(cache.get(&[String::from("K0")]).is_none());
-        assert!(!cache.entries.contains_key(&vec![String::from("K0")]));
+        assert!(cache.entries.is_empty());
+        assert!(cache.order.is_empty());
 
         // Mix live and dropped entries up to AGGREGATE_CACHE_CAPACITY: dead entries are pruned
         // while live entries stay cached.
