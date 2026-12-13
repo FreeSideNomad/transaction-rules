@@ -113,6 +113,7 @@ pub(crate) struct Plan {
     pub(crate) tx_names: Vec<String>,
     pub(crate) tx_rules: Vec<Vec<(Op, usize)>>,
     pub(crate) tx_max_precision: Vec<bool>,
+    pub(crate) tx_sets_position: Vec<bool>,
     pub(crate) tx_positions: Vec<Vec<usize>>,
     pub(crate) scheduled_sod: Vec<ScheduledEntry>,
     pub(crate) scheduled_eod: Vec<ScheduledEntry>,
@@ -714,6 +715,11 @@ pub(crate) fn build_product_plan(
             .transaction_types
             .iter()
             .map(|t| t.maximum_precision)
+            .collect(),
+        tx_sets_position: p
+            .transaction_types
+            .iter()
+            .map(|t| t.rules.iter().any(|(op, _)| matches!(op, Op::Set)))
             .collect(),
         scheduled_sod,
         scheduled_eod,

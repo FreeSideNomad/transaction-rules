@@ -113,8 +113,8 @@ fn run_scheduled(
                     p.transaction_types[tt].name
                 )))
             })?;
-        amount = round_for(&acc.core.plan, tt, amount); // here too, so an amount that rounds to zero is not posted
-        if !amount.is_zero() {
+        amount = round_for(&acc.core.plan, tt, amount); // skip zero amounts unless the transaction sets a position
+        if !amount.is_zero() || acc.core.plan.tx_sets_position[tt] {
             create_transaction(b, acc, tt, value_date, amount, true)?;
         }
     }

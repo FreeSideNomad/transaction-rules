@@ -52,7 +52,8 @@ Account-level rules, value-dated account dates, atomic change batches and instal
   & `History` sequence checks, atomic `AccountMismatch` refusal on replay if a compatible upgrade
   retired a frozen scheduled slot, `RateType::get_fee` `to <= from => 0`, lower-tier-bound
   handling & checked arithmetic, non-cancelled schedule `evaluated` enforcement, `product_shape`
-  checked on direct `reopen`/`reopen_live`, and `OpenParams` duplicate property normalisation &
+  checked on direct `reopen`/`reopen_live`, scheduled `Op::Set` (`TransactionType::set`)
+  execution when evaluating to zero, and `OpenParams` duplicate property normalisation &
   schedule-name validation).
 - Legacy 0.2 migration: `reopen` migrates v0.2 solver-adjusted `is_fixed: true` + `adjusted_last`
   slots to unfixed adjusted slots, and `apply_changes` infers pre-existing custom schedules when

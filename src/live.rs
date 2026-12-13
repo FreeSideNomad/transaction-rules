@@ -250,7 +250,7 @@ pub(crate) fn run_scheduled(
             .and_then(|v| Ok(v.as_num()?))
             .map_err(|x| named(c, tt, d, x))?;
         let amount = round_for(&acc.core.plan, tt, amount);
-        if !amount.is_zero() {
+        if !amount.is_zero() || acc.core.plan.tx_sets_position[tt] {
             post_one(c, acc, mode, tt, d, amount, true, None)?;
         }
     }
