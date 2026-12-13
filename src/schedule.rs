@@ -748,7 +748,7 @@ mod tests {
             for h in holiday_offs {
                 cal.add("H", add_days(base, h).unwrap());
             }
-            let cal_idx = cal.to_index().unwrap();
+            let cal_idx = cal.to_index();
 
             let mut s = Schedule::new(start, end_type, freq, interval).with_adjustment(adj);
             s.end_date = Some(add_days(base, end_off).unwrap());
@@ -804,7 +804,7 @@ mod tests {
 
     #[test]
     fn due_flags_zero_days_and_nominal_at_bounds() {
-        let cal = Calendar::new("W", false).to_index().unwrap();
+        let cal = Calendar::new("W", false).to_index();
         let s = Schedule::new(d(2026, 1, 15), EndType::NoEnd, Frequency::Monthly, 1)
             .with_adjustment(BusinessDayAdjustment::NextWorkingDay);
         assert!(

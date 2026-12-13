@@ -108,9 +108,7 @@ impl CalendarRegistry {
                         }
                         implicit_default = Some(cal.name.clone());
                     }
-                    let index = cal.to_index().map_err(|e| {
-                        Error::InvalidProduct(format!("invalid calendar '{}': {e}", cal.name))
-                    })?;
+                    let index = cal.to_index();
                     let binding = single_binding(&cal.name, index);
                     named.insert(cal.name, binding);
                 }
@@ -556,7 +554,7 @@ mod tests {
     use std::collections::HashSet;
 
     fn dummy_binding(name: &str) -> Arc<CalendarBinding> {
-        let index = Calendar::new(name, false).to_index().unwrap();
+        let index = Calendar::new(name, false).to_index();
         single_binding(name, index)
     }
 

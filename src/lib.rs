@@ -118,8 +118,8 @@ mod state;
 
 pub use account::{AccountCore, ForecastAccount, LiveAccount, OpenParams, PropertyValue};
 pub use business_calendar::{
-    self, AggregateCalendar, BusinessDayCalculation, BusinessDayCalculator, Calendar,
-    CalendarError, CalendarIndex, HolidayDate, WeekendMask,
+    self, BusinessDayCalculation, BusinessDayCalculator, Calendar, CalendarError, CalendarIndex,
+    HolidayDate, WeekendMask,
 };
 pub use calendars::calendar_namespace;
 pub use diff::{TransactionDifference, valuation_difference};

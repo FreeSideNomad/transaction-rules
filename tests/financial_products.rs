@@ -3051,7 +3051,8 @@ fn product_17_escrow_trust_holiday_calendar() {
         );
 
         let joint_calc = Arc::new(
-            AggregateCalendar::new(vec![Arc::new(us.clone()), Arc::new(ca.clone())]).unwrap(),
+            CalendarIndex::from_calculators(vec![Arc::new(us.clone()), Arc::new(ca.clone())])
+                .unwrap(),
         );
         AccountTypeRuntime::builder(p)
             .calendar(us)

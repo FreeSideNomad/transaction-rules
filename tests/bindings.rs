@@ -26,7 +26,9 @@ fn calendar() -> ObjectNamespace<AccountCore, Calendar> {
             Ok(Value::Bool(c.is_business_day(a[0].as_date()?)))
         })
         .method("next_business_day", Arity::Exact(1), |c: &Calendar, a| {
-            Ok(Value::Date(c.get_next_business_day(a[0].as_date()?)))
+            c.try_get_next_business_day(a[0].as_date()?)
+                .map(Value::Date)
+                .map_err(|e| safe_expr::Error::new(e.to_string()))
         })
 }
 

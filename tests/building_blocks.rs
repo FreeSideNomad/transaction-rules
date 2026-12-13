@@ -143,22 +143,26 @@ fn business_day_adjustments() {
     use BusinessDayCalculation::*;
     let c = calendar();
     let sat = d(2025, 1, 4);
-    assert_eq!(c.get_calculated_business_day(sat, AnyDay), sat);
+    assert_eq!(c.try_get_calculated_business_day(sat, AnyDay).unwrap(), sat);
     assert_eq!(
-        c.get_calculated_business_day(sat, PreviousBusinessDay),
+        c.try_get_calculated_business_day(sat, PreviousBusinessDay)
+            .unwrap(),
         d(2025, 1, 3)
     );
     assert_eq!(
-        c.get_calculated_business_day(sat, NextBusinessDay),
+        c.try_get_calculated_business_day(sat, NextBusinessDay)
+            .unwrap(),
         d(2025, 1, 6)
     );
     assert_eq!(
-        c.get_calculated_business_day(sat, ClosestBusinessDayOrNext),
+        c.try_get_calculated_business_day(sat, ClosestBusinessDayOrNext)
+            .unwrap(),
         d(2025, 1, 3),
         "Friday is one day away, Monday two"
     );
     assert_eq!(
-        c.get_calculated_business_day(d(2025, 1, 5), ClosestBusinessDayOrNext),
+        c.try_get_calculated_business_day(d(2025, 1, 5), ClosestBusinessDayOrNext)
+            .unwrap(),
         d(2025, 1, 6)
     );
     let business = d(2025, 1, 2);
@@ -167,7 +171,10 @@ fn business_day_adjustments() {
         NextBusinessDay,
         ClosestBusinessDayOrNext,
     ] {
-        assert_eq!(c.get_calculated_business_day(business, adj), business);
+        assert_eq!(
+            c.try_get_calculated_business_day(business, adj).unwrap(),
+            business
+        );
     }
 }
 
@@ -177,7 +184,8 @@ fn closest_business_day_ties_go_to_the_next_one() {
     let mut c = Calendar::new("tie", false);
     c.add("holiday", d(2025, 1, 8)); // Wednesday, between business days 7th and 9th
     assert_eq!(
-        c.get_calculated_business_day(d(2025, 1, 8), ClosestBusinessDayOrNext),
+        c.try_get_calculated_business_day(d(2025, 1, 8), ClosestBusinessDayOrNext)
+            .unwrap(),
         d(2025, 1, 9)
     );
 }
@@ -188,11 +196,13 @@ fn next_business_day_this_month_or_previous() {
     let c = calendar();
     // Friday 31 January is a holiday and the next business day is in February
     assert_eq!(
-        c.get_calculated_business_day(d(2025, 1, 31), NextBusinessDayThisMonthOrPrevious),
+        c.try_get_calculated_business_day(d(2025, 1, 31), NextBusinessDayThisMonthOrPrevious)
+            .unwrap(),
         d(2025, 1, 30)
     );
     assert_eq!(
-        c.get_calculated_business_day(d(2025, 1, 4), NextBusinessDayThisMonthOrPrevious),
+        c.try_get_calculated_business_day(d(2025, 1, 4), NextBusinessDayThisMonthOrPrevious)
+            .unwrap(),
         d(2025, 1, 6)
     );
 }

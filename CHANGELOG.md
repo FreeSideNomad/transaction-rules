@@ -5,10 +5,12 @@
 Account-level rules, value-dated account dates, atomic change batches, instalment re-solving and native business-day adjustment.
 
 - Native business-day adjustment & `business-calendar 0.1` integration: re-exports
-  `business_calendar` (`Calendar`, `AggregateCalendar`, `WeekendMask`, `BusinessDayCalculation`,
+  `business_calendar` (`Calendar`, `WeekendMask`, `BusinessDayCalculation`,
   `BusinessDayCalculator`, `CalendarIndex`, `HolidayDate`, `CalendarError`) and
   `calendar_namespace`. All five `BusinessDayAdjustment` conventions are supported natively,
   adding `BusinessDayAdjustment::NextWorkingDayThisMonthOrPrevious` (Modified Following).
+  Use checked `Calendar::try_get_*` methods for adjustments, `CalendarIndex::from_calculators`
+  for custom calculators and `CalendarIndex::intersection` for compiled calendars.
 - Calendar registration, selection & queries: `RuntimeBuilder::{calendar, calendar_calculator,
   default_calendar, default_calendars}`, `ScheduleType` / `Schedule` `.with_adjustment`,
   `.with_calendar` and `.with_calendars` (`calendar_names`), `OpenParams::{with_calendar,

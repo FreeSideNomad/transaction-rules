@@ -1681,8 +1681,8 @@ assert_eq!(rt.position(&acc, "reserve_released")?, dec!(18_500));
   `maximum_precision` and capitalised at month-end), charging a `frozen` monthly custody fee, and
   automatically shifting scheduled disbursement off weekends and joint US/Canada holidays using
   native [`BusinessDayAdjustment::NextWorkingDay`](crate::BusinessDayAdjustment), alongside
-  formula-level [`calendar_namespace`](crate::calendar_namespace) over an
-  [`AggregateCalendar`](crate::AggregateCalendar).
+  formula-level [`calendar_namespace`](crate::calendar_namespace) over a
+  joint [`CalendarIndex`](crate::CalendarIndex).
 * **Model blueprint:**
   * **Positions:** `escrow_balance`, `accrued`, `disbursed`, `custody_fees`
   * **Dates:** `release_date`
@@ -1733,7 +1733,7 @@ p.add_scheduled_transaction("capitalise", "month_end", Timing::EndOfDay, "capita
 p.add_scheduled_transaction("custody_fee", "month_end", Timing::EndOfDay, "custody_fee", "25");
 p.add_scheduled_transaction("release", "release", Timing::StartOfDay, "release", "account.escrow_balance");
 
-let joint_calc = Arc::new(AggregateCalendar::new(vec![Arc::new(us.clone()), Arc::new(ca.clone())]).unwrap());
+let joint_calc = Arc::new(CalendarIndex::from_calculators(vec![Arc::new(us.clone()), Arc::new(ca.clone())]).unwrap());
 let rt = AccountTypeRuntime::builder(p)
     .calendar(us)
     .calendar(ca)
@@ -1767,7 +1767,7 @@ assert_eq!(rt.position(&acc, "disbursed")?, dec!(100_285));
 * **Design & production notes:** Daily yield accrual (`daily`) stays unadjusted
   (`BusinessDayAdjustment::NoAdjustment`) so interest accrues on every calendar day, while the
   `release` settlement schedule uses `BusinessDayAdjustment::NextWorkingDay` with joint `["US", "CA"]`
-  calendars. Exposing the same `AggregateCalendar` through [`calendar_namespace`](crate::calendar_namespace)
+  calendars. Exposing the same joint `CalendarIndex` through [`calendar_namespace`](crate::calendar_namespace)
   also lets product formulas query `joint_cal.is_business_day(...)` and `joint_cal.next_business_day(...)`
   while keeping `AccountType` pure serialisable data.
 

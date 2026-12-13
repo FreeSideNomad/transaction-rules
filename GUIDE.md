@@ -437,12 +437,17 @@ assert_eq!(rt.position(&acc, "principal")?, dec!(0));
 
 // US + Israel (Friday/Saturday weekend) with Modified Following (`NextWorkingDayThisMonthOrPrevious`):
 let il = Calendar::new("IL", false).with_weekends(WeekendMask::FRIDAY_SATURDAY);
-let joint_us_il = AggregateCalendar::new(vec![Arc::new(us), Arc::new(il)]).unwrap().to_index().unwrap();
+let joint_us_il = CalendarIndex::from_calculators(vec![Arc::new(us), Arc::new(il)]).unwrap();
 let mod_following = Schedule::new(d(2027, 7, 31), EndType::EndDate, Frequency::Daily, 1)
     .with_adjustment(BusinessDayAdjustment::NextWorkingDayThisMonthOrPrevious);
 assert_eq!(mod_following.get_all_dates_with(d(2027, 7, 31), Some(&joint_us_il))?, vec![d(2027, 7, 29)]);
 # Ok::<(), transaction_rules::Error>(())
 ```
+
+For standalone date adjustment, `Calendar::to_index()` compiles a calendar directly.
+Use `CalendarIndex::intersection` for compiled calendars and `CalendarIndex::from_calculators`
+for custom calculators. The checked `try_get_previous_business_day`, `try_get_next_business_day`
+and `try_get_calculated_business_day` methods return a `CalendarError` if adjustment fails.
 
 ## Solving a payment
 
@@ -1232,7 +1237,7 @@ financial-product examples using these features. Key changes when upgrading from
   and [`TriggeredTransaction`](crate::TriggeredTransaction) take a unique `name` first.
   [`BusinessDayAdjustment`](crate::BusinessDayAdjustment) adds
   `NextWorkingDayThisMonthOrPrevious` (Modified Following) and full runtime support via
-  [`business_calendar`](crate::business_calendar) (`Calendar`, `AggregateCalendar`, `WeekendMask`,
+  [`business_calendar`](crate::business_calendar) (`Calendar`, `WeekendMask`,
   `BusinessDayCalculation`, `BusinessDayCalculator`, `CalendarIndex`, `calendar_namespace`),
   `RuntimeBuilder::{calendar, calendar_calculator, default_calendar, default_calendars}`,
   `Schedule` / `ScheduleType` `.with_adjustment` / `.with_calendar` / `.with_calendars`,

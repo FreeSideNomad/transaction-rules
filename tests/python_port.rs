@@ -35,43 +35,57 @@ mod test_calendar {
 
         assert_eq!(
             d(2019, 4, 23),
-            calendar.get_next_business_day(d(2019, 4, 19))
+            calendar.try_get_next_business_day(d(2019, 4, 19)).unwrap()
         );
         assert_eq!(
             d(2019, 4, 18),
-            calendar.get_previous_business_day(d(2019, 4, 22))
+            calendar
+                .try_get_previous_business_day(d(2019, 4, 22))
+                .unwrap()
         );
 
         use BusinessDayCalculation::*;
         assert_eq!(
             d(2019, 4, 23),
-            calendar.get_calculated_business_day(d(2019, 4, 19), NextBusinessDay)
+            calendar
+                .try_get_calculated_business_day(d(2019, 4, 19), NextBusinessDay)
+                .unwrap()
         );
         assert_eq!(
             d(2019, 4, 18),
-            calendar.get_calculated_business_day(d(2019, 4, 22), PreviousBusinessDay)
+            calendar
+                .try_get_calculated_business_day(d(2019, 4, 22), PreviousBusinessDay)
+                .unwrap()
         );
         assert_eq!(
             d(2019, 4, 18),
-            calendar.get_calculated_business_day(d(2019, 4, 20), ClosestBusinessDayOrNext)
+            calendar
+                .try_get_calculated_business_day(d(2019, 4, 20), ClosestBusinessDayOrNext)
+                .unwrap()
         );
         assert_eq!(
             d(2019, 4, 23),
-            calendar.get_calculated_business_day(d(2019, 4, 21), ClosestBusinessDayOrNext)
+            calendar
+                .try_get_calculated_business_day(d(2019, 4, 21), ClosestBusinessDayOrNext)
+                .unwrap()
         );
         assert_eq!(
             d(2019, 8, 30),
             calendar
-                .get_calculated_business_day(d(2019, 8, 31), NextBusinessDayThisMonthOrPrevious)
+                .try_get_calculated_business_day(d(2019, 8, 31), NextBusinessDayThisMonthOrPrevious)
+                .unwrap()
         );
         assert_eq!(
             d(2019, 9, 30),
             calendar
-                .get_calculated_business_day(d(2019, 9, 29), NextBusinessDayThisMonthOrPrevious)
+                .try_get_calculated_business_day(d(2019, 9, 29), NextBusinessDayThisMonthOrPrevious)
+                .unwrap()
         );
         assert_eq!(
             d(2019, 9, 29),
-            calendar.get_calculated_business_day(d(2019, 9, 29), AnyDay)
+            calendar
+                .try_get_calculated_business_day(d(2019, 9, 29), AnyDay)
+                .unwrap()
         );
     }
 }

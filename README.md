@@ -46,13 +46,14 @@ credit, treasury bonds, escrow & brokerage margin).
   rounding) unless its transaction type keeps maximum precision.
 - **Tiered, value-dated rates, properties and account dates.**
 - **Native business-day adjustment & calendars (`business-calendar 0.1`):** re-exports `Calendar`,
-  `AggregateCalendar`, `WeekendMask`, `BusinessDayCalculation`, `BusinessDayCalculator`,
+  `WeekendMask`, `BusinessDayCalculation`, `BusinessDayCalculator`,
   `CalendarIndex`, `HolidayDate`, `CalendarError`, and `calendar_namespace`. Schedules support all
   five `BusinessDayAdjustment` conventions — including `NextWorkingDayThisMonthOrPrevious` (Modified
-  Following) — with single or joint aggregate calendars (e.g. `["US", "CA"]` or US + Israel via
+  Following) — with single or joint calendars (e.g. `["US", "CA"]` or US + Israel via
   `WeekendMask::FRIDAY_SATURDAY`), configured via `RuntimeBuilder::calendar` /
   `default_calendars`, `ScheduleType::with_adjustment` / `.with_calendars`, and
-  `OpenParams::with_calendars`.
+  `OpenParams::with_calendars`. Standalone calendars offer checked `try_get_*` methods.
+  Combine calendars with `CalendarIndex::intersection` or `CalendarIndex::from_calculators`.
 - **Extensible without forking:** register functions, variables, shared objects, per-account
   objects and rate-table methods on `AccountTypeRuntime::builder`.
 - **Checked up front:** unknown names and wrong argument counts in product formulas, and trigger

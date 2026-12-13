@@ -231,9 +231,9 @@ fn business_calendar_reexports_weekends_aggregates_and_errors() {
     assert!(!combined.is_business_day(d(2027, 7, 5))); // US holiday
     assert!(!combined.is_business_day(d(2027, 7, 2))); // Friday (IL weekend)
 
-    // AggregateCalendar error cases & intersection (non-sequential) semantics (C2, M13)
+    // Joint calendar error cases & intersection (non-sequential) semantics (C2, M13)
     assert!(matches!(
-        AggregateCalendar::new(vec![]),
+        CalendarIndex::from_calculators(vec![]),
         Err(CalendarError::EmptyAggregate)
     ));
     let only_weekends = Calendar::new("WEEKEND_ONLY", false).with_weekends(
@@ -248,14 +248,12 @@ fn business_calendar_reexports_weekends_aggregates_and_errors() {
     );
     let only_weekdays = Calendar::new("WEEKDAY_ONLY", false);
     assert!(matches!(
-        CalendarIndex::intersection(&[
-            only_weekends.to_index().unwrap(),
-            only_weekdays.to_index().unwrap(),
-        ]),
+        CalendarIndex::intersection(&[only_weekends.to_index(), only_weekdays.to_index(),]),
         Err(CalendarError::NoBusinessDay)
     ));
     let agg_disjoint =
-        AggregateCalendar::new(vec![Arc::new(only_weekends), Arc::new(only_weekdays)]).unwrap();
+        CalendarIndex::from_calculators(vec![Arc::new(only_weekends), Arc::new(only_weekdays)])
+            .unwrap();
     assert!(matches!(
         agg_disjoint.try_get_calculated_business_day(
             d(2027, 2, 1),
@@ -270,8 +268,7 @@ fn business_calendar_reexports_weekends_aggregates_and_errors() {
     cal_a.add("Wed", d(2027, 2, 3));
     let mut cal_b = Calendar::new("B", false).with_weekends(WeekendMask::NONE);
     cal_b.add("Tue", d(2027, 2, 2));
-    let agg = AggregateCalendar::new(vec![Arc::new(cal_a), Arc::new(cal_b)]).unwrap();
-    let idx = agg.to_index().unwrap();
+    let idx = CalendarIndex::from_calculators(vec![Arc::new(cal_a), Arc::new(cal_b)]).unwrap();
     assert_eq!(
         idx.try_get_calculated_business_day(d(2027, 2, 1), BusinessDayCalculation::NextBusinessDay)
             .unwrap(),
@@ -317,16 +314,10 @@ fn business_calendar_reexports_weekends_aggregates_and_errors() {
     c2.add("Different B", d(2027, 7, 5));
     c2.add("Different A", d(2027, 1, 1));
     c2.add("Duplicate A", d(2027, 1, 1));
-    assert_eq!(
-        c1.to_index().unwrap().fingerprint(),
-        c2.to_index().unwrap().fingerprint()
-    );
+    assert_eq!(c1.to_index().fingerprint(), c2.to_index().fingerprint());
     let mut c3 = c2.clone();
     c3.add("Extra", d(2027, 12, 24));
-    assert_ne!(
-        c1.to_index().unwrap().fingerprint(),
-        c3.to_index().unwrap().fingerprint()
-    );
+    assert_ne!(c1.to_index().fingerprint(), c3.to_index().fingerprint());
 
     // Date::MIN / Date::MAX closed boundaries fail cleanly with checked errors (M12)
     let mut min_closed = Calendar::new("MIN_MAX_CLOSED", false).with_weekends(WeekendMask::NONE);
@@ -334,7 +325,7 @@ fn business_calendar_reexports_weekends_aggregates_and_errors() {
     let max_date = Date::MAX;
     min_closed.add("Min", min_date);
     min_closed.add("Max", max_date);
-    let min_max_idx = min_closed.to_index().unwrap();
+    let min_max_idx = min_closed.to_index();
     assert!(matches!(
         min_max_idx.try_get_previous_business_day(min_date),
         Err(CalendarError::NoPreviousBusinessDay(_))
@@ -355,7 +346,7 @@ fn business_calendar_reexports_weekends_aggregates_and_errors() {
 
 #[test]
 fn c1_backward_cutoff_includes_adjusted_previous_closest_and_modified_following() {
-    let base_idx = Calendar::new("STD", false).to_index().unwrap();
+    let base_idx = Calendar::new("STD", false).to_index();
 
     // Sat 2025-03-29 -> Fri 2025-03-28 under Previous and Closest
     for adj in [
@@ -398,7 +389,7 @@ fn c1_backward_cutoff_includes_adjusted_previous_closest_and_modified_following(
     // Modified Following on Sat 2025-03-29 when Mon 2025-03-31 is a holiday -> Fri 2025-03-28
     let mut mar_hol = Calendar::new("MAR_HOL", false);
     mar_hol.add("Month-end holiday", d(2025, 3, 31));
-    let mar_idx = mar_hol.to_index().unwrap();
+    let mar_idx = mar_hol.to_index();
     let mut mod_fol_hol = Schedule::new(d(2025, 3, 29), EndType::EndRepeats, Frequency::Daily, 1)
         .with_adjustment(BusinessDayAdjustment::NextWorkingDayThisMonthOrPrevious);
     mod_fol_hol.number_of_repeats = 1;
@@ -417,9 +408,9 @@ fn c1_backward_cutoff_includes_adjusted_previous_closest_and_modified_following(
 
 #[test]
 fn schedule_equivalence_across_all_adjustments_calendars_and_frequencies() {
-    let us_idx = cal_us().to_index().unwrap();
-    let ca_idx = cal_ca().to_index().unwrap();
-    let il_idx = cal_il().to_index().unwrap();
+    let us_idx = cal_us().to_index();
+    let ca_idx = cal_ca().to_index();
+    let il_idx = cal_il().to_index();
     let us_ca_idx = CalendarIndex::intersection(&[us_idx.clone(), ca_idx.clone()]).unwrap();
     let us_il_idx = CalendarIndex::intersection(&[us_idx.clone(), il_idx.clone()]).unwrap();
 
@@ -505,7 +496,7 @@ fn schedule_equivalence_across_all_adjustments_calendars_and_frequencies() {
     }
 
     // M4 explicit anchor fixture check for Monthly 31st in 2026
-    let std_idx = Calendar::new("STD", false).to_index().unwrap();
+    let std_idx = Calendar::new("STD", false).to_index();
     for (adj, feb, mar) in [
         (
             BusinessDayAdjustment::NextWorkingDay,
@@ -558,7 +549,7 @@ fn schedule_equivalence_across_all_adjustments_calendars_and_frequencies() {
     let mut min_closed = Calendar::new("MIN_CLOSED", false).with_weekends(WeekendMask::NONE);
     min_closed.add("Min", Date::MIN);
     min_closed.add("Max", Date::MAX);
-    let min_closed_idx = min_closed.to_index().unwrap();
+    let min_closed_idx = min_closed.to_index();
     let s_min = Schedule::new(Date::MIN, EndType::NoEnd, Frequency::Daily, 1)
         .with_adjustment(BusinessDayAdjustment::PreviousWorkingDay);
     assert!(matches!(
@@ -575,7 +566,7 @@ fn schedule_equivalence_across_all_adjustments_calendars_and_frequencies() {
 
 #[test]
 fn end_date_on_weekend_and_raw_after_end_date() {
-    let std_idx = Calendar::new("STD", false).to_index().unwrap();
+    let std_idx = Calendar::new("STD", false).to_index();
 
     // EndDate on Sunday 2027-01-31
     let make = |adj| {
@@ -635,7 +626,7 @@ fn end_date_on_weekend_and_raw_after_end_date() {
 
 #[test]
 fn m1_collapsed_repeats_consume_raw_count_and_ignore_end_date() {
-    let std_idx = Calendar::new("STD", false).to_index().unwrap();
+    let std_idx = Calendar::new("STD", false).to_index();
 
     // 3 daily repeats starting Sat 2026-01-31 (Sat 31, Sun 1, Mon 2) -> collapse into 1 Monday posting
     let mut s = Schedule::new(d(2026, 1, 31), EndType::EndRepeats, Frequency::Daily, 1)
@@ -674,7 +665,7 @@ fn m1_collapsed_repeats_consume_raw_count_and_ignore_end_date() {
 
 #[test]
 fn m2_include_and_exclude_dates_operate_on_value_dates() {
-    let std_idx = Calendar::new("STD", false).to_index().unwrap();
+    let std_idx = Calendar::new("STD", false).to_index();
 
     // Nominal Sat 2027-01-30 adjusts to Mon 2027-02-01.
     // 1. Explicit include on Sun 2027-01-31 stays Sunday (not adjusted).
@@ -712,7 +703,7 @@ fn m2_include_and_exclude_dates_operate_on_value_dates() {
 
 #[test]
 fn c3_raw_forecast_horizon_crossing_weekend() {
-    let std_idx = Calendar::new("STD", false).to_index().unwrap();
+    let std_idx = Calendar::new("STD", false).to_index();
 
     // Counterexample A: monthly/annual anchored on 2020-01-25.
     // Raw horizon last_date = Sat 2070-01-25 -> NextWorkingDay moves to Mon 2070-01-27.
