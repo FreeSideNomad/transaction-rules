@@ -33,7 +33,7 @@ fn open(rt: &AccountTypeRuntime) -> LiveAccount {
         },
     )
     .unwrap();
-    rt.take_postings(&mut acc);
+    rt.take_postings(&mut acc).unwrap();
     acc
 }
 
@@ -93,12 +93,12 @@ fn negotiated_rate() {
     let mut acc = open(&rt);
     let feb25 = d(2027, 2, 25);
     rt.advance(&mut acc, feb25).unwrap();
-    rt.take_postings(&mut acc);
+    rt.take_postings(&mut acc).unwrap();
     rt.apply_changes(&mut acc, &[AccountChange::Attach(negotiated(feb25))], &[])
         .unwrap();
     rt.advance(&mut acc, d(2027, 3, 3)).unwrap();
     assert_eq!(
-        accruals(&rt, &rt.take_postings(&mut acc)),
+        accruals(&rt, &rt.take_postings(&mut acc).unwrap()),
         vec![
             (feb25, dec!(0.1), false),
             (d(2027, 2, 26), dec!(0.1), false),
@@ -124,7 +124,7 @@ fn negotiated_rate() {
     )
     .unwrap();
     rt.advance(&mut acc, d(2027, 4, 2)).unwrap();
-    let accruals = accruals(&rt, &rt.take_postings(&mut acc));
+    let accruals = accruals(&rt, &rt.take_postings(&mut acc).unwrap());
     assert!(accruals.ends_with(&[(d(2027, 3, 31), dec!(0.2), false), (apr1, dec!(0.1), false),]));
 }
 
@@ -137,6 +137,7 @@ fn back_dated_negotiated_rate() {
     rt.advance(&mut acc, mar5).unwrap();
     let history: Vec<_> = rt
         .take_postings(&mut acc)
+        .unwrap()
         .into_iter()
         .filter(|t| t.value_date >= d(2027, 3, 1))
         .collect();
@@ -147,7 +148,7 @@ fn back_dated_negotiated_rate() {
     )
     .unwrap();
     assert_eq!(
-        accruals(&rt, &rt.take_postings(&mut acc)),
+        accruals(&rt, &rt.take_postings(&mut acc).unwrap()),
         (1..=4)
             .map(|day| (d(2027, 3, day), dec!(0.1), true))
             .collect::<Vec<_>>()
@@ -170,7 +171,7 @@ fn a_product_pricing_on_the_start_date_sees_the_replacement() {
     )
     .unwrap();
     rt.advance(&mut acc, d(2027, 3, 2)).unwrap();
-    let accruals = accruals(&rt, &rt.take_postings(&mut acc));
+    let accruals = accruals(&rt, &rt.take_postings(&mut acc).unwrap());
     assert!(accruals.ends_with(&[
         (d(2027, 2, 28), dec!(0.1), false),
         (d(2027, 3, 1), dec!(0.2), false),
@@ -258,7 +259,7 @@ fn bonus_rate() {
     let mut acc = open(&rt);
     let feb25 = d(2027, 2, 25);
     rt.advance(&mut acc, feb25).unwrap();
-    rt.take_postings(&mut acc);
+    rt.take_postings(&mut acc).unwrap();
     rt.apply_changes(
         &mut acc,
         &[
@@ -269,7 +270,7 @@ fn bonus_rate() {
     )
     .unwrap();
     rt.advance(&mut acc, d(2027, 6, 2)).unwrap();
-    let accruals = accruals(&rt, &rt.take_postings(&mut acc));
+    let accruals = accruals(&rt, &rt.take_postings(&mut acc).unwrap());
     let expected: Vec<_> = (1..=31)
         .flat_map(|day| {
             let date = d(2027, 3, day);
@@ -315,7 +316,7 @@ fn added_rate_starting_before_its_reader_covers_the_reader() {
     )
     .unwrap();
     rt.advance(&mut acc, d(2027, 3, 2)).unwrap();
-    let march1: Vec<_> = accruals(&rt, &rt.take_postings(&mut acc))
+    let march1: Vec<_> = accruals(&rt, &rt.take_postings(&mut acc).unwrap())
         .into_iter()
         .filter(|&(date, _, _)| date == d(2027, 3, 1))
         .collect();

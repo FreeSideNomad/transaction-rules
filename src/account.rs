@@ -112,6 +112,9 @@ impl OpenParams {
 pub struct AccountCore {
     /// Name of the product that opened the account.
     product: String,
+    /// Product shape hash when opened or last reopened (`None` in v0.2 JSON).
+    #[serde(default)]
+    pub(crate) product_shape: Option<u64>,
     /// Start date.
     pub(crate) start_date: Date,
     /// Position balances, in [`AccountType::positions`] order.
@@ -139,6 +142,8 @@ pub struct AccountCore {
     // ---- derived at open (not serialised; reopen or load to rebuild) ----
     #[serde(skip)]
     frame: Cell<Frame>,
+    #[serde(skip)]
+    pub(crate) transactions_read: Cell<bool>,
     #[serde(skip)]
     extensions: Extensions,
     #[serde(skip)]
@@ -298,6 +303,7 @@ impl AccountCore {
 
     /// Posted transactions, in posting order.
     pub fn transactions(&self) -> &[Transaction] {
+        self.transactions_read.set(true);
         &self.transactions
     }
 
@@ -385,6 +391,7 @@ impl AccountCore {
     pub(crate) fn clone_for_pending(&self) -> Self {
         AccountCore {
             product: self.product.clone(),
+            product_shape: self.product_shape,
             start_date: self.start_date,
             positions: self.positions.clone(),
             properties: self.properties.clone(),
@@ -400,6 +407,7 @@ impl AccountCore {
                 self.transactions.clone()
             },
             frame: self.frame.clone(),
+            transactions_read: Cell::new(false),
             extensions: self.extensions.clone(),
             plan: self.plan.clone(),
         }
@@ -477,6 +485,7 @@ impl AccountCore {
         let plan = plan_with_rules(rt, &params.rules, false)?;
         let mut core = AccountCore {
             product: p.name.clone(),
+            product_shape: Some(rt.shape_hash),
             start_date,
             positions: vec![Decimal::ZERO; p.positions.len()],
             properties,
@@ -497,6 +506,7 @@ impl AccountCore {
                 value_date: start_date,
                 transaction_amount: None,
             }),
+            transactions_read: Cell::new(false),
             extensions: Extensions::default(),
             plan,
         };
@@ -533,7 +543,7 @@ impl AccountCore {
         Ok(())
     }
 
-    pub(crate) fn check_reopen_shape(&self, p: &AccountType) -> Result<(), Error> {
+    pub(crate) fn check_reopen_shape(&self, p: &AccountType, shape_hash: u64) -> Result<(), Error> {
         self.check_product(p)?;
         let shape = [
             (self.positions.len(), p.positions.len(), "positions"),
@@ -573,6 +583,14 @@ impl AccountCore {
                 p.name,
                 p.transaction_types.len()
             )));
+        }
+        if let Some(saved_shape) = self.product_shape {
+            if saved_shape != shape_hash {
+                return Err(Error::AccountMismatch(format!(
+                    "account's product shape differs from product '{}'; it was opened with a different version of the product",
+                    p.name
+                )));
+            }
         }
         Ok(())
     }
@@ -647,8 +665,19 @@ impl ForecastAccount {
         mut acc: ForecastAccount,
     ) -> Result<ForecastAccount, Error> {
         let p = rt.product();
-        acc.core.check_reopen_shape(p)?;
+        acc.core.check_reopen_shape(p, rt.shape_hash)?;
+        // v0.2.0 stored solver-adjusted last instalments with `is_fixed: true` alongside
+        // `adjusted_last: Some(off)`. In 0.3, `fix_instalment` clears `adjusted_last`, so both
+        // set together identifies a migrated v0.2.0 adjustment rather than a user-fixed slot.
+        if let Some(off) = acc.adjusted_last {
+            if let Some(Some(slot)) = acc.instalments.get_mut(off) {
+                if slot.is_fixed {
+                    slot.is_fixed = false;
+                }
+            }
+        }
         rt.restore_plan(&mut acc.core)?;
+        acc.core.product_shape = Some(rt.shape_hash);
         acc.derive(p)?;
         Ok(acc)
     }
@@ -858,12 +887,14 @@ impl LiveAccount {
     /// A live account from saved state (checked by `state::load`).
     pub(crate) fn from_state(
         p: &AccountType,
+        shape_hash: u64,
         plan: Arc<Plan>,
         s: crate::state::AccountState,
     ) -> LiveAccount {
         LiveAccount {
             core: AccountCore {
                 product: p.name.clone(),
+                product_shape: Some(shape_hash),
                 start_date: s.start_date,
                 positions: s.positions,
                 properties: s.properties,
@@ -879,6 +910,7 @@ impl LiveAccount {
                     value_date: s.open_day,
                     transaction_amount: None,
                 }),
+                transactions_read: Cell::new(false),
                 extensions: Extensions::default(),
                 plan,
             },
@@ -901,7 +933,7 @@ impl LiveAccount {
                 "live accounts do not support instalments".into(),
             ));
         }
-        acc.core.check_reopen_shape(p)?;
+        acc.core.check_reopen_shape(p, rt.shape_hash)?;
         if acc.open_day < acc.core.start_date {
             return Err(Error::AccountMismatch(format!(
                 "account's open day {} is before its start date {}",
@@ -910,6 +942,7 @@ impl LiveAccount {
         }
         crate::state::check_snapshots(&acc.snapshots, p.positions.len(), acc.open_day, "account")?;
         rt.restore_plan(&mut acc.core)?;
+        acc.core.product_shape = Some(rt.shape_hash);
         acc.core.set_frame(acc.open_day, None);
         acc.terms_hash = crate::state::terms_hash(&acc.core);
         Ok(acc)

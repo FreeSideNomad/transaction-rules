@@ -364,7 +364,7 @@ fn fee_waiver_suppresses_the_fee_for_the_period() {
     let mut acc = open_fee(&rt, d(2027, 1, 1), vec![waiver]);
     rt.advance(&mut acc, d(2027, 6, 1)).unwrap();
     assert_eq!(
-        fees(&rt, &rt.take_postings(&mut acc)),
+        fees(&rt, &rt.take_postings(&mut acc).unwrap()),
         vec![(d(2027, 1, 31), dec!(5)), (d(2027, 5, 31), dec!(5))]
     );
 }
@@ -408,7 +408,7 @@ fn a_replacement_runs_in_the_product_rules_slot() {
     );
     let mut acc = open_fee(&rt, d(2027, 1, 1), vec![after_fee, cheaper]);
     rt.advance(&mut acc, d(2027, 3, 1)).unwrap();
-    let postings = rt.take_postings(&mut acc);
+    let postings = rt.take_postings(&mut acc).unwrap();
     assert_eq!(
         fees(&rt, &postings),
         vec![(d(2027, 1, 31), dec!(5)), (d(2027, 2, 28), dec!(2))]
@@ -489,7 +489,7 @@ fn trigger_adds_keep_their_first_names_slot_across_versions() {
         })
         .unwrap();
     rt.advance(&mut acc, start).unwrap();
-    rt.take_postings(&mut acc);
+    rt.take_postings(&mut acc).unwrap();
     rt.post(
         &mut acc,
         &ExternalTransaction {
@@ -499,7 +499,7 @@ fn trigger_adds_keep_their_first_names_slot_across_versions() {
         },
     )
     .unwrap();
-    let postings = rt.take_postings(&mut acc);
+    let postings = rt.take_postings(&mut acc).unwrap();
     assert_eq!(
         postings.iter().map(|tx| tx.amount).collect::<Vec<_>>(),
         vec![dec!(1000), dec!(6), dec!(2), dec!(5), dec!(4)]
@@ -839,6 +839,7 @@ fn multiple_suppressions_on_one_rule_apply_only_within_their_periods() {
     rt.advance(&mut acc, d(2027, 6, 1)).unwrap();
     let fees: Vec<Date> = rt
         .take_postings(&mut acc)
+        .unwrap()
         .into_iter()
         .filter(|t| rt.product().transaction_type_name(t.transaction_type) == Some("monthly_fee"))
         .map(|t| t.value_date)

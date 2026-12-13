@@ -155,17 +155,22 @@ brings the instalment's position to zero on its solve date:
 3. With `adjust_last_payment`, the final instalment on or before the solve date is reduced by the
    overpayment, so the position ends at exactly zero.
 
-The account keeps the solved instalments; its positions are reset, ready to forecast.
-[`calculate_payment_from`](crate::AccountTypeRuntime::calculate_payment_from) solves only the
-instalments on or after a given date while leaving earlier slots and user-fixed slots untouched (and
-leaves the account unchanged on error). Callers fix and unfix individual slots explicitly with
-[`fix_instalment`](crate::AccountTypeRuntime::fix_instalment) and
+The account keeps the solved instalments; its positions are reset, ready to forecast. End-of-day
+instalment schedules evaluate through end-of-day processing on the solve date (without running
+the next day's start of day; public [`forecast`](crate::AccountTypeRuntime::forecast) keeps the
+opening-of-day convention). With `adjust_last_payment`, solving fails atomically with
+`Error::UnsolvablePayment` if the final-slot adjustment does not reach zero (for example on odd-cent
+step interactions). [`calculate_payment_from`](crate::AccountTypeRuntime::calculate_payment_from)
+solves only the instalments on or after a given date while leaving earlier slots and user-fixed slots
+untouched (and leaves the account unchanged on error). Callers fix and unfix individual slots
+explicitly with [`fix_instalment`](crate::AccountTypeRuntime::fix_instalment) and
 [`unfix_instalment`](crate::AccountTypeRuntime::unfix_instalment); `adjust_last_payment` adjusts the
-final instalment without marking it fixed, so re-solving recalculates it cleanly. If every slot from
-the solve date to maturity is fixed, solving leaves the slots unchanged and succeeds when the
-projected closing balance is under one cent, or returns `Error::UnsolvablePayment` naming the
-projected closing balance otherwise. [`instalments`](crate::AccountTypeRuntime::instalments) returns
-the current payment dates, amounts and fixed flags; unfixed instalments can also be set directly with
+final instalment without marking it fixed, so re-solving recalculates it cleanly. `Solved::last_payment`
+reports the actual final instalment on or before the solve date (including user-fixed final slots).
+If every slot from the solve date to maturity is fixed, solving leaves the slots unchanged and
+succeeds when the projected closing balance is under one cent, or returns `Error::UnsolvablePayment`
+naming the projected closing balance otherwise. [`instalments`](crate::AccountTypeRuntime::instalments)
+returns the current payment dates and amounts; unfixed instalments can also be set directly with
 [`AccountTypeRuntime::apply_calculated_instalment`](crate::AccountTypeRuntime::apply_calculated_instalment).
 
 ## Products as JSON
@@ -215,11 +220,13 @@ supports self-describing formats such as JSON (not non-self-describing binary fo
 [`LiveAccount::insert_extension`](crate::LiveAccount::insert_extension)) are not saved either;
 attach them again after loading.
 
-An account records the name and runtime id of the runtime that opened or reopened it. Every
-runtime method (including `position`, `schedule`, `evaluate` and `resolved_on`, which returns
-`Result<Resolved, Error>`) rejects an account from another product or runtime, and `reopen` /
-`reopen_live` rejects one whose product has since gained or lost positions, properties, dates,
-schedules or transaction types.
+An account records the name, product shape (`product_shape`, present on 0.3 accounts) and runtime
+id of the runtime that opened or reopened it. Every runtime method (including `take_postings`,
+`position`, `schedule`, `evaluate` and `resolved_on`, which returns `Result<Resolved, Error>`)
+rejects an account from another product or runtime, and `reopen` / `reopen_live` rejects one whose
+product changed shape (names, kinds, order, or field counts; 0.2 JSON without `product_shape`
+still checks counts). [`valuation_difference`](crate::valuation_difference) also returns
+`Result<_, Error>` (`Error::Arithmetic` on decimal overflow).
 
 ```rust
 # use transaction_rules::*;
@@ -263,11 +270,11 @@ between calls ([`AccountTypeRuntime::open_live`](crate::AccountTypeRuntime::open
   A false rule is a **rejection** ([`PostOutcome::Rejected`](crate::PostOutcome)), not an error.
   A rejection or an error leaves the account exactly as it was; postings an earlier call produced
   and the caller hasn't taken are kept.
-* **`take_postings(acc)`** removes and returns the postings produced since the last call. Each has
-  a `sequence`, unique and increasing per account, its triggering posting's sequence as `parent`,
-  and `positions_after`, the value of each position it changed right after it. Postings of
-  *internal* transaction types, which only drive formulas (for example a "balance went below the
-  minimum this month" flag), are never returned.
+* **`take_postings(acc)`** checks account ownership (`Result<Vec<Transaction>, Error>`), removes
+  and returns the postings produced since the last call. Each has a `sequence`, unique and increasing
+  per account, its triggering posting's sequence as `parent`, and `positions_after`, the value of each
+  position it changed right after it. Postings of *internal* transaction types, which only drive
+  formulas (for example a "balance went below the minimum this month" flag), are never returned.
 * **Back-valuation.** [`post_back_valued`](crate::AccountTypeRuntime::post_back_valued) posts a
   transaction with a value date up to `max_back_value_days` before the open day. The account keeps
   the positions at the start of each of those days (snapshots). The engine restores the snapshot of
@@ -275,19 +282,24 @@ between calls ([`AccountTypeRuntime::open_live`](crate::AccountTypeRuntime::open
   date immediately before posting the new transaction, and re-runs each day to the open day with the
   transaction included, re-posting the stored external postings passed in `history`. Scheduled and
   triggered postings are recomputed, except those of *frozen* types (capitalisation, tax, fees): a
-  re-run posts exactly what `history` holds for them, so a closed period stays closed. Wherever a
-  recomputed type's total for a value date differs from the stored total, the engine returns an
-  **adjustment** posting for the difference. Stored with the other postings, adjustments keep the
-  stored totals equal to the account's current view, so a later back-dated posting adjusts only by its
-  own effect.
+  re-run posts exactly what `history` holds for them at their scheduled slot (and fails atomically
+  with `Error::AccountMismatch` if a compatible product upgrade retired a frozen scheduled slot), so
+  a closed period stays closed. Wherever a recomputed type's total for a value date differs from the
+  stored total, the engine returns an **adjustment** posting for the difference (`positions_after`
+  on adjustments reflects the post-replay open-day balances). Stored with the other postings,
+  adjustments keep the stored totals equal to the account's current view, so a later back-dated
+  posting adjusts only by its own effect.
 * **A day-end computed in advance.** [`pending`](crate::AccountTypeRuntime::pending) computes
   the open day's day-end now, as if nothing else is posted that day, without changing the
   account: its postings, the positions after them and the next day's snapshot, as a serialisable
   [`Pending`](crate::Pending). [`roll`](crate::AccountTypeRuntime::roll) later closes the day with
   exactly those figures and evaluates nothing: the account ends as `advance` to the next day would
   leave it, and the next `take_postings` returns the postings. `roll` refuses a `Pending` for
-  another day, one computed before the account last changed, one computed under another product
-  version, or one computed under other account rules or terms (`terms_hash`).
+  another day, one computed before the account last changed (including when untaken postings observed
+  by custom namespaces via `acc.transactions()` were drained, tracked in `base_untaken`), one
+  computed under another product version, or one computed under other account terms (`terms_hash`
+  covers `start_date`, `dates`, `schedules`, `rules`, `dated_dates`, `properties` and
+  `dated_properties`).
 * **State.** [`save_state`](crate::AccountTypeRuntime::save_state) gives an
   [`AccountState`](crate::AccountState): positions, properties, dates (including value-dated
   dates), account rules, schedules, the open day, the next sequence and the snapshots, with no
@@ -320,14 +332,14 @@ let mut acc = rt.open_live(OpenParams { start_date: Some(date(2027, 1, 1)), ..De
 let deposit = |amount, day| ExternalTransaction { transaction_type: "deposit".into(), amount, value_date: day };
 assert_eq!(rt.post(&mut acc, &deposit(dec!(1000), date(2027, 1, 1)))?, PostOutcome::Posted);
 rt.advance(&mut acc, date(2027, 1, 4))?;                  // day-ends for 1, 2 and 3 January
-let stored = rt.take_postings(&mut acc);                  // the deposit and three accruals of 0.10
+let stored = rt.take_postings(&mut acc)?;                  // the deposit and three accruals of 0.10
 
 let withdrawal = ExternalTransaction { transaction_type: "withdrawal".into(), amount: dec!(5000), value_date: date(2027, 1, 4) };
 assert!(matches!(rt.post(&mut acc, &withdrawal)?, PostOutcome::Rejected { .. }));
 
 // a deposit back-dated to 2 January: itself, then adjustments for 2 and 3 January
 rt.post_back_valued(&mut acc, &deposit(dec!(1000), date(2027, 1, 2)), &stored[2..])?;
-let out = rt.take_postings(&mut acc);
+let out = rt.take_postings(&mut acc)?;
 assert_eq!(out.iter().filter(|t| t.adjustment).map(|t| t.amount).collect::<Vec<_>>(), vec![dec!(0.1), dec!(0.1)]);
 
 let state = rt.save_state(&acc)?;                          // store it; later:
@@ -379,7 +391,7 @@ rt.post(&mut acc, &ExternalTransaction {
     transaction_type: "deposit".into(), amount: dec!(1000), value_date: date(2027, 1, 1),
 })?;
 rt.advance(&mut acc, date(2027, 1, 20))?;
-rt.take_postings(&mut acc);
+rt.take_postings(&mut acc)?;
 
 // Waive the monthly fee for February, March and April (effective_to is exclusive).
 let waiver = AccountRule {
@@ -392,7 +404,7 @@ let waiver = AccountRule {
 rt.apply_changes(&mut acc, &[AccountChange::Attach(waiver)], &[])?;
 
 rt.advance(&mut acc, date(2027, 6, 1))?;
-let fee_dates: Vec<Date> = rt.take_postings(&mut acc).into_iter()
+let fee_dates: Vec<Date> = rt.take_postings(&mut acc)?.into_iter()
     .filter(|t| rt.product().transaction_type_name(t.transaction_type) == Some("monthly_fee"))
     .map(|t| t.value_date)
     .collect();
@@ -439,14 +451,19 @@ assert!(rt.resolved_on(&acc, date(2027, 3, 31))?.scheduled_transactions.is_empty
   [`PropertyValue`](crate::PropertyValue)). `AccountChange::Date` and `AccountChange::Property`
   record a new value from `from`, promoting a plain value to a series with its opening value on
   `start_date`. In formulas, `account.<property>` and `account.<date>` read the value in effect on
-  `value_date` (the latest entry `<= value_date`), and `account.<name>[d]` reads on `d`.
+  `value_date` (the latest entry `<= value_date`), and `account.<name>[d]` reads on `d` (including
+  future dates if indexed explicitly). Product positions, properties and dates may not be named
+  `start_date`, which is reserved for the account's opening date. Trigger-cycle validation checks
+  the union of product and all attached account trigger versions regardless of period.
 * **Anchor product schedules on `account.start_date`, not `value_date`.** Whenever an account has
   dated dates, each product schedule is evaluated into derived segments — one per boundary date
   (`start_date` plus every dated-date entry), evaluated with `value_date` set to that boundary —
   so a schedule ending at `account.end_date` automatically follows maturity changes. Anchor product
   schedule start expressions on `account.start_date`, not `value_date`, or each segment will shift
   the schedule's anchor date. Supplied schedules (`OpenParams::schedules`) and account-added
-  schedules are not re-evaluated on date boundaries.
+  schedules are not re-evaluated on date boundaries. Note that a segment expression reading an
+  explicit future date (`account.<prop>[future_date]`) re-reads that lookup whenever a batch changes
+  a property and rebuilds segments.
 * **Cap debiting rules.** Scheduled postings are not checked against product constraints, and
   `apply_changes` never rejects on constraints. Write debiting account rules (such as standing
   orders) with a balance cap — e.g. `min(250, max(0, account.balance))` — so a scheduled debit
@@ -459,9 +476,10 @@ assert!(rt.resolved_on(&acc, date(2027, 3, 31))?.scheduled_transactions.is_empty
   slots and user-fixed slots alone and targeting the latest value of the maturity date; the result is
   returned in [`Applied::solved`](crate::Applied::solved) and can be inspected with
   [`instalments`](crate::AccountTypeRuntime::instalments). Payment holidays, maturity extensions,
-  rate replacements and dated-property margin changes all re-solve in one batch. If a batch makes
-  the loan unsolvable (such as moving the maturity before `A` or leaving no unfixed instalment on or
-  after `A` with a non-zero projected balance), `apply_changes` returns an error and leaves the
+  rate replacements and dated-property margin changes all re-solve in one batch. If a batch removes
+  all remaining slots while the loan is already repaid (`|balance| < 0.01` on maturity), the batch
+  succeeds with `solved: None`; otherwise (such as moving the maturity before `A` or leaving an
+  unpaid loan with no remaining unfixed slots), `apply_changes` returns an error and leaves the
   account unchanged.
 * **Inspection, upgrades and expression caching.** Use [`rules`](crate::AccountTypeRuntime::rules)
   to read attached versions, [`resolved_on`](crate::AccountTypeRuntime::resolved_on) to inspect the

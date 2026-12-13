@@ -24,7 +24,7 @@ fn ledger(
     let mut acc = opened(rt, start);
     rt.post(&mut acc, &deposit(balance, start)).unwrap();
     rt.advance(&mut acc, to).unwrap();
-    let ts = rt.take_postings(&mut acc);
+    let ts = rt.take_postings(&mut acc).unwrap();
     (acc, ts)
 }
 
@@ -92,7 +92,7 @@ fn untaken_postings_and_history_outside_the_window_are_errors() {
         untaken.message(),
         "take the postings of earlier calls first"
     );
-    rt.take_postings(&mut acc);
+    rt.take_postings(&mut acc).unwrap();
     let outside_history = rt
         .post_back_valued(&mut acc, &deposit(dec!(1), d(2027, 1, 8)), &ts)
         .unwrap_err();
@@ -115,7 +115,7 @@ fn a_back_dated_deposit_returns_itself_and_adjustments_for_the_earlier_days() {
         )
         .unwrap();
     assert_eq!(r, PostOutcome::Posted);
-    let out = rt.take_postings(&mut acc);
+    let out = rt.take_postings(&mut acc).unwrap();
     assert_eq!(out[0].amount, dec!(2000));
     assert!(!out[0].adjustment);
     let adj: Vec<_> = out[1..]
@@ -161,7 +161,7 @@ fn a_rejection_leaves_the_account_unchanged() {
         (acc.positions().to_vec(), rt.save_state(&acc).unwrap()),
         before
     );
-    assert!(rt.take_postings(&mut acc).is_empty());
+    assert!(rt.take_postings(&mut acc).unwrap().is_empty());
 }
 
 #[test]
@@ -174,7 +174,7 @@ fn a_zero_amount_produces_no_adjustments() {
         &since(&ts, d(2027, 1, 5)),
     )
     .unwrap();
-    let out = rt.take_postings(&mut acc);
+    let out = rt.take_postings(&mut acc).unwrap();
     assert_eq!(out.len(), 1);
     assert_eq!(out[0].amount, Decimal::ZERO);
 }
@@ -189,7 +189,7 @@ fn a_back_dated_posting_on_the_start_date_uses_the_start_snapshot() {
         &since(&ts, d(2027, 1, 5)),
     )
     .unwrap();
-    let out = rt.take_postings(&mut acc);
+    let out = rt.take_postings(&mut acc).unwrap();
     assert_eq!(out.iter().filter(|t| t.adjustment).count(), 3); // 5, 6, 7 January
 }
 
@@ -203,7 +203,7 @@ fn repeated_back_dating_never_double_counts() {
     let mut stored: Vec<Transaction> = Vec::new();
     let post = |acc: &mut LiveAccount, stored: &mut Vec<Transaction>, tx: ExternalTransaction| {
         assert_eq!(rt.post(acc, &tx).unwrap(), PostOutcome::Posted);
-        stored.extend(rt.take_postings(acc));
+        stored.extend(rt.take_postings(acc).unwrap());
     };
     post(&mut acc, &mut stored, deposit(dec!(9500), start));
     for (day, tx_day, amount) in [
@@ -213,7 +213,7 @@ fn repeated_back_dating_never_double_counts() {
         (22, 12, dec!(7.77)),
     ] {
         rt.advance(&mut acc, d(2027, 1, day)).unwrap();
-        stored.extend(rt.take_postings(&mut acc));
+        stored.extend(rt.take_postings(&mut acc).unwrap());
         let v = d(2027, 1, tx_day);
         let history: Vec<Transaction> = stored
             .iter()
@@ -225,7 +225,7 @@ fn repeated_back_dating_never_double_counts() {
                 .unwrap(),
             PostOutcome::Posted
         );
-        stored.extend(rt.take_postings(&mut acc));
+        stored.extend(rt.take_postings(&mut acc).unwrap());
     }
     let end = d(2027, 1, 22);
     // the forecast: every external posting at its value date, in the order stored

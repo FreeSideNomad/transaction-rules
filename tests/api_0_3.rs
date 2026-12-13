@@ -148,7 +148,7 @@ fn non_exhaustive_return_types_and_config_defaults() {
         .unwrap();
     rt.forecast(&mut f1, d(2027, 1, 2)).unwrap();
     rt.forecast(&mut f2, d(2027, 1, 2)).unwrap();
-    let diff = valuation_difference(rt.product(), f1.transactions(), f2.transactions());
+    let diff = valuation_difference(rt.product(), f1.transactions(), f2.transactions()).unwrap();
     let TransactionDifference {
         transaction_type,
         amount,

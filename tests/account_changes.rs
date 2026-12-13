@@ -28,7 +28,7 @@ fn setup(rt: &AccountTypeRuntime, to: Date) -> (LiveAccount, Vec<Transaction>) {
     rt.post(&mut acc, &deposit(dec!(1000), d(2027, 1, 1)))
         .unwrap();
     rt.advance(&mut acc, to).unwrap();
-    let stored = rt.take_postings(&mut acc);
+    let stored = rt.take_postings(&mut acc).unwrap();
     (acc, stored)
 }
 fn since(ts: &[Transaction], from: Date) -> Vec<Transaction> {
@@ -55,7 +55,7 @@ fn back_dated_waiver_of_a_frozen_fee_changes_nothing_stored() {
         &since(&stored, d(2027, 1, 25)),
     )
     .unwrap();
-    assert!(rt.take_postings(&mut acc).is_empty()); // no adjustment for fee or accrual
+    assert!(rt.take_postings(&mut acc).unwrap().is_empty()); // no adjustment for fee or accrual
 }
 
 #[test]
@@ -75,7 +75,7 @@ fn back_dated_waiver_of_a_non_frozen_fee_adjusts() {
         &since(&stored, d(2027, 1, 25)),
     )
     .unwrap();
-    let out = rt.take_postings(&mut acc);
+    let out = rt.take_postings(&mut acc).unwrap();
     assert_eq!(
         by_type(&rt, &out, "monthly_fee"),
         vec![(d(2027, 1, 31), dec!(-5), true)]
@@ -140,7 +140,7 @@ fn standing_order_supersede_in_one_batch() {
     )
     .unwrap();
     rt.advance(&mut acc, d(2027, 5, 10)).unwrap();
-    let out = rt.take_postings(&mut acc);
+    let out = rt.take_postings(&mut acc).unwrap();
     assert_eq!(
         by_type(&rt, &out, "standing_order_out"),
         vec![
@@ -167,7 +167,11 @@ fn standing_order_supersede_in_one_batch() {
     .unwrap();
     rt.advance(&mut acc, d(2027, 5, 16)).unwrap();
     assert_eq!(
-        by_type(&rt, &rt.take_postings(&mut acc), "standing_order_out"),
+        by_type(
+            &rt,
+            &rt.take_postings(&mut acc).unwrap(),
+            "standing_order_out"
+        ),
         vec![(d(2027, 5, 15), dec!(300), false)]
     );
 }
@@ -213,7 +217,11 @@ fn a_capped_standing_order_never_overdraws() {
     )
     .unwrap();
     rt.advance(&mut acc, d(2027, 4, 16)).unwrap();
-    let so = by_type(&rt, &rt.take_postings(&mut acc), "standing_order_out");
+    let so = by_type(
+        &rt,
+        &rt.take_postings(&mut acc).unwrap(),
+        "standing_order_out",
+    );
     assert_eq!(
         so,
         vec![
@@ -265,7 +273,7 @@ fn a_change_on_the_open_day_applies_from_now_on() {
     )
     .unwrap();
     rt.advance(&mut acc, d(2027, 3, 15)).unwrap();
-    rt.take_postings(&mut acc); // 250.00 posted at start of day
+    rt.take_postings(&mut acc).unwrap(); // 250.00 posted at start of day
     rt.apply_changes(
         &mut acc,
         &[AccountChange::Close {
@@ -275,9 +283,16 @@ fn a_change_on_the_open_day_applies_from_now_on() {
         &[],
     )
     .unwrap();
-    assert!(rt.take_postings(&mut acc).is_empty());
+    assert!(rt.take_postings(&mut acc).unwrap().is_empty());
     rt.advance(&mut acc, d(2027, 4, 16)).unwrap();
-    assert!(by_type(&rt, &rt.take_postings(&mut acc), "standing_order_out").is_empty());
+    assert!(
+        by_type(
+            &rt,
+            &rt.take_postings(&mut acc).unwrap(),
+            "standing_order_out"
+        )
+        .is_empty()
+    );
 }
 
 #[test]
@@ -305,7 +320,7 @@ fn sweep_trigger_posts_and_constraints_run_after_both() {
             .unwrap(),
         PostOutcome::Posted
     );
-    let out = rt.take_postings(&mut acc);
+    let out = rt.take_postings(&mut acc).unwrap();
     assert_eq!(
         by_type(&rt, &out, "sweep_out"),
         vec![(d(2027, 1, 5), dec!(3000), false)]
@@ -424,11 +439,11 @@ fn back_dated_replacement_reposts_the_frozen_fee_once_at_its_slot() {
         &since(&stored, d(2027, 1, 25)),
     )
     .unwrap();
-    assert!(rt.take_postings(&mut acc).is_empty());
+    assert!(rt.take_postings(&mut acc).unwrap().is_empty());
     assert_eq!(rt.position(&acc, "balance").unwrap(), dec!(995));
     rt.advance(&mut acc, d(2027, 2, 4)).unwrap();
     assert_eq!(
-        by_type(&rt, &rt.take_postings(&mut acc), "monthly_fee"),
+        by_type(&rt, &rt.take_postings(&mut acc).unwrap(), "monthly_fee"),
         vec![(d(2027, 2, 3), dec!(8), false)]
     );
 }
@@ -453,7 +468,7 @@ fn replaying_a_frozen_external_keeps_its_stored_trigger_children() {
     );
     rt.apply_changes(&mut acc, &[AccountChange::Attach(waiver)], &stored)
         .unwrap();
-    assert!(rt.take_postings(&mut acc).is_empty());
+    assert!(rt.take_postings(&mut acc).unwrap().is_empty());
     assert_eq!(rt.position(&acc, "balance").unwrap(), dec!(995));
     assert_eq!(rt.position(&acc, "accrued").unwrap(), dec!(0.199));
 }
@@ -477,7 +492,7 @@ fn dated_changes_use_the_earliest_day_and_rebuild_product_schedule_segments() {
     rt.post(&mut acc, &deposit(dec!(1000), d(2027, 1, 1)))
         .unwrap();
     rt.advance(&mut acc, d(2027, 3, 3)).unwrap();
-    let stored = rt.take_postings(&mut acc);
+    let stored = rt.take_postings(&mut acc).unwrap();
     let from = d(2027, 1, 31);
     rt.apply_changes(
         &mut acc,
@@ -497,7 +512,7 @@ fn dated_changes_use_the_earliest_day_and_rebuild_product_schedule_segments() {
     )
     .unwrap();
     assert_eq!(
-        by_type(&rt, &rt.take_postings(&mut acc), "monthly_fee"),
+        by_type(&rt, &rt.take_postings(&mut acc).unwrap(), "monthly_fee"),
         vec![
             (d(2027, 1, 31), dec!(2), true),
             (d(2027, 2, 28), dec!(-5), true),
@@ -525,7 +540,7 @@ fn untaken_postings_block_forward_changes() {
     assert_eq!(err.message(), "take the postings of earlier calls first");
     assert!(rt.rules(&acc).is_empty());
     assert_eq!(
-        by_type(&rt, &rt.take_postings(&mut acc), "deposit"),
+        by_type(&rt, &rt.take_postings(&mut acc).unwrap(), "deposit"),
         vec![(d(2027, 1, 5), dec!(20), false)]
     );
 }
@@ -561,7 +576,7 @@ fn a_replay_formula_error_leaves_the_account_unchanged() {
             .contains("error calculating monthly_fee on 2027-01-31")
     );
     assert_eq!(serde_json::to_string(&acc).unwrap(), before);
-    assert!(rt.take_postings(&mut acc).is_empty());
+    assert!(rt.take_postings(&mut acc).unwrap().is_empty());
 }
 
 #[test]
@@ -592,7 +607,7 @@ fn a_forward_change_makes_pending_stale() {
     let fresh = rt.pending(&acc).unwrap();
     rt.roll(&mut acc, &fresh).unwrap();
     rt.advance(&mut acc, d(2027, 2, 1)).unwrap();
-    assert!(by_type(&rt, &rt.take_postings(&mut acc), "monthly_fee").is_empty());
+    assert!(by_type(&rt, &rt.take_postings(&mut acc).unwrap(), "monthly_fee").is_empty());
     assert_eq!(rt.position(&acc, "balance").unwrap(), dec!(1000));
 }
 
@@ -692,7 +707,11 @@ fn an_account_add_named_like_a_new_product_rule_still_loads() {
         .advance(&mut loaded, from.tomorrow().unwrap())
         .unwrap();
     assert_eq!(
-        by_type(&changed, &changed.take_postings(&mut loaded), "monthly_fee"),
+        by_type(
+            &changed,
+            &changed.take_postings(&mut loaded).unwrap(),
+            "monthly_fee"
+        ),
         vec![
             (d(2027, 1, 30), dec!(3), false),
             (d(2027, 1, 31), dec!(5), false),
@@ -724,7 +743,7 @@ fn restored_dated_dates_rebuild_segments_without_changing_supplied_schedules() {
             ));
         }
         let mut acc = rt.open_live(params).unwrap();
-        rt.take_postings(&mut acc);
+        rt.take_postings(&mut acc).unwrap();
         let pending = rt.pending(&acc).unwrap();
         rt.apply_changes(
             &mut acc,
@@ -756,7 +775,7 @@ fn restored_dated_dates_rebuild_segments_without_changing_supplied_schedules() {
             vec![(d(2027, 1, 31), dec!(5), false)]
         };
         assert_eq!(
-            by_type(&rt, &rt.take_postings(&mut loaded), "monthly_fee"),
+            by_type(&rt, &rt.take_postings(&mut loaded).unwrap(), "monthly_fee"),
             expected
         );
     }
@@ -786,7 +805,7 @@ fn terms_hash_normalises_decimals_and_ignores_recorded_on() {
             ..Default::default()
         })
         .unwrap();
-    rt.take_postings(&mut acc);
+    rt.take_postings(&mut acc).unwrap();
     rt.apply_changes(
         &mut acc,
         &[AccountChange::Property {
@@ -845,7 +864,7 @@ fn pending_is_refused_after_every_change_kind_and_kept_after_failed_batch() {
             ..Default::default()
         })
         .unwrap();
-    rt.take_postings(&mut acc);
+    rt.take_postings(&mut acc).unwrap();
 
     // Failed batch must leave cached terms_hash untouched so earlier Pending still rolls.
     let before_fail = rt.pending(&acc).unwrap();
@@ -952,7 +971,7 @@ fn a_change_on_the_open_day_does_not_recompute_earlier_postings() {
     )
     .unwrap();
     rt.advance(&mut acc, d(2027, 3, 15)).unwrap();
-    rt.take_postings(&mut acc);
+    rt.take_postings(&mut acc).unwrap();
     assert_eq!(rt.position(&acc, "balance").unwrap(), dec!(740));
 
     // Close effective on the open day itself with empty history: balance stays 740.
@@ -965,7 +984,7 @@ fn a_change_on_the_open_day_does_not_recompute_earlier_postings() {
         &[],
     )
     .unwrap();
-    assert!(rt.take_postings(&mut acc).is_empty());
+    assert!(rt.take_postings(&mut acc).unwrap().is_empty());
     assert_eq!(rt.position(&acc, "balance").unwrap(), dec!(740));
 }
 
@@ -986,7 +1005,7 @@ fn back_dated_recompute_keeps_unique_snapshots() {
         &since(&history, from),
     )
     .unwrap();
-    rt.take_postings(&mut acc);
+    rt.take_postings(&mut acc).unwrap();
     let state = rt.save_state(&acc).unwrap();
     let dates: Vec<Date> = state.snapshots.iter().map(|(d, _)| *d).collect();
     assert!(
@@ -1036,7 +1055,7 @@ fn pending_is_refused_when_dated_dates_or_account_schedules_change() {
             ..Default::default()
         })
         .unwrap();
-    rt.take_postings(&mut acc);
+    rt.take_postings(&mut acc).unwrap();
 
     // 1. Overwriting an existing dated-date entry (same key count, different date value)
     //    invalidates an earlier Pending.

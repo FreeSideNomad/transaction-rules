@@ -210,41 +210,30 @@ impl Fnv {
     }
 }
 
-/// FNV-1a of four empty slices (rules, dated_dates, properties, dated_properties): 32 zero bytes.
-const EMPTY_TERMS_HASH: u64 = {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    let mut i = 0;
-    while i < 32 {
-        h = h.wrapping_mul(0x0100_0000_01b3);
-        i += 1;
-    }
-    if h == 0 { 1 } else { h }
-};
-
 // The order and tags define the persisted encoding. Slot order encodes property and date
 // indexes; BTreeMap entries are in date order. Rule audit timestamps are excluded.
 pub(crate) fn terms_hash(acc: &AccountCore) -> u64 {
-    let rules = acc.rules_slice();
-    let dated_dates = acc.dated_dates();
-    let dated_properties = acc.dated_properties();
-    if rules.is_empty()
-        && dated_dates.is_empty()
-        && acc.properties.is_empty()
-        && dated_properties.is_empty()
-    {
-        return EMPTY_TERMS_HASH;
-    }
     let mut h = Fnv::new();
+    h.date(acc.start_date);
+    h.len(acc.dates.len());
+    for &date in &acc.dates {
+        h.date(date);
+    }
+    h.len(acc.schedules.len());
+    for schedule in &acc.schedules {
+        h.schedule(schedule);
+    }
+    let rules = acc.rules_slice();
     h.len(rules.len());
     for rule in rules {
         h.rule(rule);
     }
-    h.dated(dated_dates, Fnv::date);
+    h.dated(acc.dated_dates(), Fnv::date);
     h.len(acc.properties.len());
     for &value in &acc.properties {
         h.decimal(value);
     }
-    h.dated(dated_properties, Fnv::decimal);
+    h.dated(acc.dated_properties(), Fnv::decimal);
     h.0.max(1)
 }
 
@@ -369,7 +358,7 @@ pub(crate) fn load(
         )));
     }
     check_snapshots(&s.snapshots, p.positions.len(), s.open_day, "state")?;
-    Ok(LiveAccount::from_state(p, plan, s))
+    Ok(LiveAccount::from_state(p, shape_hash, plan, s))
 }
 
 pub(crate) fn check_snapshots(
@@ -429,12 +418,40 @@ mod tests {
     }
 
     #[test]
-    fn empty_terms_hash_matches_fnv_encoding() {
-        let mut h = Fnv::new();
-        for _ in 0..4 {
-            h.len(0);
-        }
-        assert_eq!(EMPTY_TERMS_HASH, h.0.max(1));
+    fn terms_hash_includes_start_date_dates_and_schedules() {
+        let mut p = AccountType::new("terms");
+        p.add_position_type("balance");
+        p.add_date_type("due");
+        p.add_schedule_type(ScheduleType::new(
+            "daily",
+            Frequency::Daily,
+            EndType::NoEnd,
+            "1",
+            "account.due",
+        ));
+        let rt = AccountTypeRuntime::new(p).unwrap();
+        let a = rt
+            .open_live(OpenParams::new(d(2027, 1, 1)).with_date("due", d(2027, 1, 1)))
+            .unwrap();
+        let b = rt
+            .open_live(OpenParams::new(d(2027, 1, 1)).with_date("due", d(2027, 1, 2)))
+            .unwrap();
+        let c = rt
+            .open_live(OpenParams::new(d(2027, 1, 2)).with_date("due", d(2027, 1, 1)))
+            .unwrap();
+        let supplied = rt
+            .open_live(
+                OpenParams::new(d(2027, 1, 1))
+                    .with_date("due", d(2027, 1, 1))
+                    .with_schedule(
+                        "daily",
+                        Schedule::new(d(2027, 1, 1), EndType::NoEnd, Frequency::Daily, 2),
+                    ),
+            )
+            .unwrap();
+        assert_ne!(a.terms_hash, b.terms_hash);
+        assert_ne!(a.terms_hash, c.terms_hash);
+        assert_ne!(a.terms_hash, supplied.terms_hash);
     }
 
     #[test]
@@ -464,7 +481,7 @@ mod tests {
             .unwrap();
         assert!(acc.core.rules.is_none());
         assert!(acc.core.supplied_schedules.is_empty());
-        assert_eq!(acc.terms_hash, EMPTY_TERMS_HASH);
+        let initial_hash = acc.terms_hash;
         assert_eq!(acc.terms_hash, terms_hash(&acc));
         assert_eq!(acc.bench_terms_hash(), acc.terms_hash);
 
@@ -482,7 +499,7 @@ mod tests {
             .unwrap();
         assert!(acc.core.rules.is_some());
         assert_eq!(acc.terms_hash, terms_hash(&acc));
-        assert_ne!(acc.terms_hash, EMPTY_TERMS_HASH);
+        assert_ne!(acc.terms_hash, initial_hash);
 
         let mut cloned = acc.clone();
         assert!(Arc::ptr_eq(

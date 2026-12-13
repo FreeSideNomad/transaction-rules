@@ -162,16 +162,17 @@ impl RateType {
         let mut fee = Decimal::ZERO;
         let overflow = || Error::Arithmetic("fee arithmetic overflow".into());
         for t in self.tiers_at(value_date)? {
-            if t.from <= processed && processed < t.to {
-                let (part, last) = if to < t.to {
-                    (to.checked_sub(processed).ok_or_else(overflow)?, true)
-                } else {
-                    (t.to.checked_sub(processed).ok_or_else(overflow)?, false)
-                };
+            let start = processed.max(t.from);
+            if start >= to {
+                break;
+            }
+            if start < t.to {
+                let end = to.min(t.to);
+                let part = end.checked_sub(start).ok_or_else(overflow)?;
                 let band_fee = part.checked_mul(t.rate).ok_or_else(overflow)?;
                 fee = fee.checked_add(band_fee).ok_or_else(overflow)?;
-                processed = processed.checked_add(part).ok_or_else(overflow)?;
-                if last {
+                processed = end;
+                if end == to {
                     break;
                 }
             }
@@ -672,6 +673,17 @@ pub(crate) fn check_names(p: &AccountType) -> Result<(), Error> {
             p.transaction_types.len(),
             u16::MAX
         )));
+    }
+    for (kind, names) in [
+        ("position", &p.positions),
+        ("property", &p.properties),
+        ("date", &p.dates),
+    ] {
+        if names.iter().any(|n| n == "start_date") {
+            return Err(Error::InvalidProduct(format!(
+                "{kind} name 'start_date' is reserved for the account's opening date"
+            )));
+        }
     }
     unique("positions", p.positions.iter().map(String::as_str))?;
     unique("properties", p.properties.iter().map(String::as_str))?;

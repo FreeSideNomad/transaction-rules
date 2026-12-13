@@ -32,7 +32,7 @@ fn m4_an_account_restored_with_serde_is_refused_not_a_panic() {
     let start = d(2027, 1, 1);
     let mut acc = opened(&rt, start);
     rt.post(&mut acc, &deposit(dec!(100), start)).unwrap();
-    rt.take_postings(&mut acc);
+    rt.take_postings(&mut acc).unwrap();
     let mut back: LiveAccount =
         serde_json::from_str(&serde_json::to_string(&acc).unwrap()).unwrap();
     assert!(matches!(
@@ -85,7 +85,7 @@ fn m4_load_state_refuses_a_product_with_an_instalment() {
     let rt = AccountTypeRuntime::new(deposit_product()).unwrap();
     let start = d(2027, 1, 1);
     let mut acc = opened(&rt, start);
-    rt.take_postings(&mut acc);
+    rt.take_postings(&mut acc).unwrap();
     let state = rt.save_state(&acc).unwrap();
     let mut p2 = deposit_product();
     p2.version = 2;
@@ -116,7 +116,7 @@ fn m2_back_dating_across_a_month_end_keeps_the_ledger_reconciled() {
     let start = d(2027, 1, 20);
     let mut acc = opened(&rt, start);
     rt.post(&mut acc, &deposit(dec!(900), start)).unwrap();
-    let mut stored = rt.take_postings(&mut acc);
+    let mut stored = rt.take_postings(&mut acc).unwrap();
     for (to, v, amount) in [
         (d(2027, 2, 2), d(2027, 1, 29), dec!(150)),
         (d(2027, 2, 3), d(2027, 1, 31), dec!(5000)),
@@ -124,7 +124,7 @@ fn m2_back_dating_across_a_month_end_keeps_the_ledger_reconciled() {
         (d(2027, 3, 2), d(2027, 2, 27), dec!(80)),
     ] {
         rt.advance(&mut acc, to).unwrap();
-        stored.extend(rt.take_postings(&mut acc));
+        stored.extend(rt.take_postings(&mut acc).unwrap());
         let history: Vec<Transaction> = stored
             .iter()
             .filter(|t| t.value_date >= v)
@@ -135,7 +135,7 @@ fn m2_back_dating_across_a_month_end_keeps_the_ledger_reconciled() {
                 .unwrap(),
             PostOutcome::Posted
         );
-        stored.extend(rt.take_postings(&mut acc));
+        stored.extend(rt.take_postings(&mut acc).unwrap());
     }
     let p = rt.product();
     let mut untracked = std::collections::HashSet::new();

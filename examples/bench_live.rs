@@ -130,7 +130,7 @@ fn day_ends(rt: &AccountTypeRuntime, base: &LiveAccount, days: i32) -> f64 {
     for _ in 0..days / 10 {
         day = day.tomorrow().unwrap();
         rt.advance(&mut warm, day).unwrap();
-        std::hint::black_box(rt.take_postings(&mut warm));
+        std::hint::black_box(rt.take_postings(&mut warm).unwrap());
     }
     let mut acc = base.clone();
     let mut day = d(2027, 1, 1);
@@ -138,7 +138,7 @@ fn day_ends(rt: &AccountTypeRuntime, base: &LiveAccount, days: i32) -> f64 {
     for _ in 0..days {
         day = day.tomorrow().unwrap();
         rt.advance(&mut acc, day).unwrap();
-        std::hint::black_box(rt.take_postings(&mut acc));
+        std::hint::black_box(rt.take_postings(&mut acc).unwrap());
     }
     t.elapsed().as_secs_f64() * 1e6 / f64::from(days)
 }
@@ -156,7 +156,7 @@ fn main() {
             let mut acc = rt.load_state(state.clone()).unwrap();
             rt.post(&mut acc, &deposit(dec!(10), d(2027, 1, 1)))
                 .unwrap();
-            std::hint::black_box(rt.take_postings(&mut acc));
+            std::hint::black_box(rt.take_postings(&mut acc).unwrap());
             std::hint::black_box(rt.save_state(&acc).unwrap());
         },
     );
@@ -165,16 +165,16 @@ fn main() {
     time("advance by one ordinary day", "≤ 10 µs", 200_000, || {
         let mut acc = base.clone();
         rt.advance(&mut acc, d(2027, 1, 2)).unwrap();
-        std::hint::black_box(rt.take_postings(&mut acc));
+        std::hint::black_box(rt.take_postings(&mut acc).unwrap());
     });
 
     let mut at_month_end = january(&rt, dec!(25000));
     rt.advance(&mut at_month_end, d(2027, 1, 31)).unwrap();
-    rt.take_postings(&mut at_month_end);
+    rt.take_postings(&mut at_month_end).unwrap();
     time("advance over a month-end", "≤ 20 µs", 200_000, || {
         let mut acc = at_month_end.clone();
         rt.advance(&mut acc, d(2027, 2, 1)).unwrap();
-        std::hint::black_box(rt.take_postings(&mut acc));
+        std::hint::black_box(rt.take_postings(&mut acc).unwrap());
     });
 
     // 100 deposits a day for 11 days, then a deposit back-dated 10 days
@@ -187,7 +187,7 @@ fn main() {
             rt.post(&mut acc, &deposit(Decimal::new(100 + i, 2), date))
                 .unwrap();
         }
-        stored.extend(rt.take_postings(&mut acc));
+        stored.extend(rt.take_postings(&mut acc).unwrap());
     }
     let history: Vec<Transaction> = stored
         .iter()
@@ -202,7 +202,7 @@ fn main() {
             let mut a = acc.clone();
             rt.post_back_valued(&mut a, &deposit(dec!(50), d(2027, 1, 1)), &history)
                 .unwrap();
-            std::hint::black_box(rt.take_postings(&mut a));
+            std::hint::black_box(rt.take_postings(&mut a).unwrap());
         },
     );
 

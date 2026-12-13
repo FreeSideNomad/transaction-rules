@@ -54,6 +54,8 @@ pub(crate) struct Mode {
     pub(crate) log: Vec<(Transaction, bool)>,
     /// Posting the back-dated transaction (or its triggers) right now.
     pub(crate) in_tx: bool,
+    /// `(date, transaction_type)` keys from `history.frozen` consumed by a scheduled replay slot.
+    pub(crate) consumed_frozen: HashSet<(Date, u16)>,
 }
 
 impl Mode {
@@ -62,6 +64,7 @@ impl Mode {
             history: None,
             log: Vec::new(),
             in_tx: false,
+            consumed_frozen: HashSet::new(),
         }
     }
     fn takes_sequence(&self) -> bool {
@@ -218,16 +221,19 @@ pub(crate) fn run_scheduled(
             let entry = &acc.core.plan.scheduled_for(timing)[k];
             (entry.tt, entry.sched)
         };
-        if let Some(h) = mode
-            .history
-            .as_ref()
-            .filter(|_| c.p.transaction_types[tt].frozen)
-        {
+        if mode.history.is_some() && c.p.transaction_types[tt].frozen {
             // The first entry is the slot for this type, even if no version is active or due.
             if !reposted.contains(&tt) {
                 reposted.push(tt);
-                if let Some(originals) = h.frozen.get(&(d, tt as u16)) {
-                    for o in originals {
+                let key = (d, tt as u16);
+                let originals = mode
+                    .history
+                    .as_ref()
+                    .and_then(|h| h.frozen.get(&key))
+                    .cloned();
+                if let Some(originals) = originals {
+                    mode.consumed_frozen.insert(key);
+                    for o in &originals {
                         repost(acc, mode, o)?;
                     }
                 }
@@ -573,6 +579,7 @@ pub(crate) fn rerun(
         history: Some(index),
         log: Vec::new(),
         in_tx: false,
+        consumed_frozen: HashSet::new(),
     };
     let mut d = from;
     loop {
@@ -604,6 +611,20 @@ pub(crate) fn rerun(
         }
         run_scheduled(c, acc, &mut mode, d, Timing::EndOfDay)?;
         d = next_day(d)?;
+    }
+    if let Some(h) = &mode.history {
+        if let Some(&(fd, ft)) = h
+            .frozen
+            .keys()
+            .filter(|k| !mode.consumed_frozen.contains(*k))
+            .min()
+        {
+            return Err(Error::AccountMismatch(format!(
+                "cannot replay frozen postings of '{}' on {fd}: product '{}' has no scheduled slot for it",
+                c.p.transaction_types[usize::from(ft)].name,
+                c.p.name
+            )));
+        }
     }
     if check {
         let rejected = check_constraints(c, acc, open)?;
@@ -667,13 +688,16 @@ pub struct Pending {
     pub product_version: u32,
     /// The product's [`shape_hash`](crate::AccountType::shape_hash) when the figures were computed.
     pub product_shape: u64,
-    /// Hash of the account rules, value-dated dates and properties used for this day-end.
+    /// Hash of the account's start date, dates, schedules, rules, dated terms and properties.
     #[serde(default)]
     pub terms_hash: u64,
     /// The account's positions when the figures were computed.
     pub base_positions: Vec<Decimal>,
     /// The account's next sequence when the figures were computed.
     pub base_sequence: u64,
+    /// Count of untaken postings observed by custom namespaces when the figures were computed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_untaken: Option<usize>,
     /// The day-end's postings, internal types excluded, with their sequences.
     pub postings: Vec<Transaction>,
     /// The positions before the next day's start-of-day processing: its snapshot.
@@ -688,6 +712,7 @@ pub(crate) fn pending(c: &Ctx, acc: &LiveAccount) -> Result<Pending, Error> {
     let day = acc.open_day;
     let next = next_day(day)?;
     let mut probe = acc.clone_for_pending();
+    probe.core.transactions_read.set(false);
     let untaken = probe.core.transactions.len();
     advance_days(c, &mut probe, day, next)?;
     let snapshot = probe
@@ -704,6 +729,7 @@ pub(crate) fn pending(c: &Ctx, acc: &LiveAccount) -> Result<Pending, Error> {
         terms_hash: acc.terms_hash,
         base_positions: acc.core.positions.clone(),
         base_sequence: acc.next_sequence,
+        base_untaken: probe.core.transactions_read.get().then_some(untaken),
         postings: probe.core.transactions.split_off(untaken),
         snapshot,
         positions: probe.core.positions,
@@ -731,7 +757,11 @@ pub(crate) fn roll(c: &Ctx, acc: &mut LiveAccount, p: &Pending) -> Result<(), Er
             reason: PendingStaleReason::ProductChanged,
         });
     }
-    if p.base_sequence != acc.next_sequence || p.base_positions != acc.core.positions {
+    if p.base_sequence != acc.next_sequence
+        || p.base_positions != acc.core.positions
+        || p.base_untaken
+            .is_some_and(|untaken| untaken != acc.core.transactions.len())
+    {
         return Err(Error::StalePending {
             day,
             reason: PendingStaleReason::AccountChanged,

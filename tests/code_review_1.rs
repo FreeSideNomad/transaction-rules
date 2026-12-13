@@ -92,7 +92,7 @@ fn r4_4a_live_date_change_on_start_date_reevaluates_and_persists() {
         .open_live(OpenParams::new(s0).with_date("end_date", d(2027, 1, 2)))
         .unwrap();
     rt.advance(&mut live, d(2027, 1, 5)).unwrap();
-    let history = rt.take_postings(&mut live);
+    let history = rt.take_postings(&mut live).unwrap();
     assert_eq!(rt.position(&live, "balance").unwrap(), dec!(20));
 
     rt.apply_changes(
@@ -105,7 +105,7 @@ fn r4_4a_live_date_change_on_start_date_reevaluates_and_persists() {
         &history,
     )
     .unwrap();
-    let adjustments = rt.take_postings(&mut live);
+    let adjustments = rt.take_postings(&mut live).unwrap();
     assert_eq!(adjustments.len(), 2);
     assert_eq!(rt.position(&live, "balance").unwrap(), dec!(40));
 
@@ -296,7 +296,7 @@ fn r9_4_and_r3_10a_hardening_serde_fee_snapshots_history_and_cancelled_schedules
     let start = d(2027, 1, 1);
     let mut live = fee_rt.open_live(OpenParams::new(start)).unwrap();
     fee_rt.advance(&mut live, d(2027, 1, 3)).unwrap();
-    let history = fee_rt.take_postings(&mut live);
+    let history = fee_rt.take_postings(&mut live).unwrap();
     let base_state = fee_rt.save_state(&live).unwrap();
 
     let mut bad_open = base_state.clone();
@@ -444,9 +444,9 @@ fn r6_5a_back_valued_validation_uses_value_date_positions() {
         },
     )
     .unwrap();
-    let mut stored = rt.take_postings(&mut acc);
+    let mut stored = rt.take_postings(&mut acc).unwrap();
     rt.advance(&mut acc, day2).unwrap();
-    stored.extend(rt.take_postings(&mut acc));
+    stored.extend(rt.take_postings(&mut acc).unwrap());
     rt.post(
         &mut acc,
         &ExternalTransaction {
@@ -456,9 +456,9 @@ fn r6_5a_back_valued_validation_uses_value_date_positions() {
         },
     )
     .unwrap();
-    stored.extend(rt.take_postings(&mut acc));
+    stored.extend(rt.take_postings(&mut acc).unwrap());
     rt.advance(&mut acc, day3).unwrap();
-    stored.extend(rt.take_postings(&mut acc));
+    stored.extend(rt.take_postings(&mut acc).unwrap());
     // Balance on day3 is 20, while balance on day1 was 100.
     assert_eq!(rt.position(&acc, "balance").unwrap(), dec!(20));
 
@@ -481,17 +481,17 @@ fn r6_5a_back_valued_validation_uses_value_date_positions() {
         .unwrap(),
         PostOutcome::Posted
     );
-    rt.take_postings(&mut acc);
+    rt.take_postings(&mut acc).unwrap();
     assert_eq!(rt.position(&acc, "balance").unwrap(), dec!(-30));
 
     // Conversely, on day2 after the 50+80 withdrawals (balance -30), a back-valued 40 fails validation on day2!
     let mut acc2 = rt.open_live(OpenParams::new(day1)).unwrap();
     rt.advance(&mut acc2, day2).unwrap();
-    let h2 = rt.take_postings(&mut acc2);
+    let h2 = rt.take_postings(&mut acc2).unwrap();
     // Day2 has balance 0; day3 gets deposit 100.
     rt.advance(&mut acc2, day3).unwrap();
     let mut stored2 = h2;
-    stored2.extend(rt.take_postings(&mut acc2));
+    stored2.extend(rt.take_postings(&mut acc2).unwrap());
     rt.post(
         &mut acc2,
         &ExternalTransaction {
@@ -501,7 +501,7 @@ fn r6_5a_back_valued_validation_uses_value_date_positions() {
         },
     )
     .unwrap();
-    stored2.extend(rt.take_postings(&mut acc2));
+    stored2.extend(rt.take_postings(&mut acc2).unwrap());
     // Now open_day (day3) balance is 100, but day2 balance was 0 -> withdrawal on day2 rejects!
     let h_day2: Vec<_> = stored2
         .iter()
@@ -695,7 +695,7 @@ fn r8_4_pending_sees_untaken_transactions_and_returns_only_new_postings() {
     let mut advanced = acc.clone();
     rt.advance(&mut advanced, d(2027, 1, 2)).unwrap();
     rt.roll(&mut acc, &pending).unwrap();
-    assert_eq!(rt.take_postings(&mut acc).len(), 2);
+    assert_eq!(rt.take_postings(&mut acc).unwrap().len(), 2);
     assert_eq!(rt.position(&acc, "balance").unwrap(), dec!(110));
     assert_eq!(
         rt.position(&advanced, "balance").unwrap(),
@@ -822,7 +822,7 @@ fn r2_4a_forecast_horizon_parity_with_and_without_rules_and_schedule_mutations()
         .open_live(OpenParams::new(open_start).with_date("sched_start", sched_start))
         .unwrap();
     rt.advance(&mut live, d(2071, 1, 16)).unwrap();
-    let live_tx = rt.take_postings(&mut live);
+    let live_tx = rt.take_postings(&mut live).unwrap();
     assert_eq!(live_tx.last().map(|t| t.value_date), Some(d(2071, 1, 15)));
 
     // Schedule::is_due reflects field mutations immediately without stale cache.
@@ -910,6 +910,6 @@ fn partial_eq_and_eq_on_public_types() {
         .unwrap();
     assert_eq!(applied, applied);
 
-    let diff = valuation_difference(&AccountType::new("p"), &[], &[]);
+    let diff = valuation_difference(&AccountType::new("p"), &[], &[]).unwrap();
     assert!(diff.is_empty());
 }

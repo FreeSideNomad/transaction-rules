@@ -19,7 +19,7 @@ fn post_credits_the_balance_and_returns_the_posting_with_a_sequence() {
             .unwrap(),
         PostOutcome::Posted
     );
-    let ts = rt.take_postings(&mut acc);
+    let ts = rt.take_postings(&mut acc).unwrap();
     assert_eq!(ts.len(), 1);
     assert_eq!(
         (ts[0].sequence, ts[0].parent, ts[0].system_generated),
@@ -27,7 +27,7 @@ fn post_credits_the_balance_and_returns_the_posting_with_a_sequence() {
     );
     assert_eq!(ts[0].positions_after, vec![(0, dec!(100))]);
     assert_eq!(rt.position(&acc, "balance").unwrap(), dec!(100));
-    assert!(rt.take_postings(&mut acc).is_empty());
+    assert!(rt.take_postings(&mut acc).unwrap().is_empty());
 }
 
 #[test]
@@ -52,7 +52,7 @@ fn advance_runs_day_ends_and_internal_postings_are_not_returned() {
         .unwrap();
     rt.advance(&mut acc, d(2027, 1, 4)).unwrap();
     assert_eq!(acc.open_day(), d(2027, 1, 4));
-    let ts = rt.take_postings(&mut acc);
+    let ts = rt.take_postings(&mut acc).unwrap();
     // deposit, then accruals for 1, 2, 3 January; track_breach (internal) is not returned
     assert_eq!(
         dates(&rt, &ts, "accrual"),
@@ -71,7 +71,7 @@ fn advance_to_the_open_day_does_nothing_and_backwards_is_an_error() {
     let rt = runtime();
     let mut acc = opened(&rt, d(2027, 1, 5));
     rt.advance(&mut acc, d(2027, 1, 5)).unwrap();
-    assert!(rt.take_postings(&mut acc).is_empty());
+    assert!(rt.take_postings(&mut acc).unwrap().is_empty());
     let e = rt.advance(&mut acc, d(2027, 1, 4)).unwrap_err();
     assert!(matches!(e, Error::InvalidParams(_)));
     assert_eq!(
@@ -87,7 +87,7 @@ fn a_trigger_carries_its_parents_sequence() {
     rt.post(&mut acc, &deposit(dec!(25000), d(2027, 1, 1)))
         .unwrap();
     rt.advance(&mut acc, d(2027, 2, 1)).unwrap();
-    let ts = rt.take_postings(&mut acc);
+    let ts = rt.take_postings(&mut acc).unwrap();
     let cap = ts
         .iter()
         .find(|t| rt.product().transaction_type_name(t.transaction_type) == Some("capitalise"))
@@ -115,7 +115,7 @@ fn a_validation_failure_rejects_and_leaves_the_account_unchanged() {
                 .into(),
         }
     );
-    assert!(rt.take_postings(&mut acc).is_empty());
+    assert!(rt.take_postings(&mut acc).unwrap().is_empty());
 }
 
 #[test]
@@ -137,12 +137,12 @@ fn a_constraint_failure_rejects_keeps_earlier_untaken_postings_and_restores_posi
         }
     );
     assert_eq!(acc.positions(), before);
-    let ts = rt.take_postings(&mut acc);
+    let ts = rt.take_postings(&mut acc).unwrap();
     assert_eq!(ts.len(), 2); // the deposit and 1 January's accrual, still there
     // the rejected posting consumed no sequence
     rt.post(&mut acc, &withdrawal(dec!(100), d(2027, 1, 2)))
         .unwrap();
-    assert_eq!(rt.take_postings(&mut acc)[0].sequence, 2);
+    assert_eq!(rt.take_postings(&mut acc).unwrap()[0].sequence, 2);
 }
 
 #[test]
@@ -176,7 +176,7 @@ fn an_error_during_advance_leaves_the_account_unchanged() {
         e.message()
     );
     assert_eq!((acc.positions().to_vec(), acc.open_day()), before);
-    assert_eq!(rt.take_postings(&mut acc).len(), 1); // only the deposit
+    assert_eq!(rt.take_postings(&mut acc).unwrap().len(), 1); // only the deposit
 }
 
 #[test]

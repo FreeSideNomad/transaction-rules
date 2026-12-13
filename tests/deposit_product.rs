@@ -16,7 +16,7 @@ fn example_1_daily_accrual_across_all_bands() {
     let mut acc = january(&rt, dec!(60000));
     rt.advance(&mut acc, d(2027, 1, 2)).unwrap();
     assert_eq!(
-        amounts(&rt, &rt.take_postings(&mut acc), "accrual"),
+        amounts(&rt, &rt.take_postings(&mut acc).unwrap(), "accrual"),
         vec![dec!(3.2876712329)]
     );
 }
@@ -26,7 +26,7 @@ fn example_2_a_month_at_a_steady_balance() {
     let rt = runtime();
     let mut acc = january(&rt, dec!(25000));
     rt.advance(&mut acc, d(2027, 2, 1)).unwrap();
-    let ts = rt.take_postings(&mut acc);
+    let ts = rt.take_postings(&mut acc).unwrap();
     assert_eq!(amounts(&rt, &ts, "accrual"), vec![dec!(1.2328767123); 31]);
     assert_eq!(amounts(&rt, &ts, "capitalise"), vec![dec!(38.22)]);
     assert_eq!(amounts(&rt, &ts, "withholding_tax"), vec![dec!(7.64)]);
@@ -47,7 +47,7 @@ fn example_3_a_small_balance_pays_the_fee() {
     let rt = runtime();
     let mut acc = january(&rt, dec!(800));
     rt.advance(&mut acc, d(2027, 2, 1)).unwrap();
-    let ts = rt.take_postings(&mut acc);
+    let ts = rt.take_postings(&mut acc).unwrap();
     assert_eq!(amounts(&rt, &ts, "capitalise"), vec![dec!(1.02)]);
     assert_eq!(amounts(&rt, &ts, "withholding_tax"), vec![dec!(0.20)]);
     assert_eq!(amounts(&rt, &ts, "fee"), vec![dec!(5.00)]);
@@ -61,7 +61,7 @@ fn example_4_a_back_dated_deposit_and_then_another() {
     let mut acc = january(&rt, dec!(9000));
     let mut stored = Vec::new();
     rt.advance(&mut acc, d(2027, 1, 10)).unwrap();
-    stored.extend(rt.take_postings(&mut acc));
+    stored.extend(rt.take_postings(&mut acc).unwrap());
     let history: Vec<_> = stored
         .iter()
         .filter(|t| t.value_date >= d(2027, 1, 7))
@@ -69,7 +69,7 @@ fn example_4_a_back_dated_deposit_and_then_another() {
         .collect();
     rt.post_back_valued(&mut acc, &deposit(dec!(2000), d(2027, 1, 7)), &history)
         .unwrap();
-    let out = rt.take_postings(&mut acc);
+    let out = rt.take_postings(&mut acc).unwrap();
     let adj: Vec<_> = out
         .iter()
         .filter(|t| t.adjustment)
@@ -91,7 +91,7 @@ fn example_4_a_back_dated_deposit_and_then_another() {
 
     // review 1, C4: a second deposit of 1,000.00 value-dated 8 January, booked on 11 January
     rt.advance(&mut acc, d(2027, 1, 11)).unwrap();
-    let ts = rt.take_postings(&mut acc);
+    let ts = rt.take_postings(&mut acc).unwrap();
     assert_eq!(amounts(&rt, &ts, "accrual"), vec![dec!(0.4657534247)]); // 10 January on 11,000.00
     stored.extend(ts);
     let history: Vec<_> = stored
@@ -103,6 +103,7 @@ fn example_4_a_back_dated_deposit_and_then_another() {
         .unwrap();
     let adj: Vec<_> = rt
         .take_postings(&mut acc)
+        .unwrap()
         .into_iter()
         .filter(|t| t.adjustment)
         .map(|t| (t.value_date, t.amount))
@@ -122,7 +123,7 @@ fn example_5_back_dated_across_a_month_end_leaves_january_closed() {
     let rt = runtime();
     let mut acc = january(&rt, dec!(5000));
     rt.advance(&mut acc, d(2027, 2, 2)).unwrap();
-    let stored = rt.take_postings(&mut acc);
+    let stored = rt.take_postings(&mut acc).unwrap();
     assert_eq!(amounts(&rt, &stored, "capitalise"), vec![dec!(6.37)]);
     let history: Vec<_> = stored
         .iter()
@@ -131,7 +132,7 @@ fn example_5_back_dated_across_a_month_end_leaves_january_closed() {
         .collect();
     rt.post_back_valued(&mut acc, &deposit(dec!(1000), d(2027, 1, 30)), &history)
         .unwrap();
-    let out = rt.take_postings(&mut acc);
+    let out = rt.take_postings(&mut acc).unwrap();
     let adj: Vec<_> = out
         .iter()
         .filter(|t| t.adjustment)
@@ -174,7 +175,7 @@ fn example_6_a_rejected_withdrawal() {
         }
     );
     assert_eq!(pos(&rt, &acc, "balance"), dec!(300));
-    assert!(rt.take_postings(&mut acc).is_empty());
+    assert!(rt.take_postings(&mut acc).unwrap().is_empty());
 }
 
 #[test]
@@ -182,7 +183,7 @@ fn example_7_the_fee_is_capped_by_the_balance() {
     let rt = runtime();
     let mut acc = january(&rt, dec!(3));
     rt.advance(&mut acc, d(2027, 2, 1)).unwrap();
-    let ts = rt.take_postings(&mut acc);
+    let ts = rt.take_postings(&mut acc).unwrap();
     assert_eq!(amounts(&rt, &ts, "accrual")[0], dec!(0.0001232877));
     assert!(amounts(&rt, &ts, "capitalise").is_empty());
     assert_eq!(amounts(&rt, &ts, "fee"), vec![dec!(3.00)]);
@@ -198,7 +199,7 @@ fn example_8_month_end_interest_lifts_the_balance_over_the_minimum() {
     rt.post(&mut acc, &withdrawal(dec!(500.50), d(2027, 1, 31)))
         .unwrap();
     rt.advance(&mut acc, d(2027, 2, 1)).unwrap();
-    let ts = rt.take_postings(&mut acc);
+    let ts = rt.take_postings(&mut acc).unwrap();
     assert_eq!(
         amounts(&rt, &ts, "accrual").iter().sum::<Decimal>(),
         dec!(1.8903904105)
@@ -216,14 +217,14 @@ fn two_months_fee_then_waiver() {
     let mut acc = january(&rt, dec!(800));
     rt.advance(&mut acc, d(2027, 2, 1)).unwrap();
     assert_eq!(
-        amounts(&rt, &rt.take_postings(&mut acc), "fee"),
+        amounts(&rt, &rt.take_postings(&mut acc).unwrap(), "fee"),
         vec![dec!(5.00)]
     );
     assert_eq!(pos(&rt, &acc, "month_breach"), dec!(0)); // reset at the January month end
     rt.post(&mut acc, &deposit(dec!(24204.18), d(2027, 2, 1)))
         .unwrap();
     rt.advance(&mut acc, d(2027, 3, 1)).unwrap();
-    let ts = rt.take_postings(&mut acc);
+    let ts = rt.take_postings(&mut acc).unwrap();
     assert!(amounts(&rt, &ts, "fee").is_empty());
     assert_eq!(dates(&rt, &ts, "fee_waived"), vec![d(2027, 2, 28)]);
 }
@@ -254,7 +255,7 @@ fn opening_dates_capitalise_on_month_ends_and_skip_the_opening_months_fee() {
         let mut acc = opened(&rt, start);
         rt.post(&mut acc, &deposit(dec!(2000), start)).unwrap();
         rt.advance(&mut acc, to).unwrap();
-        let ts = rt.take_postings(&mut acc);
+        let ts = rt.take_postings(&mut acc).unwrap();
         assert_eq!(dates(&rt, &ts, "capitalise"), caps, "opened {start}");
         let mut decisions = dates(&rt, &ts, "fee_waived");
         decisions.extend(dates(&rt, &ts, "fee"));

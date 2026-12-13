@@ -92,7 +92,7 @@ pub struct Applied {
 /// [`AccountTypeRuntime::builder`] to register application functions, variables and objects.
 pub struct AccountTypeRuntime {
     product: AccountType,
-    shape_hash: u64,
+    pub(crate) shape_hash: u64,
     expressions: Expressions,
     pub(crate) account_expressions: AccountExpressions,
     pub(crate) rate_methods: RateMethods,
@@ -592,7 +592,23 @@ impl AccountTypeRuntime {
                     false,
                 )?);
             } else {
-                return Err(unsolvable());
+                let (timing, _, pos, _) = next
+                    .core
+                    .plan
+                    .instalment
+                    .expect("maturity exists only with an instalment");
+                let balance = solver::closing_balance(
+                    &self.product,
+                    &self.expressions,
+                    &mut next,
+                    maturity,
+                    timing,
+                    pos,
+                )?;
+                if balance.abs() >= Decimal::new(1, 2) {
+                    return Err(unsolvable());
+                }
+                next.reset();
             }
         }
         *acc = next;
@@ -627,8 +643,13 @@ impl AccountTypeRuntime {
     }
 
     /// Remove and return the postings produced since the last call (internal types excluded).
-    pub fn take_postings(&self, acc: &mut LiveAccount) -> Vec<Transaction> {
-        std::mem::take(&mut acc.core.transactions)
+    ///
+    /// # Errors
+    ///
+    /// Not a live account of this runtime.
+    pub fn take_postings(&self, acc: &mut LiveAccount) -> Result<Vec<Transaction>, Error> {
+        self.check_live(acc)?;
+        Ok(std::mem::take(&mut acc.core.transactions))
     }
 
     /// The account type.

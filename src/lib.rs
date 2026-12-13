@@ -82,13 +82,13 @@
 //! [`LiveAccount`] (opened with [`AccountTypeRuntime::open_live`] or loaded via
 //! [`AccountTypeRuntime::load_state`]) for day-by-day live processing. Both dereference to
 //! [`AccountCore`] for read-only getters (`start_date()`, `positions()`, `transactions()`, ...) and
-//! shared runtime queries (`position`, `rules`, `resolved_on`, `evaluate`, `schedule`); every runtime
-//! method checks account ownership by product name and runtime id.
-//!
-//! Fallible operations return the crate-owned [`Error`] enum (with [`PendingStaleReason`] for
-//! stale [`Pending`] day-ends), so callers can match retryable or structured failures such as
-//! [`Error::StalePending`], [`Error::UntakenPostings`] and [`Error::OutsideBackValueWindow`]
-//! without parsing strings.
+//! shared runtime queries (`position`, `rules`, `resolved_on`, `evaluate`, `schedule`,
+//! `take_postings`); every runtime method checks account ownership by product name and runtime id.
+//! Fallible operations — including [`valuation_difference`] on arithmetic overflow — return the
+//! crate-owned [`Error`] enum (with [`PendingStaleReason`] for stale [`Pending`] day-ends), so
+//! callers can match retryable or structured failures such as [`Error::StalePending`],
+//! [`Error::UntakenPostings`], [`Error::OutsideBackValueWindow`] and [`Error::Arithmetic`] without
+//! parsing strings.
 #![warn(missing_docs)]
 
 #[doc = include_str!("../GUIDE.md")]

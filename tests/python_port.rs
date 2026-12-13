@@ -361,7 +361,7 @@ mod test_runtime {
             .to_vec();
 
         let difference: BTreeMap<_, Vec<TransactionDifference>> =
-            valuation_difference(&p, &original, &new);
+            valuation_difference(&p, &original, &new).unwrap();
         assert_eq!(335, difference.len());
 
         let diff = &difference[&d(2019, 1, 31)];

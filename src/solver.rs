@@ -2,8 +2,8 @@
 use crate::account::{ForecastAccount, Instalment};
 use crate::error::Error;
 use crate::expressions::Expressions;
-use crate::forecast::forecast;
-use crate::model::AccountType;
+use crate::forecast::{forecast, forecast_through_eod};
+use crate::model::{AccountType, Timing};
 use jiff::civil::Date;
 use rust_decimal::prelude::*;
 use std::str::FromStr;
@@ -18,7 +18,8 @@ fn unsolvable<T>(msg: impl Into<String>) -> Result<T, Error> {
 pub struct Solved {
     /// The regular payment: the smallest whole cent that repays the position in full.
     pub payment: Decimal,
-    /// The final instalment: `payment`, or less when `adjust_last_payment` absorbs the overpayment.
+    /// The final instalment on or before the solve date (including user-fixed slots), or the
+    /// solved `payment` if the last slot is calculated without adjustment.
     pub last_payment: Decimal,
     /// The position on the solve date with these payments: zero when adjusted, else `<= 0`.
     pub balance: Decimal,
@@ -67,7 +68,7 @@ fn solve_from(
     from: Date,
     adjust_last_payment: bool,
 ) -> Result<Solved, Error> {
-    let (_, _, pos, date_idx) = acc
+    let (timing, _, pos, date_idx) = acc
         .core
         .plan
         .instalment
@@ -113,8 +114,7 @@ fn solve_from(
     let mut forecasts = 0;
     let mut run = |acc: &mut ForecastAccount| -> Result<Decimal, Error> {
         forecasts += 1;
-        forecast(p, b, acc, to)?;
-        Ok(acc.core.positions[pos])
+        closing_balance(p, b, acc, to, timing, pos)
     };
     if !has_unfixed {
         let balance = run(acc)?;
@@ -195,7 +195,19 @@ fn solve_from(
                 break;
             }
         }
+        if !balance.is_zero() {
+            return unsolvable(format!(
+                "last-payment adjustment did not reach zero on {to}: balance {balance}"
+            ));
+        }
     }
+    let last_payment = to_off
+        .and_then(|to_off| {
+            (from_off..=to_off)
+                .rev()
+                .find_map(|o| acc.instalments[o].map(|i| i.amount))
+        })
+        .unwrap_or(last_payment);
     acc.reset();
     Ok(Solved {
         payment,
@@ -204,6 +216,23 @@ fn solve_from(
         rounded,
         forecasts,
     })
+}
+
+/// Forecast to `to` (including end-of-day on `to` when instalments post at end-of-day) and return `pos`.
+pub(crate) fn closing_balance(
+    p: &AccountType,
+    b: &Expressions,
+    acc: &mut ForecastAccount,
+    to: Date,
+    timing: Timing,
+    pos: usize,
+) -> Result<Decimal, Error> {
+    if timing == Timing::EndOfDay {
+        forecast_through_eod(p, b, acc, to)?;
+    } else {
+        forecast(p, b, acc, to)?;
+    }
+    Ok(acc.core.positions[pos])
 }
 
 /// The smallest whole-cent payment, searching from `start`, for which `balance(payment) <= 0`,

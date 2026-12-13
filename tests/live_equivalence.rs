@@ -37,7 +37,7 @@ fn run(seed: u64, max_cents: u64, low: bool) -> (usize, usize) {
     let start = d(2026, 12, 31);
     let days = 60;
     let mut acc = opened(&rt, start);
-    let mut live: Vec<Transaction> = rt.take_postings(&mut acc);
+    let mut live: Vec<Transaction> = rt.take_postings(&mut acc).unwrap();
     let mut external: BTreeMap<Date, Vec<ExternalTransaction>> = BTreeMap::new();
     let mut day = start;
     let mut rejected = 0;
@@ -62,11 +62,11 @@ fn run(seed: u64, max_cents: u64, low: bool) -> (usize, usize) {
                 other => panic!("seed {seed}: {other:?}"),
             }
         }
-        live.extend(rt.take_postings(&mut acc));
+        live.extend(rt.take_postings(&mut acc).unwrap());
         if i < days {
             day = day.tomorrow().unwrap();
             rt.advance(&mut acc, day).unwrap();
-            live.extend(rt.take_postings(&mut acc));
+            live.extend(rt.take_postings(&mut acc).unwrap());
         }
     }
     let mut f = rt

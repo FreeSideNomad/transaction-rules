@@ -31,14 +31,17 @@ fn a_saved_state_round_trips_through_json_and_carries_on_identically() {
     rt.post(&mut acc, &deposit(dec!(12345.67), d(2027, 1, 1)))
         .unwrap();
     rt.advance(&mut acc, d(2027, 1, 20)).unwrap();
-    rt.take_postings(&mut acc);
+    rt.take_postings(&mut acc).unwrap();
     let state = rt.save_state(&acc).unwrap();
     let json = serde_json::to_string(&state).unwrap();
     let mut loaded = rt.load_state(serde_json::from_str(&json).unwrap()).unwrap();
     for a in [&mut acc, &mut loaded] {
         rt.advance(a, d(2027, 2, 3)).unwrap();
     }
-    assert_eq!(rt.take_postings(&mut acc), rt.take_postings(&mut loaded));
+    assert_eq!(
+        rt.take_postings(&mut acc).unwrap(),
+        rt.take_postings(&mut loaded).unwrap()
+    );
     assert_eq!(acc.positions(), loaded.positions());
     assert_eq!(
         rt.save_state(&acc).unwrap(),

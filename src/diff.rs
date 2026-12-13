@@ -1,4 +1,5 @@
 //! Valuation difference between two transaction lists.
+use crate::error::Error;
 use crate::model::{AccountType, Transaction};
 use jiff::civil::Date;
 use rust_decimal::Decimal;
@@ -23,11 +24,15 @@ pub struct TransactionDifference {
 /// Compare two lists of transactions of product `p`, e.g. before and after a change: for each
 /// (date, transaction type) whose summed amounts differ, the new total minus the original.
 /// A transaction type `p` does not have is named by its index, e.g. `#7`.
+///
+/// # Errors
+///
+/// Summing or subtracting transaction amounts overflows `Decimal`.
 pub fn valuation_difference(
     p: &AccountType,
     original: &[Transaction],
     new: &[Transaction],
-) -> BTreeMap<Date, Vec<TransactionDifference>> {
+) -> Result<BTreeMap<Date, Vec<TransactionDifference>>, Error> {
     type Key = (Date, u16);
     let group = |ts: &[Transaction]| {
         let mut m: BTreeMap<Key, Vec<Transaction>> = BTreeMap::new();
@@ -37,6 +42,12 @@ pub fn valuation_difference(
                 .push(t.clone());
         }
         m
+    };
+    let overflow = || Error::Arithmetic("valuation difference overflow".into());
+    let sum = |ts: &[Transaction]| -> Result<Decimal, Error> {
+        ts.iter()
+            .try_fold(Decimal::ZERO, |acc, t| acc.checked_add(t.amount))
+            .ok_or_else(overflow)
     };
     let (o, n) = (group(original), group(new));
     let mut keys: Vec<Key> = o.keys().chain(n.keys()).copied().collect();
@@ -48,10 +59,7 @@ pub fn valuation_difference(
             o.get(&k).cloned().unwrap_or_default(),
             n.get(&k).cloned().unwrap_or_default(),
         );
-        let (os, ns): (Decimal, Decimal) = (
-            ot.iter().map(|t| t.amount).sum(),
-            nt.iter().map(|t| t.amount).sum(),
-        );
+        let (os, ns) = (sum(&ot)?, sum(&nt)?);
         if os != ns {
             out.entry(k.0).or_default().push(TransactionDifference {
                 value_date: k.0,
@@ -59,11 +67,11 @@ pub fn valuation_difference(
                     .transaction_types
                     .get(usize::from(k.1))
                     .map_or_else(|| format!("#{}", k.1), |t| t.name.clone()),
-                amount: ns - os,
+                amount: ns.checked_sub(os).ok_or_else(overflow)?,
                 original: ot,
                 new: nt,
             });
         }
     }
-    out
+    Ok(out)
 }

@@ -187,6 +187,18 @@ pub(crate) fn forecast(
     forecast_with_external(p, b, acc, to, &BTreeMap::new())
 }
 
+/// Forecast through end-of-day processing on `to`, used when solving end-of-day instalments so
+/// instalments due on `to` itself are included in the maturity balance.
+pub(crate) fn forecast_through_eod(
+    p: &AccountType,
+    b: &Expressions,
+    acc: &mut ForecastAccount,
+    to: Date,
+) -> Result<(), Error> {
+    forecast(p, b, acc, to)?;
+    run_scheduled(p, b, acc, to, Timing::EndOfDay)
+}
+
 #[cfg(test)]
 mod tests {
     use crate::{
