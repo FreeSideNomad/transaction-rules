@@ -13,9 +13,9 @@ fn pending_leaves_the_account_unchanged() {
     let before = acc.clone();
     rt.pending(&acc).unwrap();
     assert_eq!(acc.open_day(), before.open_day());
-    assert_eq!(acc.positions, before.positions);
+    assert_eq!(acc.positions(), before.positions());
     // the deposit is still untaken, and nothing else was added
-    let ts = rt.take_postings(&mut acc);
+    let ts = rt.take_postings(&mut acc).unwrap();
     assert_eq!(amounts(&rt, &ts, "deposit"), vec![dec!(100)]);
     assert_eq!(ts.len(), 1);
 }
@@ -30,7 +30,7 @@ fn pending_holds_the_open_days_day_end_without_untaken_postings() {
     assert_eq!(p.day, d(2027, 1, 1));
     assert_eq!(dates(&rt, &p.postings, "accrual"), vec![d(2027, 1, 1)]);
     assert!(amounts(&rt, &p.postings, "deposit").is_empty());
-    assert_eq!(p.base_positions, acc.positions);
+    assert_eq!(p.base_positions, acc.positions());
     assert_eq!(p.next_sequence, p.base_sequence + p.postings.len() as u64);
 }
 
@@ -39,7 +39,7 @@ fn a_month_ends_pending_day_end_holds_its_capitalisation_tax_and_fee() {
     let rt = runtime();
     let mut acc = january(&rt, dec!(800));
     rt.advance(&mut acc, d(2027, 1, 31)).unwrap();
-    rt.take_postings(&mut acc);
+    rt.take_postings(&mut acc).unwrap();
     let p = rt.pending(&acc).unwrap();
     assert_eq!(p.day, d(2027, 1, 31));
     assert_eq!(dates(&rt, &p.postings, "capitalise"), vec![d(2027, 1, 31)]);
@@ -64,11 +64,17 @@ fn a_failing_formula_makes_pending_an_error_and_leaves_the_account_unchanged() {
         "1",
         "account.start_date",
     ));
-    p.add_scheduled_transaction("daily", Timing::EndOfDay, "accrual", "10 / account.balance");
+    p.add_scheduled_transaction(
+        "accrual",
+        "daily",
+        Timing::EndOfDay,
+        "accrual",
+        "10 / account.balance",
+    );
     let rt = AccountTypeRuntime::new(p).unwrap();
     let acc = opened(&rt, d(2027, 1, 1));
     let before = rt.save_state(&acc).unwrap();
-    assert!(rt.pending(&acc).is_err()); // the balance is zero
+    assert!(matches!(rt.pending(&acc), Err(Error::Formula(_)))); // the balance is zero
     assert_eq!(rt.save_state(&acc).unwrap(), before);
 }
 
@@ -80,7 +86,10 @@ fn rolling_a_pending_day_end_equals_advancing() {
     let p = rt.pending(&b).unwrap();
     rt.advance(&mut a, d(2027, 1, 2)).unwrap();
     rt.roll(&mut b, &p).unwrap();
-    assert_eq!(rt.take_postings(&mut a), rt.take_postings(&mut b));
+    assert_eq!(
+        rt.take_postings(&mut a).unwrap(),
+        rt.take_postings(&mut b).unwrap()
+    );
     assert_eq!(rt.save_state(&a).unwrap(), rt.save_state(&b).unwrap());
 }
 
@@ -104,15 +113,18 @@ fn rolling_after_every_command_equals_advancing_across_month_ends() {
         let opening = deposit(Decimal::new(next(300_000) as i64 + 1, 2), start);
         rt.post(&mut a, &opening).unwrap();
         let mut b = a.clone();
-        let (mut stored_a, mut stored_b) = (rt.take_postings(&mut a), rt.take_postings(&mut b));
+        let (mut stored_a, mut stored_b) = (
+            rt.take_postings(&mut a).unwrap(),
+            rt.take_postings(&mut b).unwrap(),
+        );
         let mut pending = rt.pending(&b).unwrap();
         let mut day = start;
         while day < d(2027, 3, 31) {
             let tomorrow = day.tomorrow().unwrap();
             rt.advance(&mut a, tomorrow).unwrap();
             rt.roll(&mut b, &pending).unwrap();
-            stored_a.extend(rt.take_postings(&mut a));
-            stored_b.extend(rt.take_postings(&mut b));
+            stored_a.extend(rt.take_postings(&mut a).unwrap());
+            stored_b.extend(rt.take_postings(&mut b).unwrap());
             if day.day() == day.last_of_month().day() {
                 rolled_month_ends += 1;
             }
@@ -149,8 +161,8 @@ fn rolling_after_every_command_equals_advancing_across_month_ends() {
                 };
                 assert_eq!(oa, ob);
                 pending = rt.pending(&b).unwrap();
-                stored_a.extend(rt.take_postings(&mut a));
-                stored_b.extend(rt.take_postings(&mut b));
+                stored_a.extend(rt.take_postings(&mut a).unwrap());
+                stored_b.extend(rt.take_postings(&mut b).unwrap());
             }
             assert_eq!(stored_a, stored_b, "postings on {day}");
             assert_eq!(
@@ -170,9 +182,16 @@ fn roll_refuses_a_stale_pending_day_end_and_leaves_the_account_unchanged() {
     let p = rt.pending(&acc).unwrap();
     rt.post(&mut acc, &deposit(dec!(100), d(2027, 1, 1)))
         .unwrap();
-    rt.take_postings(&mut acc);
+    rt.take_postings(&mut acc).unwrap();
     let before = rt.save_state(&acc).unwrap();
     let e = rt.roll(&mut acc, &p).unwrap_err();
+    assert_eq!(
+        e,
+        Error::StalePending {
+            day: d(2027, 1, 1),
+            reason: PendingStaleReason::AccountChanged,
+        }
+    );
     assert_eq!(
         e.message(),
         "the pending day-end for 2027-01-01 is stale: the account changed after it was computed"
@@ -186,14 +205,21 @@ fn roll_refuses_a_pending_day_end_for_another_day() {
     let mut acc = january(&rt, dec!(1500));
     let p = rt.pending(&acc).unwrap();
     rt.advance(&mut acc, d(2027, 1, 2)).unwrap();
-    rt.take_postings(&mut acc);
+    rt.take_postings(&mut acc).unwrap();
     let before = rt.save_state(&acc).unwrap();
     let e = rt.roll(&mut acc, &p).unwrap_err();
+    assert_eq!(
+        e,
+        Error::StalePending {
+            day: d(2027, 1, 2),
+            reason: PendingStaleReason::DayMismatch(d(2027, 1, 1)),
+        }
+    );
     assert_eq!(
         e.message(),
         "the pending day-end is for 2027-01-01, the open day is 2027-01-02"
     );
-    assert_eq!(acc.open_day(), Some(d(2027, 1, 2)));
+    assert_eq!(acc.open_day(), d(2027, 1, 2));
     assert_eq!(rt.save_state(&acc).unwrap(), before);
 }
 
@@ -206,10 +232,17 @@ fn roll_refuses_a_pending_day_end_whose_sequences_dont_add_up() {
     let before = rt.save_state(&acc).unwrap();
     let e = rt.roll(&mut acc, &p).unwrap_err();
     assert_eq!(
+        e,
+        Error::StalePending {
+            day: d(2027, 1, 1),
+            reason: PendingStaleReason::ShapeMismatch,
+        }
+    );
+    assert_eq!(
         e.message(),
         "the pending day-end for 2027-01-01 doesn't match the account's product"
     );
-    assert_eq!(acc.open_day(), Some(d(2027, 1, 1)));
+    assert_eq!(acc.open_day(), d(2027, 1, 1));
     assert_eq!(rt.save_state(&acc).unwrap(), before);
 }
 
@@ -221,6 +254,13 @@ fn roll_refuses_a_pending_day_end_with_a_changed_sequence() {
     p.base_sequence += 1; // positions unchanged
     let before = rt.save_state(&acc).unwrap();
     let e = rt.roll(&mut acc, &p).unwrap_err();
+    assert_eq!(
+        e,
+        Error::StalePending {
+            day: d(2027, 1, 1),
+            reason: PendingStaleReason::AccountChanged,
+        }
+    );
     assert_eq!(
         e.message(),
         "the pending day-end for 2027-01-01 is stale: the account changed after it was computed"
@@ -236,11 +276,27 @@ fn roll_refuses_a_pending_day_end_with_the_wrong_number_of_positions() {
     let msg = "the pending day-end for 2027-01-01 doesn't match the account's product";
     let mut p = rt.pending(&acc).unwrap();
     p.positions.pop();
-    assert_eq!(rt.roll(&mut acc, &p).unwrap_err().message(), msg);
+    let e = rt.roll(&mut acc, &p).unwrap_err();
+    assert_eq!(
+        e,
+        Error::StalePending {
+            day: d(2027, 1, 1),
+            reason: PendingStaleReason::ShapeMismatch,
+        }
+    );
+    assert_eq!(e.message(), msg);
     assert_eq!(rt.save_state(&acc).unwrap(), before);
     let mut p = rt.pending(&acc).unwrap();
     p.snapshot.push(Decimal::ZERO);
-    assert_eq!(rt.roll(&mut acc, &p).unwrap_err().message(), msg);
+    let e = rt.roll(&mut acc, &p).unwrap_err();
+    assert_eq!(
+        e,
+        Error::StalePending {
+            day: d(2027, 1, 1),
+            reason: PendingStaleReason::ShapeMismatch,
+        }
+    );
+    assert_eq!(e.message(), msg);
     assert_eq!(rt.save_state(&acc).unwrap(), before);
 }
 
@@ -252,11 +308,27 @@ fn roll_refuses_a_pending_day_end_from_another_product_version() {
     let msg = "the pending day-end for 2027-01-01 was computed under another product version";
     let mut p = rt.pending(&acc).unwrap();
     p.product_version += 1;
-    assert_eq!(rt.roll(&mut acc, &p).unwrap_err().message(), msg);
+    let e = rt.roll(&mut acc, &p).unwrap_err();
+    assert_eq!(
+        e,
+        Error::StalePending {
+            day: d(2027, 1, 1),
+            reason: PendingStaleReason::ProductChanged,
+        }
+    );
+    assert_eq!(e.message(), msg);
     assert_eq!(rt.save_state(&acc).unwrap(), before);
     let mut p = rt.pending(&acc).unwrap();
     p.product_shape ^= 1;
-    assert_eq!(rt.roll(&mut acc, &p).unwrap_err().message(), msg);
+    let e = rt.roll(&mut acc, &p).unwrap_err();
+    assert_eq!(
+        e,
+        Error::StalePending {
+            day: d(2027, 1, 1),
+            reason: PendingStaleReason::ProductChanged,
+        }
+    );
+    assert_eq!(e.message(), msg);
     assert_eq!(rt.save_state(&acc).unwrap(), before);
 }
 
@@ -274,6 +346,9 @@ fn a_pending_day_end_survives_storage_as_json() {
     );
     rt.roll(&mut a, &p).unwrap();
     rt.roll(&mut b, &stored).unwrap();
-    assert_eq!(rt.take_postings(&mut a), rt.take_postings(&mut b));
+    assert_eq!(
+        rt.take_postings(&mut a).unwrap(),
+        rt.take_postings(&mut b).unwrap()
+    );
     assert_eq!(rt.save_state(&a).unwrap(), rt.save_state(&b).unwrap());
 }

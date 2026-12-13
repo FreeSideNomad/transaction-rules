@@ -7,8 +7,11 @@
 //! It can also run an account live: post one transaction at a time, advance a day at a time,
 //! back-value within a window and save compact state ([`AccountTypeRuntime::open_live`]).
 //!
-//! The [`guide`] explains the daily processing order, rounding, schedules, payment solving, the
-//! JSON format and saving accounts.
+//! The [`guide`] explains the daily processing order, rounding, schedules, payment solving,
+//! live accounts, account rules, the JSON format and saving accounts. The [`products`] catalog
+//! provides 20 complete financial-product blueprints with runnable examples (retail & term deposits,
+//! mortgages, consumer loans & leases, credit cards & revolving credit, and treasury bonds, escrow
+//! & brokerage margin).
 //!
 //! ```
 //! use transaction_rules::*;
@@ -36,10 +39,10 @@
 //!     product.add_schedule_type(ScheduleType::new(name, Frequency::Monthly, EndType::EndDate, "1",
 //!         "account.start_date + months(1)").with_end_date("account.end_date"));
 //! }
-//! product.add_scheduled_transaction("advance", Timing::StartOfDay, "advance", "account.advance");
-//! product.add_scheduled_transaction("accrual", Timing::EndOfDay, "interestAccrued",
+//! product.add_scheduled_transaction("advance", "advance", Timing::StartOfDay, "advance", "account.advance");
+//! product.add_scheduled_transaction("interestAccrued", "accrual", Timing::EndOfDay, "interestAccrued",
 //!     "account.principal * accountType.interest.get_rate(value_date, account.principal) / 365");
-//! product.add_scheduled_transaction("interest", Timing::EndOfDay, "interestCapitalized", "account.accrued");
+//! product.add_scheduled_transaction("interestCapitalized", "interest", Timing::EndOfDay, "interestCapitalized", "account.accrued");
 //! product.add_instalment_type(InstalmentType {
 //!     timing: Timing::StartOfDay,
 //!     schedule: "redemption".into(),
@@ -49,12 +52,11 @@
 //! });
 //!
 //! let runtime = AccountTypeRuntime::new(product)?; // every formula is compiled here
-//! let mut account = runtime.open(OpenParams {
-//!     start_date: Some(date(2025, 1, 15)),
-//!     properties: vec![("advance".into(), Decimal::from(500_000).into())],
-//!     dates: vec![("end_date".into(), date(2055, 1, 15))],
-//!     ..Default::default()
-//! })?;
+//! let mut account = runtime.open(
+//!     OpenParams::new(date(2025, 1, 15))
+//!         .with_property("advance", Decimal::from(500_000))
+//!         .with_date("end_date", date(2055, 1, 15)),
+//! )?;
 //!
 //! let solved = runtime.calculate_payment(&mut account, true)?;
 //! assert_eq!(solved.payment, Decimal::new(276169, 2)); // 2761.69 a month
@@ -68,7 +70,7 @@
 //! # Expressions
 //!
 //! Product formulas can use `value_date`, `transaction.amount` (in triggered transactions),
-//! `account.<position | property | date>`, `account.<property>[date]` for value-dated properties,
+//! `account.<position | property | date>`, `account.<property | date>[date]` for explicit lookups,
 //! `account.start_date`, and rate-table methods `accountType.<rate>.get_rate(date, amount)`,
 //! `get_fee(date, from, to)` and `get_daily_fee(users, date)`, plus the [`safe_expr`] built-ins.
 //!
@@ -76,38 +78,71 @@
 //! shared objects (e.g. a holiday [`Calendar`]), per-account objects ([`per_account`]) and extra
 //! rate-table methods. `AccountType` itself stays serialisable data.
 //!
-//! An [`Account`] is serialisable too. After loading one, pass it to
-//! [`AccountTypeRuntime::reopen`] to rebuild its working state; every runtime method checks that
-//! the account was opened with the runtime's product.
+//! Accounts come in two distinct types over a shared [`AccountCore`] expression context:
+//! [`ForecastAccount`] (opened with [`AccountTypeRuntime::open`], serialisable and reopened with
+//! [`AccountTypeRuntime::reopen`]) for forecasts, payment solving and explicit slot fixing
+//! ([`AccountTypeRuntime::fix_instalment`] / [`AccountTypeRuntime::unfix_instalment`]), and
+//! [`LiveAccount`] (opened with [`AccountTypeRuntime::open_live`] or loaded via
+//! [`AccountTypeRuntime::load_state`]) for day-by-day live processing. Both dereference to
+//! [`AccountCore`] for read-only getters (`start_date()`, `positions()`, `transactions()`, ...) and
+//! shared runtime queries (`position`, `rules`, `resolved_on`, `evaluate`, `schedule`,
+//! `take_postings`); every runtime method checks account ownership by product name and runtime id.
+//! Fallible operations — including [`valuation_difference`] on arithmetic overflow — return the
+//! crate-owned [`Error`] enum (with [`PendingStaleReason`] for stale [`Pending`] day-ends), so
+//! callers can match retryable or structured failures such as [`Error::StalePending`],
+//! [`Error::UntakenPostings`], [`Error::OutsideBackValueWindow`] and [`Error::Arithmetic`] without
+//! parsing strings.
 #![warn(missing_docs)]
 
 #[doc = include_str!("../GUIDE.md")]
 pub mod guide {}
 
-mod calendar;
-mod engine;
+#[doc = include_str!("../PRODUCTS.md")]
+pub mod products {}
+
+mod account;
+mod calendars;
+mod diff;
+mod error;
 mod expressions;
+mod forecast;
 mod live;
+mod model;
 mod namespaces;
+mod plan;
+mod rules;
 mod runtime;
 mod schedule;
+mod solver;
 mod state;
 
-pub use calendar::{BusinessDayCalculation, Calendar, HolidayDate};
-pub use engine::{
-    Account, AccountType, BusinessDayAdjustment, EndType, ExternalTransaction, Frequency,
-    InstalmentType, Op, OpenParams, PropertyValue, RateTier, RateType, Rule, ScheduleType,
-    ScheduledTransaction, Solved, Timing, Transaction, TransactionDifference, TransactionType,
-    TriggeredTransaction, group_by_date, valuation_difference,
+pub use account::{AccountCore, ForecastAccount, LiveAccount, OpenParams, PropertyValue};
+pub use business_calendar::{
+    self, BusinessDayCalculation, BusinessDayCalculator, Calendar, CalendarError, CalendarIndex,
+    HolidayDate, WeekendMask,
 };
+pub use calendars::calendar_namespace;
+pub use diff::{TransactionDifference, valuation_difference};
+pub use error::{Error, PendingStaleReason};
 pub use expressions::Expressions;
+pub use forecast::group_by_date;
 pub use live::{Pending, PostOutcome};
+pub use model::{
+    AccountType, BusinessDayAdjustment, EndType, ExternalTransaction, Frequency, InstalmentType,
+    Op, RateTier, RateType, Rule, ScheduleType, ScheduledTransaction, Timing, Transaction,
+    TransactionType, TriggeredTransaction,
+};
 pub use namespaces::per_account;
-pub use runtime::{AccountTypeRuntime, RuntimeBuilder};
+pub use plan::Period;
+pub use rules::{
+    AccountChange, AccountRule, DateValue, Resolved, RuleAction, RuleBody, RuleKind, Source,
+};
+pub use runtime::{AccountTypeRuntime, Applied, ChangeableAccount, RuntimeBuilder};
 pub use schedule::{HORIZON_YEARS, Schedule};
+pub use solver::Solved;
 pub use state::AccountState;
 
 /// Re-exported so applications need only this crate for registrations.
 pub use safe_expr::{
-    Arity, Date, Environment, Error, MethodRegistry, Namespace, ObjectNamespace, Value, jiff,
+    self, Arity, Date, Environment, MethodRegistry, Namespace, ObjectNamespace, Value, jiff,
 };

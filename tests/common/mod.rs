@@ -2,6 +2,7 @@
 #![allow(dead_code)]
 pub mod euro_holidays;
 pub mod mortgage;
+pub mod rules;
 pub mod study;
 
 use rust_decimal::Decimal;
@@ -55,18 +56,21 @@ pub fn create_savings_account() -> AccountType {
     ));
 
     acc.add_scheduled_transaction(
+        "fee",
         "compounding",
         Timing::EndOfDay,
         "fee",
         "account.monthlyFee[value_date]",
     );
     acc.add_scheduled_transaction(
+        "interestAccrued",
         "accrual",
         Timing::EndOfDay,
         "interestAccrued",
         "account.current * accountType.interest.get_rate(value_date, account.current) / 365",
     );
     acc.add_scheduled_transaction(
+        "capitalized",
         "compounding",
         Timing::EndOfDay,
         "capitalized",
@@ -79,6 +83,7 @@ pub fn create_savings_account() -> AccountType {
         .add_tier(d(2019, 1, 1), dec!(50000), dec!(0.04));
 
     acc.add_trigger_transaction(
+        "capitalized_withholdingTax",
         "capitalized",
         "withholdingTax",
         "transaction.amount * account.withholdingTax[value_date]",
@@ -159,18 +164,26 @@ pub fn create_loan_given_account() -> AccountType {
         .debit("accrued");
 
     l.add_scheduled_transaction(
+        "interestAccrued",
         "accrual",
         Timing::EndOfDay,
         "interestAccrued",
         "account.principal * accountType.interest.get_rate(value_date, account.principal) / 365",
     );
     l.add_scheduled_transaction(
+        "interestCapitalized",
         "interest",
         Timing::EndOfDay,
         "interestCapitalized",
         "account.accrued",
     );
-    l.add_scheduled_transaction("advance", Timing::StartOfDay, "advance", "account.advance");
+    l.add_scheduled_transaction(
+        "advance",
+        "advance",
+        Timing::StartOfDay,
+        "advance",
+        "account.advance",
+    );
 
     l.add_instalment_type(InstalmentType {
         timing: Timing::StartOfDay,

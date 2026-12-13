@@ -28,7 +28,13 @@ fn product() -> AccountType {
         )
         .with_repeats("3"),
     );
-    p.add_scheduled_transaction("fees", Timing::StartOfDay, "fee", "account.fee[value_date]");
+    p.add_scheduled_transaction(
+        "fee",
+        "fees",
+        Timing::StartOfDay,
+        "fee",
+        "account.fee[value_date]",
+    );
     p.add_rate_type("tiers")
         .add_tier(d(2025, 1, 1), dec!(10), dec!(5))
         .add_tier(d(2025, 1, 1), dec!(100), dec!(3));
@@ -80,14 +86,13 @@ fn a_repeat_count_limits_a_schedule() {
         vec![d(2025, 2, 1), d(2025, 3, 1), d(2025, 4, 1)]
     );
     assert_eq!(rt.schedule(&acc, "fees").unwrap().number_of_repeats, 3);
-    assert_eq!(
-        rt.schedule(&acc, "nope").unwrap_err().message(),
-        "unknown schedule 'nope'"
-    );
+    let err = rt.schedule(&acc, "nope").unwrap_err();
+    assert!(matches!(err, Error::InvalidParams(_)));
+    assert_eq!(err.message(), "unknown schedule 'nope'");
 }
 
 #[test]
-fn value_dated_properties_must_be_read_with_a_date() {
+fn value_dated_properties_default_to_the_value_date() {
     let rt = AccountTypeRuntime::new(product()).unwrap();
     let acc = rt.open(params()).unwrap();
     let day = d(2025, 7, 1);
@@ -107,17 +112,14 @@ fn value_dated_properties_must_be_read_with_a_date() {
         "plain properties can be read either way"
     );
     assert_eq!(
-        rt.evaluate(&acc, "account.rate", day)
-            .unwrap_err()
-            .message(),
-        "account.rate is value-dated; use account.rate[value_date]"
+        rt.evaluate(&acc, "account.rate", day).unwrap(),
+        Value::Num(dec!(0.02))
     );
-    assert_eq!(
-        rt.evaluate(&acc, "account.rate[date(2024, 12, 31)]", day)
-            .unwrap_err()
-            .message(),
-        "no property value on or before 2024-12-31"
-    );
+    let err = rt
+        .evaluate(&acc, "account.rate[date(2024, 12, 31)]", day)
+        .unwrap_err();
+    assert!(matches!(err, Error::Formula(_)));
+    assert_eq!(err.message(), "no property value on or before 2024-12-31");
 }
 
 #[test]
@@ -141,10 +143,12 @@ fn fee_methods_are_available_to_formulas() {
 fn the_triggering_amount_exists_only_in_triggered_transactions() {
     let rt = AccountTypeRuntime::new(product()).unwrap();
     let acc = rt.open(params()).unwrap();
+    let err = rt
+        .evaluate(&acc, "transaction.amount", d(2025, 1, 1))
+        .unwrap_err();
+    assert!(matches!(err, Error::Formula(_)));
     assert_eq!(
-        rt.evaluate(&acc, "transaction.amount", d(2025, 1, 1))
-            .unwrap_err()
-            .message(),
+        err.message(),
         "transaction.amount is only available in triggered transactions"
     );
 }
@@ -153,10 +157,9 @@ fn the_triggering_amount_exists_only_in_triggered_transactions() {
 fn solving_needs_an_instalment() {
     let rt = AccountTypeRuntime::new(product()).unwrap();
     let mut acc = rt.open(params()).unwrap();
-    assert_eq!(
-        rt.calculate_payment(&mut acc, false).unwrap_err().message(),
-        "account type has no instalment"
-    );
+    let err = rt.calculate_payment(&mut acc, false).unwrap_err();
+    assert!(matches!(err, Error::UnsolvablePayment(_)));
+    assert_eq!(err.message(), "account type has no instalment");
 }
 
 #[test]
@@ -182,10 +185,12 @@ fn solving_fails_when_the_instalment_does_not_move_the_position() {
     });
     let rt = AccountTypeRuntime::new(p).unwrap();
     let mut open = params();
-    open.dates = vec![("end_date".into(), d(2026, 1, 1))];
+    open.dates = vec![("end_date".into(), d(2026, 1, 1).into())];
     let mut acc = rt.open(open).unwrap();
+    let err = rt.calculate_payment(&mut acc, true).unwrap_err();
+    assert!(matches!(err, Error::UnsolvablePayment(_)));
     assert_eq!(
-        rt.calculate_payment(&mut acc, true).unwrap_err().message(),
+        err.message(),
         "the position has the same sign at both ends of the search range"
     );
 }
@@ -197,8 +202,10 @@ fn a_formula_failing_while_solving_is_reported() {
     p.rates[0].tiers = tiers.into_values().map(|t| (d(2030, 1, 1), t)).collect(); // no rates before 2030
     let rt = AccountTypeRuntime::new(p).unwrap();
     let mut acc = rt.open(mortgage::params()).unwrap();
+    let err = rt.calculate_payment(&mut acc, false).unwrap_err();
+    assert!(matches!(err, Error::Formula(_)));
     assert_eq!(
-        rt.calculate_payment(&mut acc, false).unwrap_err().message(),
+        err.message(),
         "error calculating interestAccrued on 2025-01-15: no rate tiers for 2025-01-15 in rate table interest"
     );
 }
@@ -206,16 +213,23 @@ fn a_formula_failing_while_solving_is_reported() {
 #[test]
 fn reopen_rejects_transactions_of_types_the_product_lacks() {
     let rt = AccountTypeRuntime::new(product()).unwrap();
-    let mut acc = rt.open(params()).unwrap();
-    acc.transactions.push(Transaction {
-        value_date: d(2025, 1, 1),
-        transaction_type: 9,
-        amount: dec!(1),
-        system_generated: false,
-        ..Default::default()
-    });
+    let acc = rt.open(params()).unwrap();
+    let mut json = serde_json::to_value(&acc).unwrap();
+    json["transactions"].as_array_mut().unwrap().push(
+        serde_json::to_value(Transaction {
+            value_date: d(2025, 1, 1),
+            transaction_type: 9,
+            amount: dec!(1),
+            system_generated: false,
+            ..Default::default()
+        })
+        .unwrap(),
+    );
+    let acc: ForecastAccount = serde_json::from_value(json).unwrap();
+    let err = rt.reopen(acc).unwrap_err();
+    assert!(matches!(err, Error::AccountMismatch(_)));
     assert_eq!(
-        rt.reopen(acc).unwrap_err().message(),
+        err.message(),
         "account has a transaction of type 9 but product 'small' has 4 transaction types; it was opened with a different version of the product"
     );
 }
@@ -246,16 +260,21 @@ fn an_account_must_fit_its_horizon_within_the_calendar() {
     let rt = AccountTypeRuntime::new(product()).unwrap();
     let mut late = params();
     late.start_date = Some(d(9990, 1, 1));
+    let err = rt.open(late).unwrap_err();
+    assert!(matches!(err, Error::InvalidParams(_)));
     assert_eq!(
-        rt.open(late).unwrap_err().message(),
+        err.message(),
         "start_date 9990-01-01 is too late: accounts are processed for 50 years"
     );
 }
 
 #[test]
 fn a_schedule_stepping_past_the_last_date_stops() {
-    let mut s = Schedule::new(d(2025, 1, 1), EndType::NoEnd, Frequency::Monthly, 1_000_000);
-    assert_eq!(s.get_all_dates(d(9999, 12, 31)), vec![d(2025, 1, 1)]);
+    let s = Schedule::new(d(2025, 1, 1), EndType::NoEnd, Frequency::Monthly, 1_000_000);
+    assert_eq!(
+        s.get_all_dates(d(9999, 12, 31)).unwrap(),
+        vec![d(2025, 1, 1)]
+    );
 }
 
 #[test]
@@ -311,8 +330,10 @@ fn an_amount_below_the_first_tier_has_no_rate_unless_negative() {
             rate: dec!(0.01),
         }],
     );
+    let err = r.get_rate(d(2025, 1, 1), dec!(0)).unwrap_err();
+    assert!(matches!(err, Error::InvalidParams(_)));
     assert_eq!(
-        r.get_rate(d(2025, 1, 1), dec!(0)).unwrap_err().message(),
+        err.message(),
         "no rate tier for amount 0 on 2025-01-01 in bands"
     );
     assert_eq!(r.get_rate(d(2025, 1, 1), dec!(-1)).unwrap(), dec!(0));
@@ -332,8 +353,10 @@ fn the_solve_date_must_lie_within_the_account_horizon() {
         ),
     ] {
         let mut p = mortgage::params();
-        p.dates = vec![("end_date".into(), end)];
-        assert_eq!(rt.open(p).unwrap_err().message(), msg);
+        p.dates = vec![("end_date".into(), end.into())];
+        let err = rt.open(p).unwrap_err();
+        assert!(matches!(err, Error::InvalidParams(_)));
+        assert_eq!(err.message(), msg);
     }
 }
 
@@ -342,7 +365,7 @@ fn the_solve_date_may_be_the_start_date_or_the_last_day_of_the_horizon() {
     let rt = AccountTypeRuntime::new(mortgage::product()).unwrap();
     for end in [mortgage::START, d(2075, 1, 15)] {
         let mut p = mortgage::params();
-        p.dates = vec![("end_date".into(), end)];
+        p.dates = vec![("end_date".into(), end.into())];
         assert!(rt.open(p).is_ok(), "{end}");
     }
 }

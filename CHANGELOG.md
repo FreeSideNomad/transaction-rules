@@ -1,5 +1,174 @@
 # Changelog
 
+## 0.3.0 (2026-12-13)
+
+Account-level rules, value-dated account dates, atomic change batches, instalment re-solving and native business-day adjustment.
+
+- Native business-day adjustment & `business-calendar 0.1` integration: re-exports
+  `business_calendar` (`Calendar`, `WeekendMask`, `BusinessDayCalculation`,
+  `BusinessDayCalculator`, `CalendarIndex`, `HolidayDate`, `CalendarError`) and
+  `calendar_namespace`. All five `BusinessDayAdjustment` conventions are supported natively,
+  adding `BusinessDayAdjustment::NextWorkingDayThisMonthOrPrevious` (Modified Following).
+  Use checked `Calendar::try_get_*` methods for adjustments, `CalendarIndex::from_calculators`
+  for custom calculators and `CalendarIndex::intersection` for compiled calendars.
+- Calendar registration, selection & queries: `RuntimeBuilder::{calendar, calendar_calculator,
+  default_calendar, default_calendars}`, `ScheduleType` / `Schedule` `.with_adjustment`,
+  `.with_calendar` and `.with_calendars` (`calendar_names`), `OpenParams::{with_calendar,
+  with_calendars}` (`calendar_names`), and `AccountTypeRuntime::{calendar, default_calendar_names,
+  effective_calendar_names, check_rules_with_calendars, is_schedule_due, payment_cutoff}`.
+  Precedence resolves `Schedule` -> `Account` -> `Runtime default`, intersecting multiple names
+  into a cached joint `CalendarIndex` while preserving no-rule `Plan` sharing across accounts with
+  different calendar selections. Expired joint-calendar entries are removed from both the
+  lookup map and the eviction queue.
+- Shifted maturity solving & state fingerprinting: `SolveWindow { maturity, cutoff }` and
+  `payment_cutoff` extend instalment solving when a maturity payment shifts onto a later business
+  day (rejecting opening occurrences shifting before `start_date` and shifted cutoffs past the
+  50-year horizon). `AccountState` persists optional `calendar_names` and `calendar_hash` (`None`
+  when unadjusted), `reopen` / `load_state` verify
+  calendar bindings, and `Pending.terms_hash` tracks resolved calendar bindings
+  (`PendingStaleReason::TermsChanged` on incompatible calendar rule changes).
+
+- Account rules: `AccountRule`, `RuleAction` (`Add`, `Replace`, `Suppress`), `RuleKind`
+  (`Schedule`, `ScheduledTransaction`, `Trigger`, `Rate`), `RuleBody` and `Period`. Account-added
+  rules live in the account's own namespace (`account:<name>` for schedules; `accountRate.<name>`
+  for account-added rate tables).
+- Atomic change batches: `AccountTypeRuntime::apply_changes`, `AccountChange` (`Attach`, `Close`,
+  `Date`, `Property`) and `Applied { solved }`. Forward and open-day changes apply from now on
+  without recomputing; back-dated changes on live accounts recompute through the back-valuation
+  path within `max_back_value_days` (keeping frozen postings as stored, never rejected by
+  constraints).
+- Value-dated account dates (`DateValue`) and implicit `value_date` reads: `account.<property>`
+  and `account.<date>` now read the value in effect on `value_date` (in 0.2, `account.<property>`
+  errored on a value-dated property). Product schedules follow dated-date boundaries through
+  derived segments.
+- Forecast instalment re-solving & explicit slot fixing: `AccountTypeRuntime::calculate_payment_from`
+  (atomic on a clone, leaving the account unchanged on failure), `AccountTypeRuntime::instalments`,
+  `AccountTypeRuntime::fix_instalment`, and `AccountTypeRuntime::unfix_instalment`. `fixed` marks
+  only caller-fixed slots (`adjust_last_payment` adjusts the final payment without fixing it),
+  solving includes end-of-day instalments due on the maturity date (`forecast_through_eod`),
+  adjusted solves fail atomically if the adjustment loop cannot reach exact zero, `Solved.last_payment`
+  always reports the final slot (including user-fixed slots), paid-off loans (`|balance| < 0.01`)
+  allow suppressing remaining slots via `apply_changes`, and when every remaining slot to maturity
+  is fixed, solving succeeds unchanged if the projected closing balance is under one cent and
+  refuses with `Error::UnsolvablePayment` naming the balance otherwise. `apply_changes` on a
+  forecast account with an instalment re-derives slots and re-solves from the batch's
+  affected-from date (re-evaluating start-date schedules when a date changes from the start date).
+- `calculate_payment` and `calculate_payment_from` now return a clearer error naming the date range
+  and maturity when no unfixed instalment lies on or before the maturity (previously Brent's method
+  reported no sign change).
+- Inspection, upgrades and caching: `AccountTypeRuntime::rules`, `AccountTypeRuntime::resolved_on`
+  (`Result<Resolved, Error>`, `Source`), `AccountTypeRuntime::check_rules`, and
+  `RuntimeBuilder::expression_cache_capacity` (backed by `safe-expr 0.2`'s bounded `ProgramCache`,
+  `parse_decimal_literal`, and `Environment::has_namespace`).
+- `Pending` records `terms_hash` (FNV-1a over `start_date`, plain `dates`, `schedules`, `rules`,
+  dated dates, properties and dated properties, hashing decimals as normalised `(mantissa, scale)`
+  and allocating no dated series when none are present) plus `base_untaken` when custom namespaces
+  read `acc.transactions()`; `roll` refuses a `Pending` computed under other account terms or after
+  observed untaken postings change. Custom namespaces evaluated during `pending` see untaken
+  postings on the account.
+- Public equality & hardening: `PartialEq`/`Eq` on `OpenParams`, `Applied`, `Solved`,
+  `TransactionDifference`, `ExternalTransaction`, `Transaction`, `Calendar` and `Schedule` (cache
+  field removed); forecast schedules with rules keep the 0.2 schedule-own 50-year horizon parity;
+  build/load/deserialisation/replay hardening (`check_names` duplicate, reserved `start_date` and
+  `u16::MAX` checks, eager product `Plan`, `sparse_instalments` horizon/overflow bounds, snapshot
+  & `History` sequence checks, atomic `AccountMismatch` refusal on replay if a compatible upgrade
+  retired a frozen scheduled slot, `RateType::get_fee` `to <= from => 0`, lower-tier-bound
+  handling & checked arithmetic, non-cancelled schedule `evaluated` enforcement, `product_shape`
+  checked on direct `reopen`/`reopen_live`, scheduled `Op::Set` (`TransactionType::set`)
+  execution when evaluating to zero, and `OpenParams` duplicate property normalisation &
+  schedule-name validation).
+- Clean constructors and `Default` on configuration/input types: `OpenParams::new` with
+  `with_property`, `with_date`, `with_schedule` and `with_rule`, `TransactionType::new`, and
+  `Default` for `ScheduleType`.
+
+Breaking:
+
+- The 0.3 persistence format is a breaking change. Transaction-rules 0.2.0 account snapshots,
+  compact account state, and pending day-ends are unsupported. Direct account snapshots require
+  a product shape hash. Compact state records supplied schedules explicitly, and pending day-ends
+  require a terms hash.
+- `Error` is now a crate-owned `#[non_exhaustive]` enum (`Display`, `std::error::Error`,
+  `From<safe_expr::Error>`, `Error::message`) replacing `pub use safe_expr::Error`, with variants
+  `Formula(safe_expr::Error)`, `InvalidProduct(String)`, `InvalidParams(String)`,
+  `InvalidRule(String)`, `AccountMismatch(String)`,
+  `StalePending { day: Date, reason: PendingStaleReason }` (`DayMismatch`, `TermsChanged`,
+  `ProductChanged`, `AccountChanged`, `ShapeMismatch`), `UntakenPostings`,
+  `OutsideBackValueWindow { value_date: Date, earliest: Date }`, `UnsolvablePayment(String)` and
+  `Arithmetic(String)`. `safe_expr` is re-exported for callers implementing custom `Namespace` /
+  `ObjectNamespace` registrations.
+- `Account` is split into `ForecastAccount` (`open`, `reopen`, `forecast`,
+  `forecast_with_external`, `calculate_payment`, `calculate_payment_from`, `instalments`,
+  `apply_calculated_instalment`, `schedule_dates`, `apply_changes`) and `LiveAccount` (`open_live`,
+  `load_state`, `reopen_live`, `post`, `post_back_valued`, `advance`, `pending`, `roll`,
+  `take_postings`, `save_state`, `apply_changes`, `open_day() -> Date`) over a shared `AccountCore`
+  expression context (both dereference to `AccountCore`). `Environment<AccountCore>`,
+  `Namespace<AccountCore>`, `RuntimeBuilder::variable`, `per_account::<T>`, `position`, `rules`,
+  `resolved_on`, `evaluate`, `schedule` and `Expressions` work uniformly for both;
+  `insert_extension` is available on both `LiveAccount` and `ForecastAccount`.
+- Account methods check runtime ownership by product name and runtime id across `ForecastAccount`,
+  `LiveAccount`, and shared queries (`position`, `schedule`, `evaluate`, `resolved_on`,
+  `take_postings`), and `resolved_on` now returns `Result<Resolved, Error>`.
+  `AccountTypeRuntime::take_postings` returns `Result<Vec<Transaction>, Error>` and
+  `valuation_difference` returns `Result<BTreeMap<Date, Vec<TransactionDifference>>, Error>`.
+  `PendingStaleReason::DayMismatch` carries `Date`. Several 0.2 error messages were reworded or
+  moved to structured `Error` variants: stale pending reasons (`DayMismatch(day)`, `TermsChanged`,
+  `ProductChanged`, `AccountChanged`, `ShapeMismatch`), `open_day < start_date` and
+  unreopened/mismatched accounts (`AccountMismatch`), unsolvable payments (`UnsolvablePayment` naming
+  date range / maturity / projected closing balance), `OutsideBackValueWindow`, `UntakenPostings`,
+  and checked arithmetic (`Arithmetic`).
+- `Account::apply_calculated_instalment(&mut self, amount)` moved to
+  `AccountTypeRuntime::apply_calculated_instalment(&self, acc: &mut ForecastAccount, amount: Decimal) -> Result<(), Error>`,
+  enforcing the same product and reopen ownership checks as every other forecast runtime method.
+- `AccountTypeRuntime::apply_calculated_instalment` keeps caller-fixed slots untouched (unless
+  reset via `unfix_instalment`).
+- Account fields on `AccountCore` (`start_date`, `positions`, `properties`, `dated_properties`,
+  `dates`, `dated_dates`, `schedules`, `transactions`) are now private behind read-only getters
+  (`start_date()`, `positions()`, `properties()`, `dated_properties()`, `dates()`, `dated_dates()`,
+  `schedules()`, `transactions()`). `dated_properties` and `dated_dates` share `Option<Arc<...>>`
+  storage across clones; the JSON wire format is unchanged.
+- `Pending`, `Applied`, `Resolved`, `TransactionDifference` and `Source` are now
+  `#[non_exhaustive]` (alongside `Solved`, `PostOutcome` and the other public enums).
+- `Schedule::{is_due, is_due_on, get_all_dates}` (and new `is_due_with`, `is_due_on_with`,
+  `get_all_dates_with`) now return `Result<_, Error>` (`Error::InvalidParams` if an adjusted
+  schedule has no calendar; `Error::Arithmetic` on unadjustable boundaries or fully closed months).
+  Non-`NoAdjustment` variants of `BusinessDayAdjustment` are now supported natively across
+  `RuntimeBuilder`, `open`/`open_live`/`load_state`/`reopen`/`reopen_live`, and schedule rules.
+- `ScheduledTransaction` and `TriggeredTransaction` have a required `name`.
+  `add_scheduled_transaction` and `add_trigger_transaction` take it first. Building a runtime
+  refuses duplicate names within each of schedules, scheduled transactions, triggers and rate tables,
+  and reserves the `accountRate` namespace root (disallowed in product expressions and application
+  registrations).
+- `OpenParams.dates` changes from `Vec<(String, Date)>` to `Vec<(String, DateValue)>` (`Date`
+  converts via `Into`), and `OpenParams` gains `rules: Vec<AccountRule>` and
+  `calendar_names: Vec<String>`. `ScheduleType` and `Schedule` gain `calendar_names: Vec<String>`.
+- `AccountState` (`calendar_names`, `calendar_hash`, ...) and `Pending` gain new fields (`AccountState`
+  struct literals need the new fields; `Pending` is now `#[non_exhaustive]`).
+
+Measured with `cargo run --release --example bench_live` (Apple Silicon), medians of 9 alternating
+runs against `transaction-rules = "=0.2.0"` on the Everyday Savings `LiveAccount` from
+`tests/common/deposit.rs`:
+
+| Operation | 0.2.0 | 0.3.0 | Target |
+|---|---|---|---|
+| load_state + post + take_postings + save_state | 1.022 µs | 0.770 µs (−24.7 %) | ≤ 20 µs |
+| advance by one ordinary day | 0.541 µs | 0.633 µs (+17.0 %) | ≤ 10 µs |
+| advance over a month-end | 1.156 µs | 1.286 µs (+11.2 %) | ≤ 20 µs |
+| post_back_valued, 10 days back, 100 postings a day | 129.327 µs | 145.867 µs (+12.8 %) | ≤ 2000 µs |
+| load_state, 0 rules | 0.423 µs | 0.375 µs (−48 ns, −11.3 %) | unchanged from 0.2 |
+| load_state, 0 rules, 5 properties + 2 dates | 0.527 µs | 0.532 µs (+5 ns, +0.9 %) | within 50 ns of 0.2 |
+| load_state, 3 rules (cache warm) | — | 6.056 µs | < 11 µs |
+| load_state, 5 rules (cache warm) | — | 7.434 µs | < 15 µs |
+| cache miss: 3-rule load, one new expression text, less warm load | — | 1.600 µs | 5–30 µs |
+| pending, 0 rules | 0.847 µs | 0.511 µs (−39.7 %) | 0.2 comparison |
+| pending, 3 rules | — | 0.525 µs | — |
+| pending, 5 rules | — | 0.532 µs (−37.2 % vs 0.2 0-rule) | < 5 % over 0.2 |
+| day-end (advance one day), 0 rules, 10,000 consecutive | 0.610 µs | 0.649 µs (+39.0 ns) | rate call < 5 ns over 0.2 |
+| day-end (advance one day), 3 rules, 10,000 consecutive | — | 0.679 µs | — |
+| day-end (advance one day), 5 rules (no suppression), 10,000 consecutive | — | 0.678 µs (+11.1 % vs 0.2, +4.5 % vs 0.3 0-rule) | < 5 % over 0.3 0-rule |
+| `accountRate.<name>` over `accountType.<name>` (median of 9 × 10,000 day-ends) | — | +5.5 ns | < 50 ns |
+| `terms_hash` (`LiveAccount`), 0 / 3 / 5 rules | — | 0.156 / 0.486 / 0.781 µs | < 1 µs (5 rules) |
+| 100k accounts, 10 % with 3 rules: load + day-end + hash over 0-rule (derived) | — | 0.060 s | ≈ 0.2 s |
+
 ## 0.2.0 (2026-12-11)
 
 Live accounts.

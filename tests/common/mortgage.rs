@@ -42,6 +42,7 @@ fn scheduled(
     amount: &str,
 ) -> ScheduledTransaction {
     ScheduledTransaction {
+        name: transaction_type.into(),
         schedule: schedule.into(),
         timing,
         transaction_type: transaction_type.into(),
@@ -142,7 +143,7 @@ pub fn params() -> OpenParams {
             ("advance".into(), dec!(500000).into()),
             ("payment".into(), dec!(0).into()),
         ],
-        dates: vec![("end_date".into(), END)],
-        schedules: vec![],
+        dates: vec![("end_date".into(), END.into())],
+        ..Default::default()
     }
 }

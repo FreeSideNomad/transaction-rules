@@ -35,43 +35,57 @@ mod test_calendar {
 
         assert_eq!(
             d(2019, 4, 23),
-            calendar.get_next_business_day(d(2019, 4, 19))
+            calendar.try_get_next_business_day(d(2019, 4, 19)).unwrap()
         );
         assert_eq!(
             d(2019, 4, 18),
-            calendar.get_previous_business_day(d(2019, 4, 22))
+            calendar
+                .try_get_previous_business_day(d(2019, 4, 22))
+                .unwrap()
         );
 
         use BusinessDayCalculation::*;
         assert_eq!(
             d(2019, 4, 23),
-            calendar.get_calculated_business_day(d(2019, 4, 19), NextBusinessDay)
+            calendar
+                .try_get_calculated_business_day(d(2019, 4, 19), NextBusinessDay)
+                .unwrap()
         );
         assert_eq!(
             d(2019, 4, 18),
-            calendar.get_calculated_business_day(d(2019, 4, 22), PreviousBusinessDay)
+            calendar
+                .try_get_calculated_business_day(d(2019, 4, 22), PreviousBusinessDay)
+                .unwrap()
         );
         assert_eq!(
             d(2019, 4, 18),
-            calendar.get_calculated_business_day(d(2019, 4, 20), ClosestBusinessDayOrNext)
+            calendar
+                .try_get_calculated_business_day(d(2019, 4, 20), ClosestBusinessDayOrNext)
+                .unwrap()
         );
         assert_eq!(
             d(2019, 4, 23),
-            calendar.get_calculated_business_day(d(2019, 4, 21), ClosestBusinessDayOrNext)
+            calendar
+                .try_get_calculated_business_day(d(2019, 4, 21), ClosestBusinessDayOrNext)
+                .unwrap()
         );
         assert_eq!(
             d(2019, 8, 30),
             calendar
-                .get_calculated_business_day(d(2019, 8, 31), NextBusinessDayThisMonthOrPrevious)
+                .try_get_calculated_business_day(d(2019, 8, 31), NextBusinessDayThisMonthOrPrevious)
+                .unwrap()
         );
         assert_eq!(
             d(2019, 9, 30),
             calendar
-                .get_calculated_business_day(d(2019, 9, 29), NextBusinessDayThisMonthOrPrevious)
+                .try_get_calculated_business_day(d(2019, 9, 29), NextBusinessDayThisMonthOrPrevious)
+                .unwrap()
         );
         assert_eq!(
             d(2019, 9, 29),
-            calendar.get_calculated_business_day(d(2019, 9, 29), AnyDay)
+            calendar
+                .try_get_calculated_business_day(d(2019, 9, 29), AnyDay)
+                .unwrap()
         );
     }
 }
@@ -114,14 +128,17 @@ mod test_loan_given {
                 ("advance".into(), dec!(624000).into()),
                 ("payment".into(), dec!(0).into()),
             ],
-            dates: vec![("accrual_start".into(), start), ("end_date".into(), end)],
-            schedules: vec![],
+            dates: vec![
+                ("accrual_start".into(), start.into()),
+                ("end_date".into(), end.into()),
+            ],
+            ..Default::default()
         }
     }
 
     /// `create_loan_account`: interest and redemption schedules start on 31 March and
     /// additionally include the end date.
-    fn create_loan_account(rt: &AccountTypeRuntime, start: Date) -> (Account, Date) {
+    fn create_loan_account(rt: &AccountTypeRuntime, start: Date) -> (ForecastAccount, Date) {
         let end = start + 25.years();
         let acc = rt.open(loan_params(start, end)).unwrap();
         let mut schedules = Vec::new();
@@ -149,7 +166,7 @@ mod test_loan_given {
         let rt = AccountTypeRuntime::new(account_type.clone()).unwrap();
         let start = d(2013, 3, 8);
         let acc = rt.open(loan_params(start, start + 25.years())).unwrap();
-        assert_eq!(5, acc.positions.len());
+        assert_eq!(5, acc.positions().len());
     }
 
     #[test]
@@ -166,7 +183,7 @@ mod test_loan_given {
         let start = d(2013, 3, 8);
         let mut params = loan_params(start, start + 25.years());
         params.properties.clear();
-        assert!(rt.open(params).is_err());
+        assert!(matches!(rt.open(params), Err(Error::InvalidParams(_))));
     }
 
     #[test]
@@ -176,7 +193,7 @@ mod test_loan_given {
         let (mut acc, end) = create_loan_account(&rt, d(2013, 3, 8));
         rt.forecast(&mut acc, end.tomorrow().unwrap()).unwrap();
 
-        assert_eq!(5, acc.positions.len());
+        assert_eq!(5, acc.positions().len());
         assert_almost_eq!(dec!(1333778.93), rt.position(&acc, "principal").unwrap(), 2);
         assert_almost_eq!(
             dec!(709778.93),
@@ -267,7 +284,7 @@ mod test_runtime {
                 ("withholdingTax".into(), dec!(0.2).into()),
             ],
             dates: vec![],
-            schedules: vec![],
+            ..Default::default()
         }
     }
 
@@ -276,7 +293,7 @@ mod test_runtime {
         monthly_fee: Decimal,
         deposit: Decimal,
         withholding: &[(Date, Decimal)],
-    ) -> Account {
+    ) -> ForecastAccount {
         let start = d(2019, 1, 1);
         let params = OpenParams {
             start_date: Some(start),
@@ -291,7 +308,7 @@ mod test_runtime {
                 ),
             ],
             dates: vec![],
-            schedules: vec![],
+            ..Default::default()
         };
         let mut acc = rt.open(params).unwrap();
         let external = group_by_date(vec![ExternalTransaction {
@@ -309,10 +326,10 @@ mod test_runtime {
         let p = create_savings_account();
         let rt = AccountTypeRuntime::new(p.clone()).unwrap();
         let acc = rt.open(scalar_params(d(2026, 12, 3))).unwrap();
-        assert_eq!(3, acc.positions.len());
+        assert_eq!(3, acc.positions().len());
         let json = serde_json::to_string(&acc).unwrap();
-        let acc2: Account = serde_json::from_str(&json).unwrap();
-        assert_eq!(acc.start_date, acc2.start_date);
+        let acc2: ForecastAccount = serde_json::from_str(&json).unwrap();
+        assert_eq!(acc.start_date(), acc2.start_date());
     }
 
     #[test]
@@ -343,20 +360,22 @@ mod test_runtime {
         let acc = evaluate_account(&rt, dec!(1), dec!(1000), &[(d(2019, 1, 1), dec!(0.2))]);
         assert_almost_eq!(rt.position(&acc, "current").unwrap(), dec!(1018.25), 4);
         assert_almost_eq!(rt.position(&acc, "withholding").unwrap(), dec!(6.05), 4);
-        assert_almost_eq!(acc.transactions[1].amount, dec!(0.08219), 4);
+        assert_almost_eq!(acc.transactions()[1].amount, dec!(0.08219), 4);
     }
 
     #[test]
     fn test_valuation_difference() {
         let p = create_savings_account();
         let rt = AccountTypeRuntime::new(p.clone()).unwrap();
-        let original =
-            evaluate_account(&rt, dec!(1), dec!(1000), &[(d(2019, 1, 1), dec!(0.2))]).transactions;
-        let new =
-            evaluate_account(&rt, dec!(0), dec!(1000), &[(d(2019, 1, 1), dec!(0.1))]).transactions;
+        let original = evaluate_account(&rt, dec!(1), dec!(1000), &[(d(2019, 1, 1), dec!(0.2))])
+            .transactions()
+            .to_vec();
+        let new = evaluate_account(&rt, dec!(0), dec!(1000), &[(d(2019, 1, 1), dec!(0.1))])
+            .transactions()
+            .to_vec();
 
         let difference: BTreeMap<_, Vec<TransactionDifference>> =
-            valuation_difference(&p, &original, &new);
+            valuation_difference(&p, &original, &new).unwrap();
         assert_eq!(335, difference.len());
 
         let diff = &difference[&d(2019, 1, 31)];
@@ -387,7 +406,7 @@ mod test_runtime {
         );
         assert_almost_eq!(rt.position(&acc, "current").unwrap(), dec!(1018.25), 2);
         assert_almost_eq!(rt.position(&acc, "withholding").unwrap(), dec!(4.52), 2);
-        assert_almost_eq!(acc.transactions[1].amount, dec!(0.08219), 4);
+        assert_almost_eq!(acc.transactions()[1].amount, dec!(0.08219), 4);
     }
 }
 
@@ -411,15 +430,15 @@ mod test_schedule {
 
     #[test]
     fn test_daily_schedule_no_end_tests() {
-        let mut s = daily(EndType::NoEnd);
-        let dates = s.get_all_dates(end());
+        let s = daily(EndType::NoEnd);
+        let dates = s.get_all_dates(end()).unwrap();
         assert_eq!(start(), dates[0]);
         assert_eq!(end(), *dates.last().unwrap());
         assert_eq!((end() - start()).get_days() as usize + 1, dates.len());
-        assert!(s.is_due(start()));
-        assert!(s.is_due(end()));
-        assert!(!s.is_due(start() - 1.day()));
-        assert!(s.is_due(end() + 1.day()));
+        assert!(s.is_due(start()).unwrap());
+        assert!(s.is_due(end()).unwrap());
+        assert!(!s.is_due(start() - 1.day()).unwrap());
+        assert!(s.is_due(end() + 1.day()).unwrap());
     }
 
     #[test]
@@ -429,7 +448,7 @@ mod test_schedule {
         s.end_date = Some(end());
         s.exclude_dates.push(d(2013, 12, 31));
         s.include_dates.push(end());
-        let dates = s.get_all_dates(end());
+        let dates = s.get_all_dates(end()).unwrap();
 
         assert_eq!(s.adjustment, BusinessDayAdjustment::NoAdjustment);
         assert_eq!(s.frequency, Frequency::Monthly);
@@ -443,27 +462,27 @@ mod test_schedule {
         assert_eq!(d(2013, 5, 31), dates[2]);
         assert_eq!(d(2014, 2, 28), dates[10]);
         assert_eq!(end(), *dates.last().unwrap());
-        assert!(!s.is_due(d(2013, 12, 31)));
+        assert!(!s.is_due(d(2013, 12, 31)).unwrap());
     }
 
     #[test]
     fn test_daily_schedule_with_end_date() {
-        let mut s = daily(EndType::EndDate);
-        let dates = s.get_all_dates(end());
+        let s = daily(EndType::EndDate);
+        let dates = s.get_all_dates(end()).unwrap();
         assert_eq!(start(), dates[0]);
         assert_eq!(end(), *dates.last().unwrap());
         assert_eq!((end() - start()).get_days() as usize + 1, dates.len());
-        assert!(s.is_due(start()));
-        assert!(s.is_due(end()));
-        assert!(!s.is_due(start() - 1.day()));
-        assert!(!s.is_due(end() + 1.day()));
+        assert!(s.is_due(start()).unwrap());
+        assert!(s.is_due(end()).unwrap());
+        assert!(!s.is_due(start() - 1.day()).unwrap());
+        assert!(!s.is_due(end() + 1.day()).unwrap());
     }
 
     #[test]
     fn test_monthly_repeats_schedule() {
         let mut s = Schedule::new(d(2019, 12, 1), EndType::EndRepeats, Frequency::Monthly, 1);
         s.number_of_repeats = 3;
-        let dates = s.get_all_dates(end());
+        let dates = s.get_all_dates(end()).unwrap();
         assert_eq!(3, dates.len());
         assert_eq!(d(2020, 2, 1), dates[2]);
     }

@@ -7,7 +7,7 @@ use transaction_rules::*;
 fn open_live_sets_the_open_day_to_the_start_date() {
     let rt = runtime();
     let acc = opened(&rt, d(2027, 1, 1));
-    assert_eq!(acc.open_day(), Some(d(2027, 1, 1)));
+    assert_eq!(acc.open_day(), d(2027, 1, 1));
 }
 
 #[test]
@@ -19,7 +19,7 @@ fn post_credits_the_balance_and_returns_the_posting_with_a_sequence() {
             .unwrap(),
         PostOutcome::Posted
     );
-    let ts = rt.take_postings(&mut acc);
+    let ts = rt.take_postings(&mut acc).unwrap();
     assert_eq!(ts.len(), 1);
     assert_eq!(
         (ts[0].sequence, ts[0].parent, ts[0].system_generated),
@@ -27,7 +27,7 @@ fn post_credits_the_balance_and_returns_the_posting_with_a_sequence() {
     );
     assert_eq!(ts[0].positions_after, vec![(0, dec!(100))]);
     assert_eq!(rt.position(&acc, "balance").unwrap(), dec!(100));
-    assert!(rt.take_postings(&mut acc).is_empty());
+    assert!(rt.take_postings(&mut acc).unwrap().is_empty());
 }
 
 #[test]
@@ -37,6 +37,7 @@ fn post_on_another_day_is_an_error() {
     let e = rt
         .post(&mut acc, &deposit(dec!(1), d(2027, 1, 2)))
         .unwrap_err();
+    assert!(matches!(e, Error::InvalidParams(_)));
     assert_eq!(
         e.message(),
         "value date 2027-01-02 is not the open day 2027-01-01: advance first, or use post_back_valued for an earlier date"
@@ -50,8 +51,8 @@ fn advance_runs_day_ends_and_internal_postings_are_not_returned() {
     rt.post(&mut acc, &deposit(dec!(500), d(2027, 1, 1)))
         .unwrap();
     rt.advance(&mut acc, d(2027, 1, 4)).unwrap();
-    assert_eq!(acc.open_day(), Some(d(2027, 1, 4)));
-    let ts = rt.take_postings(&mut acc);
+    assert_eq!(acc.open_day(), d(2027, 1, 4));
+    let ts = rt.take_postings(&mut acc).unwrap();
     // deposit, then accruals for 1, 2, 3 January; track_breach (internal) is not returned
     assert_eq!(
         dates(&rt, &ts, "accrual"),
@@ -70,9 +71,11 @@ fn advance_to_the_open_day_does_nothing_and_backwards_is_an_error() {
     let rt = runtime();
     let mut acc = opened(&rt, d(2027, 1, 5));
     rt.advance(&mut acc, d(2027, 1, 5)).unwrap();
-    assert!(rt.take_postings(&mut acc).is_empty());
+    assert!(rt.take_postings(&mut acc).unwrap().is_empty());
+    let e = rt.advance(&mut acc, d(2027, 1, 4)).unwrap_err();
+    assert!(matches!(e, Error::InvalidParams(_)));
     assert_eq!(
-        rt.advance(&mut acc, d(2027, 1, 4)).unwrap_err().message(),
+        e.message(),
         "cannot advance to 2027-01-04: the open day is already 2027-01-05"
     );
 }
@@ -84,7 +87,7 @@ fn a_trigger_carries_its_parents_sequence() {
     rt.post(&mut acc, &deposit(dec!(25000), d(2027, 1, 1)))
         .unwrap();
     rt.advance(&mut acc, d(2027, 2, 1)).unwrap();
-    let ts = rt.take_postings(&mut acc);
+    let ts = rt.take_postings(&mut acc).unwrap();
     let cap = ts
         .iter()
         .find(|t| rt.product().transaction_type_name(t.transaction_type) == Some("capitalise"))
@@ -112,7 +115,7 @@ fn a_validation_failure_rejects_and_leaves_the_account_unchanged() {
                 .into(),
         }
     );
-    assert!(rt.take_postings(&mut acc).is_empty());
+    assert!(rt.take_postings(&mut acc).unwrap().is_empty());
 }
 
 #[test]
@@ -122,7 +125,7 @@ fn a_constraint_failure_rejects_keeps_earlier_untaken_postings_and_restores_posi
     rt.post(&mut acc, &deposit(dec!(300), d(2027, 1, 1)))
         .unwrap();
     rt.advance(&mut acc, d(2027, 1, 2)).unwrap();
-    let before = acc.positions.clone();
+    let before = acc.positions().to_vec();
     let r = rt
         .post(&mut acc, &withdrawal(dec!(500), d(2027, 1, 2)))
         .unwrap();
@@ -133,13 +136,13 @@ fn a_constraint_failure_rejects_keeps_earlier_untaken_postings_and_restores_posi
             rule: "non_negative_balance".into()
         }
     );
-    assert_eq!(acc.positions, before);
-    let ts = rt.take_postings(&mut acc);
+    assert_eq!(acc.positions(), before);
+    let ts = rt.take_postings(&mut acc).unwrap();
     assert_eq!(ts.len(), 2); // the deposit and 1 January's accrual, still there
     // the rejected posting consumed no sequence
     rt.post(&mut acc, &withdrawal(dec!(100), d(2027, 1, 2)))
         .unwrap();
-    assert_eq!(rt.take_postings(&mut acc)[0].sequence, 2);
+    assert_eq!(rt.take_postings(&mut acc).unwrap()[0].sequence, 2);
 }
 
 #[test]
@@ -153,6 +156,7 @@ fn an_error_during_advance_leaves_the_account_unchanged() {
         dec!(0.01),
     );
     p.add_scheduled_transaction(
+        "accrual_daily_failure",
         "daily",
         Timing::EndOfDay,
         "accrual",
@@ -162,26 +166,17 @@ fn an_error_during_advance_leaves_the_account_unchanged() {
     let mut acc = opened(&rt, d(2027, 1, 1));
     rt.post(&mut acc, &deposit(dec!(100), d(2027, 1, 1)))
         .unwrap();
-    let before = (acc.positions.clone(), acc.open_day());
+    let before = (acc.positions().to_vec(), acc.open_day());
     let e = rt.advance(&mut acc, d(2027, 1, 5)).unwrap_err();
+    assert!(matches!(e, Error::Formula(_)));
     assert!(
         e.message()
             .contains("error calculating accrual on 2027-01-03"),
         "{}",
         e.message()
     );
-    assert_eq!((acc.positions.clone(), acc.open_day()), before);
-    assert_eq!(rt.take_postings(&mut acc).len(), 1); // only the deposit
-}
-
-#[test]
-fn forecasts_refuse_live_accounts() {
-    let rt = runtime();
-    let mut acc = opened(&rt, d(2027, 1, 1));
-    assert_eq!(
-        rt.forecast(&mut acc, d(2027, 2, 1)).unwrap_err().message(),
-        "a live account is advanced with advance, post and post_back_valued, not forecast"
-    );
+    assert_eq!((acc.positions().to_vec(), acc.open_day()), before);
+    assert_eq!(rt.take_postings(&mut acc).unwrap().len(), 1); // only the deposit
 }
 
 #[test]
@@ -202,5 +197,6 @@ fn live_accounts_do_not_support_instalments() {
             ..Default::default()
         })
         .unwrap_err();
+    assert!(matches!(e, Error::InvalidProduct(_)));
     assert_eq!(e.message(), "live accounts do not support instalments");
 }

@@ -1,0 +1,37 @@
+{
+  "product": "dated",
+  "version": 0,
+  "shape": 4725469249443605251,
+  "start_date": "2027-01-01",
+  "open_day": "2027-01-01",
+  "next_sequence": 0,
+  "positions": [
+    "0"
+  ],
+  "properties": [],
+  "dated_properties": [],
+  "dates": [
+    "2027-01-10"
+  ],
+  "schedules": [
+    {
+      "start_date": "2027-01-01",
+      "end_type": "NoEnd",
+      "frequency": "Daily",
+      "interval": 1,
+      "adjustment": "NoAdjustment",
+      "end_date": null,
+      "number_of_repeats": 0,
+      "include_dates": [],
+      "exclude_dates": []
+    }
+  ],
+  "snapshots": [
+    [
+      "2027-01-01",
+      [
+        "0"
+      ]
+    ]
+  ]
+}

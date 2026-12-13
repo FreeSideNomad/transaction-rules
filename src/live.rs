@@ -1,15 +1,16 @@
 //! Live accounts: kept open on one day (the open day), posted to one transaction at a time and
 //! advanced one day-end at a time. See the guide, "Live accounts".
-use crate::engine::{
-    Account, AccountType, ExternalTransaction, Timing, Transaction, apply_rules, err, round_for,
-};
+use crate::account::{AccountCore, LiveAccount};
+use crate::error::{Error, PendingStaleReason};
 use crate::expressions::Expressions;
-use crate::schedule::days_from;
+use crate::forecast::{apply_rules, round_for};
+use crate::model::{AccountType, ExternalTransaction, Timing, Transaction};
+use crate::plan::eval_expr;
+use crate::schedule::{add_days, days_from};
 use jiff::civil::Date;
 use rust_decimal::Decimal;
-use safe_expr::Error;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// The result of [`post`](crate::AccountTypeRuntime::post) and
 /// [`post_back_valued`](crate::AccountTypeRuntime::post_back_valued).
@@ -31,6 +32,7 @@ pub enum PostOutcome {
 pub(crate) struct Ctx<'a> {
     pub(crate) p: &'a AccountType,
     pub(crate) b: &'a Expressions,
+    pub(crate) shape_hash: u64,
 }
 
 /// The stored postings of a back-valuation, indexed for the re-run.
@@ -52,6 +54,8 @@ pub(crate) struct Mode {
     pub(crate) log: Vec<(Transaction, bool)>,
     /// Posting the back-dated transaction (or its triggers) right now.
     pub(crate) in_tx: bool,
+    /// `(date, transaction_type)` keys from `history.frozen` consumed by a scheduled replay slot.
+    pub(crate) consumed_frozen: HashSet<(Date, u16)>,
 }
 
 impl Mode {
@@ -60,14 +64,15 @@ impl Mode {
             history: None,
             log: Vec::new(),
             in_tx: false,
+            consumed_frozen: HashSet::new(),
         }
     }
     fn takes_sequence(&self) -> bool {
         self.history.is_none() || self.in_tx
     }
-    fn record(&mut self, acc: &mut Account, t: Transaction) {
+    fn record(&mut self, acc: &mut LiveAccount, t: Transaction) {
         if self.history.is_none() {
-            acc.transactions.push(t);
+            acc.core.transactions.push(t);
         } else {
             self.log.push((t, self.in_tx));
         }
@@ -80,58 +85,54 @@ pub(crate) struct Undo {
     snapshots: Option<Vec<(Date, Vec<Decimal>)>>,
     untaken: usize,
     next_sequence: u64,
-    open_day: Option<Date>,
+    open_day: Date,
 }
 
 impl Undo {
-    pub(crate) fn take(acc: &Account, with_snapshots: bool) -> Undo {
+    pub(crate) fn take(acc: &LiveAccount, with_snapshots: bool) -> Undo {
         Undo {
-            positions: acc.positions.clone(),
+            positions: acc.core.positions.clone(),
             snapshots: with_snapshots.then(|| acc.snapshots.clone()),
-            untaken: acc.transactions.len(),
+            untaken: acc.core.transactions.len(),
             next_sequence: acc.next_sequence,
             open_day: acc.open_day,
         }
     }
-    pub(crate) fn restore(self, acc: &mut Account) {
-        acc.positions = self.positions;
+    pub(crate) fn restore(self, acc: &mut LiveAccount) {
+        acc.core.positions = self.positions;
         if let Some(s) = self.snapshots {
             acc.snapshots = s;
         }
-        acc.transactions.truncate(self.untaken);
+        acc.core.transactions.truncate(self.untaken);
         acc.next_sequence = self.next_sequence;
         acc.open_day = self.open_day;
     }
 }
 
-pub(crate) fn open_day(acc: &Account) -> Result<Date, Error> {
-    acc.open_day
-        .ok_or_else(|| Error::new("not a live account: open it with open_live or load_state"))
-}
-
 pub(crate) fn next_day(d: Date) -> Result<Date, Error> {
-    d.tomorrow().map_err(|_| Error::new("date out of range"))
+    d.tomorrow()
+        .map_err(|_| Error::Arithmetic("date out of range".into()))
 }
 
 fn named(c: &Ctx, tt: usize, d: Date, e: Error) -> Error {
-    Error::new(format!(
+    Error::Formula(safe_expr::Error::new(format!(
         "error calculating {} on {d}: {e}",
         c.p.transaction_types[tt].name
-    ))
+    )))
 }
 
-fn next_sequence(acc: &mut Account) -> Result<u64, Error> {
+fn next_sequence(acc: &mut LiveAccount) -> Result<u64, Error> {
     let s = acc.next_sequence;
     acc.next_sequence = s
         .checked_add(1)
-        .ok_or_else(|| Error::new("posting sequence overflow"))?;
+        .ok_or_else(|| Error::Arithmetic("posting sequence overflow".into()))?;
     Ok(s)
 }
 
-pub(crate) fn positions_after(acc: &Account, tt: usize) -> Vec<(u16, Decimal)> {
-    acc.plan.tx_positions[tt]
+pub(crate) fn positions_after(acc: &LiveAccount, tt: usize) -> Vec<(u16, Decimal)> {
+    acc.core.plan.tx_positions[tt]
         .iter()
-        .map(|&i| (i as u16, acc.positions[i]))
+        .map(|&i| (i as u16, acc.core.positions[i]))
         .collect()
 }
 
@@ -139,7 +140,7 @@ pub(crate) fn positions_after(acc: &Account, tt: usize) -> Vec<(u16, Decimal)> {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn post_one(
     c: &Ctx,
-    acc: &mut Account,
+    acc: &mut LiveAccount,
     mode: &mut Mode,
     tt: usize,
     d: Date,
@@ -147,8 +148,8 @@ pub(crate) fn post_one(
     system: bool,
     parent: Option<u64>,
 ) -> Result<(), Error> {
-    let amount = round_for(&acc.plan, tt, amount);
-    apply_rules(acc, tt, d, amount)?;
+    let amount = round_for(&acc.core.plan, tt, amount);
+    apply_rules(&mut acc.core, tt, d, amount)?;
     let internal = c.p.transaction_types[tt].internal;
     let sequence = if !internal && mode.takes_sequence() {
         Some(next_sequence(acc)?)
@@ -168,22 +169,29 @@ pub(crate) fn post_one(
         };
         mode.record(acc, t);
     }
-    for k in 0..acc.plan.triggers[tt].len() {
-        let (generated, e) = acc.plan.triggers[tt][k];
-        acc.set_frame(d, Some(amount));
-        let a =
-            c.b.eval(e, acc)
-                .and_then(|v| v.as_num())
-                .map_err(|x| named(c, generated, d, x))?;
-        post_one(c, acc, mode, generated, d, a, true, sequence)?;
+    for k in 0..acc.core.plan.triggers[tt].len() {
+        let entry = &acc.core.plan.triggers[tt][k];
+        if !entry.active.on(d) {
+            continue;
+        }
+        acc.core.set_frame(d, Some(amount));
+        let a = eval_expr(c.b, &entry.expr, &acc.core)
+            .and_then(|v| Ok(v.as_num()?))
+            .map_err(|x| named(c, entry.generated, d, x))?;
+        post_one(c, acc, mode, entry.generated, d, a, true, sequence)?;
     }
     Ok(())
 }
 
 /// Re-post a frozen posting from history and, by `parent`, what it triggered, without evaluating
 /// formulas or firing triggers (E10.5).
-fn repost(acc: &mut Account, mode: &Mode, o: &Transaction) -> Result<(), Error> {
-    apply_rules(acc, usize::from(o.transaction_type), o.value_date, o.amount)?;
+fn repost(acc: &mut LiveAccount, mode: &Mode, o: &Transaction) -> Result<(), Error> {
+    apply_rules(
+        &mut acc.core,
+        usize::from(o.transaction_type),
+        o.value_date,
+        o.amount,
+    )?;
     let children = mode
         .history
         .as_ref()
@@ -198,32 +206,51 @@ fn repost(acc: &mut Account, mode: &Mode, o: &Transaction) -> Result<(), Error> 
 
 pub(crate) fn run_scheduled(
     c: &Ctx,
-    acc: &mut Account,
+    acc: &mut LiveAccount,
     mode: &mut Mode,
     d: Date,
     timing: Timing,
 ) -> Result<(), Error> {
-    for k in 0..acc.plan.scheduled.len() {
-        let (sched, t, tt, e) = acc.plan.scheduled[k];
-        if t != timing || !acc.schedules[sched].is_due_on(d) {
+    let len = acc.core.plan.scheduled_for(timing).len();
+    if len == 0 {
+        return Ok(());
+    }
+    let mut reposted = Vec::new();
+    for k in 0..len {
+        let (tt, sched) = {
+            let entry = &acc.core.plan.scheduled_for(timing)[k];
+            (entry.tt, entry.sched)
+        };
+        if mode.history.is_some() && c.p.transaction_types[tt].frozen {
+            // The first entry is the slot for this type, even if no version is active or due.
+            if !reposted.contains(&tt) {
+                reposted.push(tt);
+                let key = (d, tt as u16);
+                let originals = mode
+                    .history
+                    .as_ref()
+                    .and_then(|h| h.frozen.get(&key))
+                    .cloned();
+                if let Some(originals) = originals {
+                    mode.consumed_frozen.insert(key);
+                    for o in &originals {
+                        repost(acc, mode, o)?;
+                    }
+                }
+            }
             continue;
         }
-        if c.p.transaction_types[tt].frozen {
-            if let Some(h) = &mode.history {
-                let originals = h.frozen.get(&(d, tt as u16)).cloned().unwrap_or_default();
-                for o in &originals {
-                    repost(acc, mode, o)?;
-                }
-                continue;
-            }
+        if !acc.core.plan.scheduled_for(timing)[k].active.on(d)
+            || !acc.core.plan.is_due(&acc.core, sched, d)?
+        {
+            continue;
         }
-        acc.set_frame(d, None);
-        let amount =
-            c.b.eval(e, acc)
-                .and_then(|v| v.as_num())
-                .map_err(|x| named(c, tt, d, x))?;
-        let amount = round_for(&acc.plan, tt, amount);
-        if !amount.is_zero() {
+        acc.core.set_frame(d, None);
+        let amount = eval_expr(c.b, &acc.core.plan.scheduled_for(timing)[k].expr, &acc.core)
+            .and_then(|v| Ok(v.as_num()?))
+            .map_err(|x| named(c, tt, d, x))?;
+        let amount = round_for(&acc.core.plan, tt, amount);
+        if !amount.is_zero() || acc.core.plan.tx_sets_position[tt] {
             post_one(c, acc, mode, tt, d, amount, true, None)?;
         }
     }
@@ -231,13 +258,18 @@ pub(crate) fn run_scheduled(
 }
 
 /// Record `d`'s snapshot (positions before start-of-day) and run its start-of-day processing.
-pub(crate) fn start_day(c: &Ctx, acc: &mut Account, mode: &mut Mode, d: Date) -> Result<(), Error> {
-    acc.snapshots.push((d, acc.positions.clone()));
+pub(crate) fn start_day(
+    c: &Ctx,
+    acc: &mut LiveAccount,
+    mode: &mut Mode,
+    d: Date,
+) -> Result<(), Error> {
+    acc.snapshots.push((d, acc.core.positions.clone()));
     run_scheduled(c, acc, mode, d, Timing::StartOfDay)
 }
 
 /// Keep the snapshots of the open day and the `n` days before it.
-pub(crate) fn trim_snapshots(acc: &mut Account, open: Date, n: u32) {
+pub(crate) fn trim_snapshots(acc: &mut LiveAccount, open: Date, n: u32) {
     acc.snapshots
         .retain(|(d, _)| days_from(*d, open) <= i64::from(n));
 }
@@ -245,22 +277,21 @@ pub(crate) fn trim_snapshots(acc: &mut Account, open: Date, n: u32) {
 /// A rejection if a validation of type `tt` is false for `tx` (E5).
 pub(crate) fn validate(
     c: &Ctx,
-    acc: &Account,
+    acc: &LiveAccount,
     tt: usize,
     tx: &ExternalTransaction,
 ) -> Result<Option<PostOutcome>, Error> {
     let ty = &c.p.transaction_types[tt];
     for (i, rule) in ty.validations.iter().enumerate() {
-        acc.set_frame(tx.value_date, Some(tx.amount));
-        let ok =
-            c.b.eval(acc.plan.validations[tt][i], acc)
-                .and_then(|v| v.as_bool())
-                .map_err(|x| {
-                    Error::new(format!(
-                        "error validating {} on {}: `{}`: {x}",
-                        ty.name, tx.value_date, rule.expression
-                    ))
-                })?;
+        acc.core.set_frame(tx.value_date, Some(tx.amount));
+        let ok = eval_expr(c.b, &acc.core.plan.validations[tt][i], &acc.core)
+            .and_then(|v| Ok(v.as_bool()?))
+            .map_err(|x| {
+                Error::Formula(safe_expr::Error::new(format!(
+                    "error validating {} on {}: `{}`: {x}",
+                    ty.name, tx.value_date, rule.expression
+                )))
+            })?;
         if !ok {
             return Ok(Some(PostOutcome::Rejected {
                 reason: rule.reason.clone(),
@@ -274,20 +305,19 @@ pub(crate) fn validate(
 /// A rejection if a product constraint is false on the account (E6).
 pub(crate) fn check_constraints(
     c: &Ctx,
-    acc: &Account,
+    acc: &LiveAccount,
     d: Date,
 ) -> Result<Option<PostOutcome>, Error> {
     for (i, rule) in c.p.constraints.iter().enumerate() {
-        acc.set_frame(d, None);
-        let ok =
-            c.b.eval(acc.plan.constraints[i], acc)
-                .and_then(|v| v.as_bool())
-                .map_err(|x| {
-                    Error::new(format!(
-                        "error checking constraint {} on {d}: `{}`: {x}",
-                        rule.name, rule.expression
-                    ))
-                })?;
+        acc.core.set_frame(d, None);
+        let ok = eval_expr(c.b, &acc.core.plan.constraints[i], &acc.core)
+            .and_then(|v| Ok(v.as_bool()?))
+            .map_err(|x| {
+                Error::Formula(safe_expr::Error::new(format!(
+                    "error checking constraint {} on {d}: `{}`: {x}",
+                    rule.name, rule.expression
+                )))
+            })?;
         if !ok {
             return Ok(Some(PostOutcome::Rejected {
                 reason: rule.reason.clone(),
@@ -298,22 +328,31 @@ pub(crate) fn check_constraints(
     Ok(None)
 }
 
-pub(crate) fn open_live(c: &Ctx, mut acc: Account) -> Result<Account, Error> {
+pub(crate) fn open_live(c: &Ctx, core: AccountCore) -> Result<LiveAccount, Error> {
     if c.p.instalment.is_some() {
-        return err("live accounts do not support instalments");
+        return Err(Error::InvalidProduct(
+            "live accounts do not support instalments".into(),
+        ));
     }
-    let start = acc.start_date;
-    acc.open_day = Some(start);
+    let start = core.start_date;
+    let terms_hash = crate::state::terms_hash(&core);
+    let mut acc = LiveAccount {
+        core,
+        open_day: start,
+        next_sequence: 0,
+        snapshots: Vec::new(),
+        terms_hash,
+    };
     start_day(c, &mut acc, &mut Mode::live(), start)?;
     Ok(acc)
 }
 
-pub(crate) fn advance(c: &Ctx, acc: &mut Account, to: Date) -> Result<(), Error> {
-    let open = open_day(acc)?;
+pub(crate) fn advance(c: &Ctx, acc: &mut LiveAccount, to: Date) -> Result<(), Error> {
+    let open = acc.open_day;
     if to < open {
-        return err(format!(
+        return Err(Error::InvalidParams(format!(
             "cannot advance to {to}: the open day is already {open}"
-        ));
+        )));
     }
     let undo = Undo::take(acc, true);
     match advance_days(c, acc, open, to) {
@@ -325,14 +364,14 @@ pub(crate) fn advance(c: &Ctx, acc: &mut Account, to: Date) -> Result<(), Error>
     }
 }
 
-fn advance_days(c: &Ctx, acc: &mut Account, open: Date, to: Date) -> Result<(), Error> {
+fn advance_days(c: &Ctx, acc: &mut LiveAccount, open: Date, to: Date) -> Result<(), Error> {
     let mut mode = Mode::live();
     let mut d = open;
     while d < to {
         run_scheduled(c, acc, &mut mode, d, Timing::EndOfDay)?;
         d = next_day(d)?;
         start_day(c, acc, &mut mode, d)?;
-        acc.open_day = Some(d);
+        acc.open_day = d;
         trim_snapshots(acc, d, c.p.max_back_value_days);
     }
     Ok(())
@@ -340,15 +379,15 @@ fn advance_days(c: &Ctx, acc: &mut Account, open: Date, to: Date) -> Result<(), 
 
 pub(crate) fn post(
     c: &Ctx,
-    acc: &mut Account,
+    acc: &mut LiveAccount,
     tx: &ExternalTransaction,
 ) -> Result<PostOutcome, Error> {
-    let open = open_day(acc)?;
+    let open = acc.open_day;
     if tx.value_date != open {
-        return err(format!(
+        return Err(Error::InvalidParams(format!(
             "value date {} is not the open day {open}: advance first, or use post_back_valued for an earlier date",
             tx.value_date
-        ));
+        )));
     }
     let tt = c.p.transaction_type(&tx.transaction_type)?;
     if let Some(r) = validate(c, acc, tt, tx)? {
@@ -385,18 +424,31 @@ impl History {
         };
         let mut sorted: Vec<&Transaction> = history.iter().collect();
         sorted.sort_by_key(|t| t.sequence);
+        let mut seen_sequences = HashSet::with_capacity(sorted.len());
         for t in sorted {
+            if !seen_sequences.insert(t.sequence) {
+                return Err(Error::InvalidParams(format!(
+                    "history contains duplicate posting sequence {}",
+                    t.sequence
+                )));
+            }
+            if t.parent.is_some_and(|parent| parent >= t.sequence) {
+                return Err(Error::InvalidParams(format!(
+                    "history posting {} has invalid parent sequence {:?}",
+                    t.sequence, t.parent
+                )));
+            }
             if t.value_date < v || t.value_date > open {
-                return err(format!(
+                return Err(Error::InvalidParams(format!(
                     "history posting {} has value date {}, outside {v}..={open}",
                     t.sequence, t.value_date
-                ));
+                )));
             }
             let ty = p
                 .transaction_types
                 .get(usize::from(t.transaction_type))
                 .ok_or_else(|| {
-                    Error::new(format!(
+                    Error::InvalidParams(format!(
                         "history posting {} has unknown transaction type {}",
                         t.sequence, t.transaction_type
                     ))
@@ -422,45 +474,37 @@ impl History {
 
 pub(crate) fn post_back_valued(
     c: &Ctx,
-    acc: &mut Account,
+    acc: &mut LiveAccount,
     tx: &ExternalTransaction,
     history: &[Transaction],
 ) -> Result<PostOutcome, Error> {
-    let open = open_day(acc)?;
+    let open = acc.open_day;
     let v = tx.value_date;
-    if !acc.transactions.is_empty() {
-        return err("take the postings of earlier calls before post_back_valued");
+    if !acc.core.transactions.is_empty() {
+        return Err(Error::UntakenPostings);
     }
     if v >= open {
-        return err(format!(
+        return Err(Error::InvalidParams(format!(
             "value date {v} is not before the open day {open}: use post"
-        ));
-    }
-    if v < acc.start_date {
-        return err(format!(
-            "value date {v} is before the account's start date {}",
-            acc.start_date
-        ));
+        )));
     }
     let n = c.p.max_back_value_days;
-    if days_from(v, open) > i64::from(n) {
-        return err(format!(
-            "value date {v} is more than {n} days before the open day {open}"
-        ));
-    }
+    check_replay_window(acc, v, open, n)?;
     let tt = c.p.transaction_type(&tx.transaction_type)?;
-    let snapshot = acc
-        .snapshots
-        .iter()
-        .find(|(d, _)| *d == v)
-        .map(|(_, s)| s.clone())
-        .ok_or_else(|| Error::new(format!("no snapshot for {v}")))?;
+    let snapshot = replay_snapshot(acc, v)?;
     let index = History::new(c.p, history, v, open)?;
-    if let Some(r) = validate(c, acc, tt, tx)? {
-        return Ok(r);
-    }
     let undo = Undo::take(acc, true);
-    match rerun(c, acc, tx, tt, history, index, snapshot, open) {
+    match rerun(
+        c,
+        acc,
+        v,
+        Some((tx, tt)),
+        history,
+        index,
+        snapshot,
+        open,
+        true,
+    ) {
         Ok(None) => {
             trim_snapshots(acc, open, n);
             Ok(PostOutcome::Posted)
@@ -476,28 +520,68 @@ pub(crate) fn post_back_valued(
     }
 }
 
-/// E10.3–E10.8: re-run the days from `tx.value_date` with `tx` included; on success the untaken
-/// postings are `tx`, what it triggered, and the adjustments.
-#[allow(clippy::too_many_arguments)]
-fn rerun(
+fn check_replay_window(acc: &LiveAccount, v: Date, open: Date, n: u32) -> Result<(), Error> {
+    let window_start = add_days(open, -i64::from(n)).unwrap_or(Date::MIN);
+    let earliest = acc.core.start_date.max(window_start);
+    if v < earliest {
+        return Err(Error::OutsideBackValueWindow {
+            value_date: v,
+            earliest,
+        });
+    }
+    Ok(())
+}
+
+fn replay_snapshot(acc: &LiveAccount, v: Date) -> Result<Vec<Decimal>, Error> {
+    acc.snapshots
+        .iter()
+        .find(|(d, _)| *d == v)
+        .map(|(_, s)| s.clone())
+        .ok_or_else(|| Error::InvalidParams(format!("no snapshot for {v}")))
+}
+
+/// Recompute the changed clone when its effective date precedes the open day.
+pub(crate) fn apply_changes_live(
     c: &Ctx,
-    acc: &mut Account,
-    tx: &ExternalTransaction,
-    tt: usize,
+    next: &mut LiveAccount,
+    from: Date,
+    open: Date,
+    history: &[Transaction],
+) -> Result<(), Error> {
+    if from < open {
+        let n = c.p.max_back_value_days;
+        check_replay_window(next, from, open, n)?;
+        let snapshot = replay_snapshot(next, from)?;
+        let index = History::new(c.p, history, from, open)?;
+        rerun(c, next, from, None, history, index, snapshot, open, false)?;
+        trim_snapshots(next, open, n);
+    }
+    Ok(())
+}
+
+/// Re-run the days from `from`. Return adjustments and any new transaction and its triggers
+/// through the account's untaken postings.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn rerun(
+    c: &Ctx,
+    acc: &mut LiveAccount,
+    from: Date,
+    new_tx: Option<(&ExternalTransaction, usize)>,
     history: &[Transaction],
     index: History,
     snapshot: Vec<Decimal>,
     open: Date,
+    check: bool,
 ) -> Result<Option<PostOutcome>, Error> {
-    let v = tx.value_date;
-    acc.positions = snapshot;
-    acc.snapshots.retain(|(d, _)| *d < v);
+    acc.core.positions = snapshot;
+    acc.snapshots.retain(|(d, _)| *d < from);
     let mut mode = Mode {
         history: Some(index),
         log: Vec::new(),
         in_tx: false,
+        consumed_frozen: HashSet::new(),
     };
-    let mut d = v;
+    let mut d = from;
     loop {
         start_day(c, acc, &mut mode, d)?;
         let externals = mode
@@ -507,18 +591,17 @@ fn rerun(
             .cloned()
             .unwrap_or_default();
         for t in &externals {
-            post_one(
-                c,
-                acc,
-                &mut mode,
-                usize::from(t.transaction_type),
-                d,
-                t.amount,
-                false,
-                None,
-            )?;
+            let tt = usize::from(t.transaction_type);
+            if c.p.transaction_types[tt].frozen {
+                repost(acc, &mode, t)?;
+            } else {
+                post_one(c, acc, &mut mode, tt, d, t.amount, false, None)?;
+            }
         }
-        if d == v {
+        if let Some((tx, tt)) = new_tx.filter(|_| d == from) {
+            if let Some(rejected) = validate(c, acc, tt, tx)? {
+                return Ok(Some(rejected));
+            }
             mode.in_tx = true;
             post_one(c, acc, &mut mode, tt, d, tx.amount, false, None)?;
             mode.in_tx = false;
@@ -529,8 +612,25 @@ fn rerun(
         run_scheduled(c, acc, &mut mode, d, Timing::EndOfDay)?;
         d = next_day(d)?;
     }
-    if let Some(rejected) = check_constraints(c, acc, open)? {
-        return Ok(Some(rejected));
+    if let Some(h) = &mode.history {
+        if let Some(&(fd, ft)) = h
+            .frozen
+            .keys()
+            .filter(|k| !mode.consumed_frozen.contains(*k))
+            .min()
+        {
+            return Err(Error::AccountMismatch(format!(
+                "cannot replay frozen postings of '{}' on {fd}: product '{}' has no scheduled slot for it",
+                c.p.transaction_types[usize::from(ft)].name,
+                c.p.name
+            )));
+        }
+    }
+    if check {
+        let rejected = check_constraints(c, acc, open)?;
+        if rejected.is_some() {
+            return Ok(rejected);
+        }
     }
     let kind = |ty: u16| &c.p.transaction_types[usize::from(ty)];
     let mut totals: BTreeMap<(Date, u16), Decimal> = BTreeMap::new();
@@ -538,7 +638,7 @@ fn rerun(
         let e = totals.entry(key).or_default();
         *e = e
             .checked_add(amount)
-            .ok_or_else(|| Error::new("overflow summing adjustments"))?;
+            .ok_or_else(|| Error::Arithmetic("overflow summing adjustments".into()))?;
         Ok(())
     };
     let mut returned: Vec<Transaction> = Vec::new();
@@ -572,7 +672,7 @@ fn rerun(
             positions_after: positions_after(acc, usize::from(ty)),
         });
     }
-    acc.transactions = returned;
+    acc.core.transactions = returned;
     Ok(None)
 }
 
@@ -580,6 +680,7 @@ fn rerun(
 /// [`pending`](crate::AccountTypeRuntime::pending) and applied by
 /// [`roll`](crate::AccountTypeRuntime::roll) without evaluating anything.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Pending {
     /// The open day whose day-end these figures are.
     pub day: Date,
@@ -587,10 +688,15 @@ pub struct Pending {
     pub product_version: u32,
     /// The product's [`shape_hash`](crate::AccountType::shape_hash) when the figures were computed.
     pub product_shape: u64,
+    /// Hash of the account's start date, dates, schedules, rules, dated terms and properties.
+    pub terms_hash: u64,
     /// The account's positions when the figures were computed.
     pub base_positions: Vec<Decimal>,
     /// The account's next sequence when the figures were computed.
     pub base_sequence: u64,
+    /// Count of untaken postings observed by custom namespaces when the figures were computed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_untaken: Option<usize>,
     /// The day-end's postings, internal types excluded, with their sequences.
     pub postings: Vec<Transaction>,
     /// The positions before the next day's start-of-day processing: its snapshot.
@@ -601,63 +707,95 @@ pub struct Pending {
     pub next_sequence: u64,
 }
 
-pub(crate) fn pending(c: &Ctx, acc: &Account) -> Result<Pending, Error> {
-    let day = open_day(acc)?;
+pub(crate) fn pending(c: &Ctx, acc: &LiveAccount) -> Result<Pending, Error> {
+    let day = acc.open_day;
     let next = next_day(day)?;
-    let mut probe = acc.clone();
-    let untaken = probe.transactions.len();
+    let mut probe = acc.clone_for_pending();
+    probe.core.transactions_read.set(false);
+    let untaken = probe.core.transactions.len();
     advance_days(c, &mut probe, day, next)?;
     let snapshot = probe
         .snapshots
-        .iter()
+        .into_iter()
         .rev()
         .find(|(d, _)| *d == next)
-        .map(|(_, p)| p.clone())
-        .ok_or_else(|| Error::new("no snapshot for the next day"))?;
+        .map(|(_, p)| p)
+        .ok_or_else(|| Error::InvalidParams("no snapshot for the next day".into()))?;
     Ok(Pending {
         day,
         product_version: c.p.version,
-        product_shape: c.p.shape_hash(),
-        base_positions: acc.positions.clone(),
+        product_shape: c.shape_hash,
+        terms_hash: acc.terms_hash,
+        base_positions: acc.core.positions.clone(),
         base_sequence: acc.next_sequence,
-        postings: probe.transactions.split_off(untaken),
+        base_untaken: probe.core.transactions_read.get().then_some(untaken),
+        postings: probe.core.transactions.split_off(untaken),
         snapshot,
-        positions: probe.positions,
+        positions: probe.core.positions,
         next_sequence: probe.next_sequence,
     })
 }
 
-pub(crate) fn roll(c: &Ctx, acc: &mut Account, p: &Pending) -> Result<(), Error> {
-    let day = open_day(acc)?;
+pub(crate) fn roll(c: &Ctx, acc: &mut LiveAccount, p: &Pending) -> Result<(), Error> {
+    let day = acc.open_day;
     if p.day != day {
-        return err(format!(
-            "the pending day-end is for {}, the open day is {day}",
-            p.day
-        ));
+        return Err(Error::StalePending {
+            day,
+            reason: PendingStaleReason::DayMismatch(p.day),
+        });
     }
-    if p.product_version != c.p.version || p.product_shape != c.p.shape_hash() {
-        return err(format!(
-            "the pending day-end for {day} was computed under another product version"
-        ));
+    if p.terms_hash != acc.terms_hash {
+        return Err(Error::StalePending {
+            day,
+            reason: PendingStaleReason::TermsChanged,
+        });
     }
-    if p.base_sequence != acc.next_sequence || p.base_positions != acc.positions {
-        return err(format!(
-            "the pending day-end for {day} is stale: the account changed after it was computed"
-        ));
+    if p.product_version != c.p.version || p.product_shape != c.shape_hash {
+        return Err(Error::StalePending {
+            day,
+            reason: PendingStaleReason::ProductChanged,
+        });
     }
-    let n = acc.positions.len();
+    if p.base_sequence != acc.next_sequence
+        || p.base_positions != acc.core.positions
+        || p.base_untaken
+            .is_some_and(|untaken| untaken != acc.core.transactions.len())
+    {
+        return Err(Error::StalePending {
+            day,
+            reason: PendingStaleReason::AccountChanged,
+        });
+    }
+    let n = acc.core.positions.len();
     let counted = p.next_sequence.checked_sub(p.base_sequence);
     if p.snapshot.len() != n || p.positions.len() != n || counted != Some(p.postings.len() as u64) {
-        return err(format!(
-            "the pending day-end for {day} doesn't match the account's product"
-        ));
+        return Err(Error::StalePending {
+            day,
+            reason: PendingStaleReason::ShapeMismatch,
+        });
     }
     let next = next_day(day)?;
     acc.snapshots.push((next, p.snapshot.clone()));
-    acc.positions = p.positions.clone();
+    acc.core.positions = p.positions.clone();
     acc.next_sequence = p.next_sequence;
-    acc.transactions.extend(p.postings.iter().cloned());
-    acc.open_day = Some(next);
+    acc.core.transactions.extend(p.postings.iter().cloned());
+    acc.open_day = next;
     trim_snapshots(acc, next, c.p.max_back_value_days);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::next_day;
+    use crate::Error;
+    use jiff::civil::Date;
+
+    #[test]
+    fn next_day_advances_and_rejects_overflow() {
+        assert_eq!(
+            next_day(Date::new(2027, 1, 1).unwrap()),
+            Ok(Date::new(2027, 1, 2).unwrap())
+        );
+        assert!(matches!(next_day(Date::MAX), Err(Error::Arithmetic(_))));
+    }
 }

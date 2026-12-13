@@ -12,11 +12,26 @@ exclude_re = [
     'replace < with <= in Schedule::due_flags',
     # brentq (a port of scipy's algorithm, pinned on 11 functions in solver_tests):
     # exact float ties in the convergence and step-size tests...
-    'engine\.rs:1335:.*replace < with <= in brentq',
-    'engine\.rs:1338:.*replace (&& with \|\||> with >=|< with <=) in brentq',
-    'engine\.rs:1359:.*replace > with >= in brentq',
+    'solver\.rs:322:.*replace < with <= in brentq',
+    'solver\.rs:325:.*replace (&& with \|\||> with >=|< with <=) in brentq',
+    'solver\.rs:346:.*replace > with >= in brentq',
     # ...the interpolation safeguard: a rejected step falls back to bisection, same root...
-    'engine\.rs:1346:.*replace (< with <=|- with \+|- with /) in brentq',
+    'solver\.rs:333:.*replace (< with <=|- with \+|- with /) in brentq',
     # ...and `sbis > 0` is never reached with sbis == 0 (that returns at the convergence test).
-    'engine\.rs:1361:.*replace > with >= in brentq',
+    'solver\.rs:348:.*replace > with >= in brentq',
+    # ExceptOne(p) is a no-alloc specialisation of Except(vec![p]); Activity::on agrees on every date.
+    "plan\\.rs:376:.*delete match arm \\[only\\] in RuleSlots<'a>::posting_entries",
+    # covered_by early-exit on sorted periods: continuing past a match or gap cannot change the result.
+    'rules\.rs:759:.*replace \|\| with && in covered_by',
+    # resize(len, None) when slots.len() == len is a no-op, so `<` and `<=` agree on every length.
+    'account\.rs:(318|326):.*replace < with <= in AccountCore::dated_(properties|dates)_mut',
+    # due_flags_with window_end upper bound `(days - 1) as i64`: `flags.get_mut(off)` bounds-checks
+    # `off < days`, so enlarging `window_end` via `days + 1` or `days / 1` writes identical flags.
+    'schedule\.rs:538:.*replace - with (\+|/) in Schedule::due_flags_with',
+    # Infinite-loop mutations on monotonic recurrence steppers (`k += 1` with `*=` at k == 0)
+    # and `nominal_at` constant / `index == 0` mutations that prevent `d` from advancing past `eff_upper`.
+    'schedule\.rs:157:.*replace Schedule::nominal_at -> Option<Date>',
+    'schedule\.rs:160:.*replace == with != in Schedule::nominal_at',
+    'schedule\.rs:(437|491):.*replace \+= with \*= in Schedule::get_all_dates_with',
+    'schedule\.rs:(573|631):.*replace \+= with \*= in Schedule::due_flags_with',
 ]

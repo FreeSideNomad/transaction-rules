@@ -9,14 +9,16 @@ use transaction_rules::*;
 #[test]
 fn m3_a_frozen_type_on_two_scheduled_entries_is_refused() {
     let mut p = deposit_product();
-    let cap = p
+    let mut cap = p
         .scheduled_transactions
         .iter()
         .find(|s| s.transaction_type == "capitalise")
         .unwrap()
         .clone();
+    cap.name = "capitalise_month_end_duplicate".into();
     p.scheduled_transactions.push(cap);
     let e = AccountTypeRuntime::new(p).err().unwrap();
+    assert!(matches!(e, Error::InvalidProduct(_)));
     assert!(
         e.message().contains("frozen type 'capitalise'"),
         "{}",
@@ -30,14 +32,27 @@ fn m4_an_account_restored_with_serde_is_refused_not_a_panic() {
     let start = d(2027, 1, 1);
     let mut acc = opened(&rt, start);
     rt.post(&mut acc, &deposit(dec!(100), start)).unwrap();
-    rt.take_postings(&mut acc);
-    let mut back: Account = serde_json::from_str(&serde_json::to_string(&acc).unwrap()).unwrap();
-    assert!(rt.post(&mut back, &deposit(dec!(1), start)).is_err());
-    assert!(rt.advance(&mut back, d(2027, 1, 5)).is_err());
-    assert!(rt.save_state(&back).is_err());
+    rt.take_postings(&mut acc).unwrap();
+    let mut back: LiveAccount =
+        serde_json::from_str(&serde_json::to_string(&acc).unwrap()).unwrap();
+    assert!(matches!(
+        rt.post(&mut back, &deposit(dec!(1), start)),
+        Err(Error::AccountMismatch(_))
+    ));
+    assert!(matches!(
+        rt.advance(&mut back, d(2027, 1, 5)),
+        Err(Error::AccountMismatch(_))
+    ));
+    assert!(matches!(
+        rt.save_state(&back),
+        Err(Error::AccountMismatch(_))
+    ));
     // an account of the same product from another runtime is refused too
     let other = AccountTypeRuntime::new(deposit_product()).unwrap();
-    assert!(other.post(&mut acc, &deposit(dec!(1), start)).is_err());
+    assert!(matches!(
+        other.post(&mut acc, &deposit(dec!(1), start)),
+        Err(Error::AccountMismatch(_))
+    ));
 }
 
 #[test]
@@ -59,7 +74,10 @@ fn m1_external_postings_of_internal_types_are_errors() {
         amount: dec!(1),
         value_date: start,
     };
-    assert!(rt.post(&mut acc, &tx).is_err());
+    assert!(matches!(
+        rt.post(&mut acc, &tx),
+        Err(Error::InvalidParams(_))
+    ));
 }
 
 #[test]
@@ -67,7 +85,7 @@ fn m4_load_state_refuses_a_product_with_an_instalment() {
     let rt = AccountTypeRuntime::new(deposit_product()).unwrap();
     let start = d(2027, 1, 1);
     let mut acc = opened(&rt, start);
-    rt.take_postings(&mut acc);
+    rt.take_postings(&mut acc).unwrap();
     let state = rt.save_state(&acc).unwrap();
     let mut p2 = deposit_product();
     p2.version = 2;
@@ -82,6 +100,7 @@ fn m4_load_state_refuses_a_product_with_an_instalment() {
     p2.dates.push("end_date".into());
     let rt2 = AccountTypeRuntime::new(p2).unwrap();
     let e = rt2.load_state(state).err().unwrap();
+    assert!(matches!(e, Error::InvalidProduct(_)));
     assert!(e.message().contains("instalment"), "{}", e.message());
 }
 
@@ -97,7 +116,7 @@ fn m2_back_dating_across_a_month_end_keeps_the_ledger_reconciled() {
     let start = d(2027, 1, 20);
     let mut acc = opened(&rt, start);
     rt.post(&mut acc, &deposit(dec!(900), start)).unwrap();
-    let mut stored = rt.take_postings(&mut acc);
+    let mut stored = rt.take_postings(&mut acc).unwrap();
     for (to, v, amount) in [
         (d(2027, 2, 2), d(2027, 1, 29), dec!(150)),
         (d(2027, 2, 3), d(2027, 1, 31), dec!(5000)),
@@ -105,7 +124,7 @@ fn m2_back_dating_across_a_month_end_keeps_the_ledger_reconciled() {
         (d(2027, 3, 2), d(2027, 2, 27), dec!(80)),
     ] {
         rt.advance(&mut acc, to).unwrap();
-        stored.extend(rt.take_postings(&mut acc));
+        stored.extend(rt.take_postings(&mut acc).unwrap());
         let history: Vec<Transaction> = stored
             .iter()
             .filter(|t| t.value_date >= v)
@@ -116,7 +135,7 @@ fn m2_back_dating_across_a_month_end_keeps_the_ledger_reconciled() {
                 .unwrap(),
             PostOutcome::Posted
         );
-        stored.extend(rt.take_postings(&mut acc));
+        stored.extend(rt.take_postings(&mut acc).unwrap());
     }
     let p = rt.product();
     let mut untracked = std::collections::HashSet::new();

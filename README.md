@@ -27,29 +27,53 @@ assert_eq!(runtime.position(&account, "principal")?, Decimal::ZERO);
 ```
 
 See the [documentation](https://docs.rs/transaction-rules) for a complete, runnable mortgage example,
-and the [guide](GUIDE.md) for the daily processing order, rounding, schedules, payment solving, the
-JSON product format ([sample](examples/products/mortgage.json)) and saving accounts.
+the [guide](GUIDE.md) for the daily processing order, rounding, schedules, payment solving, the
+JSON product format ([sample](examples/products/mortgage.json)), saving accounts and account rules,
+and the [product catalog](PRODUCTS.md) for 20 complete financial-product blueprints with runnable
+examples (deposits & term deposits, mortgages, consumer loans & leases, credit cards & revolving
+credit, treasury bonds, escrow & brokerage margin).
 
 ## Features
 
 - **Daily forecast engine:** start-of-day and end-of-day scheduled transactions, triggered
   transactions (e.g. withholding tax on interest), external transactions, instalments.
 - **Payment solving:** Brent's method finds the instalment that brings a position to zero on a
-  date; the result is the smallest whole-cent payment that repays in full, optionally with the final
-  instalment adjusted so the balance ends at exactly zero.
+  date (including end-of-day maturity instalments); the result is the smallest whole-cent payment
+  that repays in full, optionally with the final instalment adjusted atomically to exact zero.
+  Callers can fix or unfix individual slots with `fix_instalment` and `unfix_instalment`, and
+  re-solve from a future date with `calculate_payment_from`.
 - **Exact arithmetic:** decimal throughout; every posting is rounded to the cent (banker's
   rounding) unless its transaction type keeps maximum precision.
-- **Tiered, value-dated rates and properties;** holiday calendars and business-day calculations.
+- **Tiered, value-dated rates, properties and account dates.**
+- **Native business-day adjustment & calendars (`business-calendar 0.1`):** re-exports `Calendar`,
+  `WeekendMask`, `BusinessDayCalculation`, `BusinessDayCalculator`,
+  `CalendarIndex`, `HolidayDate`, `CalendarError`, and `calendar_namespace`. Schedules support all
+  five `BusinessDayAdjustment` conventions — including `NextWorkingDayThisMonthOrPrevious` (Modified
+  Following) — with single or joint calendars (e.g. `["US", "CA"]` or US + Israel via
+  `WeekendMask::FRIDAY_SATURDAY`), configured via `RuntimeBuilder::calendar` /
+  `default_calendars`, `ScheduleType::with_adjustment` / `.with_calendars`, and
+  `OpenParams::with_calendars`. Standalone calendars offer checked `try_get_*` methods.
+  Combine calendars with `CalendarIndex::intersection` or `CalendarIndex::from_calculators`.
 - **Extensible without forking:** register functions, variables, shared objects, per-account
   objects and rate-table methods on `AccountTypeRuntime::builder`.
 - **Checked up front:** unknown names and wrong argument counts in product formulas, and trigger
   cycles, fail when the runtime is built, not in the middle of a forecast.
-- **Persistent accounts:** accounts serialise with serde and are reopened against their product.
-- **Live accounts (0.2):** keep an account open on its current day, post one transaction at a time
-  (with validations and constraints that reject), advance one day-end at a time, back-value a
+- **Persistent accounts:** separate `ForecastAccount` and `LiveAccount` types over a shared
+  `AccountCore` expression context expose read-only getters, serialise with serde and are reopened
+  (or loaded from compact `AccountState`) against their product. Transaction-rules 0.3 rejects
+  account snapshots, compact state, and pending day-ends saved with 0.2.0.
+- **Live accounts:** keep a `LiveAccount` open on its current day, post one transaction at a
+  time (with validations and constraints that reject), advance one day-end at a time, back-value a
   posting within a window (frozen types keep closed periods closed; differences come back as
   adjustment postings), and store compact versioned state. See the
   [guide](GUIDE.md#live-accounts).
+- **Account rules (0.3):** attach effective-dated rules per account — add, replace or suppress
+  schedules, scheduled transactions, triggers and rate tables (with `accountRate` for account-local
+  tables) — plus value-dated account dates, atomic change batches (`apply_changes`) with back-dated
+  recompute or forecast instalment re-solving (`calculate_payment_from`), `Pending` rule-version
+  checks (`terms_hash`), pre-deploy `check_rules`, cached rule compilation, and a crate-owned
+  `Error` enum (`StalePending`, `UntakenPostings`, `OutsideBackValueWindow`, ...) for structured
+  error handling. See the [guide](GUIDE.md#account-rules).
 
 ## Performance
 

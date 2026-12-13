@@ -1,8 +1,7 @@
 //! calculate_payment benchmark: 30-year mortgage, solve for the monthly payment.
-//! Python transaction-accounts 0.2.1 took 1442 ms median for the same job (historical baseline,
-//! see spikes/FINDINGS.md).
+//! Python transaction-accounts 0.2.1 took 1442 ms median for the same job.
 //!
-//!     cargo run --release -p accounts --example bench_mortgage [runs]
+//!     cargo run --release --example bench_mortgage [runs]
 #[path = "../tests/common/mortgage.rs"]
 mod mortgage;
 
@@ -47,7 +46,8 @@ fn main() {
     let mut ftimes = Vec::new();
     for _ in 0..runs {
         let mut acc = rt.open(mortgage::params()).unwrap();
-        acc.apply_calculated_instalment(dec!(2761.02));
+        rt.apply_calculated_instalment(&mut acc, dec!(2761.02))
+            .unwrap();
         let t = Instant::now();
         rt.forecast(&mut acc, mortgage::END).unwrap();
         ftimes.push(t.elapsed());
@@ -55,7 +55,8 @@ fn main() {
 
     // micro: the daily accrual expression alone
     let mut acc = rt.open(mortgage::params()).unwrap();
-    acc.positions[0] = dec!(500000);
+    rt.forecast(&mut acc, mortgage::START).unwrap();
+    assert_eq!(acc.positions()[0], dec!(500000));
     acc.set_frame(mortgage::START, None);
     let ex = rt.expressions();
     let id = ex

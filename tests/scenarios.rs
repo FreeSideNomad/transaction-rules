@@ -30,6 +30,7 @@ fn deposit_product() -> AccountType {
         "account.start_date",
     ));
     p.add_scheduled_transaction(
+        "accrual",
         "daily",
         Timing::EndOfDay,
         "accrual",
@@ -38,8 +39,13 @@ fn deposit_product() -> AccountType {
     p.add_rate_type("interest")
         .add_tier(d(2025, 1, 1), dec!(1000000), dec!(0.0365))
         .add_tier(d(2025, 1, 11), dec!(1000000), dec!(0.073));
-    p.add_trigger_transaction("deposit", "fee", "transaction.amount * account.fee_rate");
-    p.add_trigger_transaction("fee", "tax", "transaction.amount * 0.1");
+    p.add_trigger_transaction(
+        "deposit_fee",
+        "deposit",
+        "fee",
+        "transaction.amount * account.fee_rate",
+    );
+    p.add_trigger_transaction("fee_tax", "fee", "tax", "transaction.amount * 0.1");
     p
 }
 
@@ -48,7 +54,7 @@ fn params(fee_rate: Decimal) -> OpenParams {
         start_date: Some(d(2025, 1, 1)),
         properties: vec![("fee_rate".into(), fee_rate.into())],
         dates: vec![],
-        schedules: vec![],
+        ..Default::default()
     }
 }
 
@@ -60,7 +66,7 @@ fn deposit(amount: Decimal) -> std::collections::BTreeMap<Date, Vec<ExternalTran
     }])
 }
 
-fn position(rt: &AccountTypeRuntime, acc: &Account, name: &str) -> Decimal {
+fn position(rt: &AccountTypeRuntime, acc: &AccountCore, name: &str) -> Decimal {
     rt.position(acc, name).unwrap()
 }
 
@@ -74,7 +80,7 @@ fn triggers_chain_and_are_marked_as_system_generated() {
     assert_eq!(position(&rt, &acc, "fees"), dec!(10));
     assert_eq!(position(&rt, &acc, "tax"), dec!(1));
     let posted: Vec<_> = acc
-        .transactions
+        .transactions()
         .iter()
         .map(|t| (t.amount, t.system_generated))
         .collect();
@@ -83,7 +89,7 @@ fn triggers_chain_and_are_marked_as_system_generated() {
         vec![(dec!(1000), false), (dec!(10), true), (dec!(1), true)]
     );
     let names: Vec<_> = acc
-        .transactions
+        .transactions()
         .iter()
         .map(|t| {
             rt.product()
@@ -98,7 +104,7 @@ fn triggers_chain_and_are_marked_as_system_generated() {
 #[test]
 fn a_transaction_type_can_trigger_several_others() {
     let mut p = deposit_product();
-    p.add_trigger_transaction("deposit", "bonus", "5");
+    p.add_trigger_transaction("deposit_bonus", "deposit", "bonus", "5");
     let rt = AccountTypeRuntime::new(p).unwrap();
     let mut acc = rt.open(params(dec!(0.01))).unwrap();
     rt.forecast_with_external(&mut acc, d(2025, 1, 1), &deposit(dec!(1000)))
@@ -110,15 +116,19 @@ fn a_transaction_type_can_trigger_several_others() {
 #[test]
 fn a_trigger_cycle_is_rejected_when_the_runtime_is_built() {
     let mut p = deposit_product();
-    p.add_trigger_transaction("tax", "fee", "1");
+    p.add_trigger_transaction("tax_fee", "tax", "fee", "1");
+    let e = AccountTypeRuntime::new(p).unwrap_err();
+    assert!(matches!(e, Error::InvalidProduct(_)));
     assert_eq!(
-        AccountTypeRuntime::new(p).unwrap_err().message(),
+        e.message(),
         "triggered transactions form a cycle: fee -> tax -> fee"
     );
     let mut p = deposit_product();
-    p.add_trigger_transaction("bonus", "bonus", "1");
+    p.add_trigger_transaction("bonus_bonus", "bonus", "bonus", "1");
+    let e = AccountTypeRuntime::new(p).unwrap_err();
+    assert!(matches!(e, Error::InvalidProduct(_)));
     assert_eq!(
-        AccountTypeRuntime::new(p).unwrap_err().message(),
+        e.message(),
         "triggered transactions form a cycle: bonus -> bonus"
     );
 }
@@ -139,11 +149,11 @@ fn forecasting_again_starts_over() {
     let mut acc = rt.open(params(dec!(0.01))).unwrap();
     rt.forecast_with_external(&mut acc, d(2025, 1, 20), &deposit(dec!(1000)))
         .unwrap();
-    let (positions, posted) = (acc.positions.clone(), acc.transactions.len());
+    let (positions, posted) = (acc.positions().to_vec(), acc.transactions().len());
     rt.forecast_with_external(&mut acc, d(2025, 1, 20), &deposit(dec!(1000)))
         .unwrap();
-    assert_eq!(acc.positions, positions);
-    assert_eq!(acc.transactions.len(), posted);
+    assert_eq!(acc.positions(), positions);
+    assert_eq!(acc.transactions().len(), posted);
 }
 
 #[test]
@@ -155,12 +165,11 @@ fn an_external_transaction_of_an_unknown_type_is_an_error() {
         amount: dec!(1),
         value_date: d(2025, 1, 5),
     }]);
-    assert_eq!(
-        rt.forecast_with_external(&mut acc, d(2025, 1, 10), &external)
-            .unwrap_err()
-            .message(),
-        "unknown transaction type 'withdrawal'"
-    );
+    let e = rt
+        .forecast_with_external(&mut acc, d(2025, 1, 10), &external)
+        .unwrap_err();
+    assert!(matches!(e, Error::InvalidParams(_)));
+    assert_eq!(e.message(), "unknown transaction type 'withdrawal'");
 }
 
 #[test]
@@ -169,7 +178,9 @@ fn open_checks_its_parameters() {
     let open = |f: &dyn Fn(&mut OpenParams)| {
         let mut p = params(dec!(0));
         f(&mut p);
-        rt.open(p).unwrap_err().message().to_string()
+        let e = rt.open(p).unwrap_err();
+        assert!(matches!(e, Error::InvalidParams(_)));
+        e.message().to_string()
     };
     assert_eq!(open(&|p| p.start_date = None), "start_date is required");
     assert_eq!(
@@ -181,7 +192,7 @@ fn open_checks_its_parameters() {
         "unknown property 'colour'"
     );
     assert_eq!(
-        open(&|p| p.dates.push(("maturity".into(), d(2026, 1, 1)))),
+        open(&|p| p.dates.push(("maturity".into(), d(2026, 1, 1).into()))),
         "unknown date 'maturity'"
     );
 }
@@ -191,8 +202,10 @@ fn a_schedule_that_does_not_move_forward_is_rejected_at_open() {
     let mut p = deposit_product();
     p.schedule_types[0].interval_expression = "0".into();
     let rt = AccountTypeRuntime::new(p).unwrap();
+    let e = rt.open(params(dec!(0))).unwrap_err();
+    assert!(matches!(e, Error::InvalidParams(_)));
     assert_eq!(
-        rt.open(params(dec!(0))).unwrap_err().message(),
+        e.message(),
         "schedule 'daily' interval must be at least 1, got 0"
     );
 }
@@ -203,8 +216,10 @@ fn errors_in_scheduled_amounts_name_the_transaction_and_date() {
     p.scheduled_transactions[0].amount_expression = "account.balance / 0".into();
     let rt = AccountTypeRuntime::new(p).unwrap();
     let mut acc = rt.open(params(dec!(0))).unwrap();
+    let e = rt.forecast(&mut acc, d(2025, 1, 2)).unwrap_err();
+    assert!(matches!(e, Error::Formula(_)));
     assert_eq!(
-        rt.forecast(&mut acc, d(2025, 1, 2)).unwrap_err().message(),
+        e.message(),
         "error calculating accrual on 2025-01-01: division by zero"
     );
 }
@@ -224,12 +239,9 @@ fn a_per_account_object_can_be_replaced() {
         .unwrap();
     let mut acc = rt.open(params(dec!(0))).unwrap();
     let day = d(2025, 1, 1);
-    assert_eq!(
-        rt.evaluate(&acc, "promotion.bonus", day)
-            .unwrap_err()
-            .message(),
-        "no 'promotion' object is available here"
-    );
+    let e = rt.evaluate(&acc, "promotion.bonus", day).unwrap_err();
+    assert!(matches!(e, Error::Formula(_)));
+    assert_eq!(e.message(), "no 'promotion' object is available here");
     acc.insert_extension(Promotion { bonus: dec!(5) });
     acc.insert_extension(Promotion { bonus: dec!(7) });
     assert_eq!(acc.extension::<Promotion>().unwrap().bonus, dec!(7));
@@ -256,13 +268,18 @@ fn a_product_loads_from_its_json_description() {
 fn every_posting_is_rounded_as_its_transaction_type_says() {
     let mut p = deposit_product();
     p.add_transaction_type("cashback", false).credit("balance");
-    p.add_trigger_transaction("deposit", "cashback", "transaction.amount * 0.012345");
+    p.add_trigger_transaction(
+        "deposit_cashback",
+        "deposit",
+        "cashback",
+        "transaction.amount * 0.012345",
+    );
     let rt = AccountTypeRuntime::new(p).unwrap();
     let mut acc = rt.open(params(dec!(0.00001234))).unwrap();
     rt.forecast_with_external(&mut acc, d(2025, 1, 1), &deposit(dec!(1000.005)))
         .unwrap();
     let posted: Vec<_> = acc
-        .transactions
+        .transactions()
         .iter()
         .map(|t| {
             (

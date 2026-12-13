@@ -125,18 +125,21 @@
   ],
   "scheduled_transactions": [
     {
+      "name": "interestAccrued",
       "schedule": "accrual",
       "timing": "EndOfDay",
       "transaction_type": "interestAccrued",
       "amount_expression": "account.principal * accountType.interest.get_rate(value_date, account.principal) / 365"
     },
     {
+      "name": "interestCapitalized",
       "schedule": "interest",
       "timing": "EndOfDay",
       "transaction_type": "interestCapitalized",
       "amount_expression": "account.accrued"
     },
     {
+      "name": "advance",
       "schedule": "advance",
       "timing": "StartOfDay",
       "transaction_type": "advance",

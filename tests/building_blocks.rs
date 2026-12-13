@@ -51,12 +51,16 @@ fn rates_outside_the_tiers() {
         dec!(0),
         "negative balances earn nothing"
     );
+    let err = r.get_rate(day, dec!(5000.01)).unwrap_err();
+    assert!(matches!(err, Error::InvalidParams(_)));
     assert_eq!(
-        r.get_rate(day, dec!(5000.01)).unwrap_err().message(),
+        err.message(),
         "no rate tier for amount 5000.01 on 2025-03-01 in interest"
     );
+    let err = r.get_rate(d(2024, 12, 31), dec!(1)).unwrap_err();
+    assert!(matches!(err, Error::InvalidParams(_)));
     assert_eq!(
-        r.get_rate(d(2024, 12, 31), dec!(1)).unwrap_err().message(),
+        err.message(),
         "no rate tiers for 2024-12-31 in rate table interest"
     );
 }
@@ -139,22 +143,26 @@ fn business_day_adjustments() {
     use BusinessDayCalculation::*;
     let c = calendar();
     let sat = d(2025, 1, 4);
-    assert_eq!(c.get_calculated_business_day(sat, AnyDay), sat);
+    assert_eq!(c.try_get_calculated_business_day(sat, AnyDay).unwrap(), sat);
     assert_eq!(
-        c.get_calculated_business_day(sat, PreviousBusinessDay),
+        c.try_get_calculated_business_day(sat, PreviousBusinessDay)
+            .unwrap(),
         d(2025, 1, 3)
     );
     assert_eq!(
-        c.get_calculated_business_day(sat, NextBusinessDay),
+        c.try_get_calculated_business_day(sat, NextBusinessDay)
+            .unwrap(),
         d(2025, 1, 6)
     );
     assert_eq!(
-        c.get_calculated_business_day(sat, ClosestBusinessDayOrNext),
+        c.try_get_calculated_business_day(sat, ClosestBusinessDayOrNext)
+            .unwrap(),
         d(2025, 1, 3),
         "Friday is one day away, Monday two"
     );
     assert_eq!(
-        c.get_calculated_business_day(d(2025, 1, 5), ClosestBusinessDayOrNext),
+        c.try_get_calculated_business_day(d(2025, 1, 5), ClosestBusinessDayOrNext)
+            .unwrap(),
         d(2025, 1, 6)
     );
     let business = d(2025, 1, 2);
@@ -163,7 +171,10 @@ fn business_day_adjustments() {
         NextBusinessDay,
         ClosestBusinessDayOrNext,
     ] {
-        assert_eq!(c.get_calculated_business_day(business, adj), business);
+        assert_eq!(
+            c.try_get_calculated_business_day(business, adj).unwrap(),
+            business
+        );
     }
 }
 
@@ -173,7 +184,8 @@ fn closest_business_day_ties_go_to_the_next_one() {
     let mut c = Calendar::new("tie", false);
     c.add("holiday", d(2025, 1, 8)); // Wednesday, between business days 7th and 9th
     assert_eq!(
-        c.get_calculated_business_day(d(2025, 1, 8), ClosestBusinessDayOrNext),
+        c.try_get_calculated_business_day(d(2025, 1, 8), ClosestBusinessDayOrNext)
+            .unwrap(),
         d(2025, 1, 9)
     );
 }
@@ -184,11 +196,13 @@ fn next_business_day_this_month_or_previous() {
     let c = calendar();
     // Friday 31 January is a holiday and the next business day is in February
     assert_eq!(
-        c.get_calculated_business_day(d(2025, 1, 31), NextBusinessDayThisMonthOrPrevious),
+        c.try_get_calculated_business_day(d(2025, 1, 31), NextBusinessDayThisMonthOrPrevious)
+            .unwrap(),
         d(2025, 1, 30)
     );
     assert_eq!(
-        c.get_calculated_business_day(d(2025, 1, 4), NextBusinessDayThisMonthOrPrevious),
+        c.try_get_calculated_business_day(d(2025, 1, 4), NextBusinessDayThisMonthOrPrevious)
+            .unwrap(),
         d(2025, 1, 6)
     );
 }
@@ -201,9 +215,9 @@ fn monthly(start: Date) -> Schedule {
 
 #[test]
 fn monthly_schedules_clamp_to_month_end_without_drifting() {
-    let mut s = monthly(d(2025, 1, 31));
+    let s = monthly(d(2025, 1, 31));
     assert_eq!(
-        s.get_all_dates(d(2025, 5, 31)),
+        s.get_all_dates(d(2025, 5, 31)).unwrap(),
         vec![
             d(2025, 1, 31),
             d(2025, 2, 28),
@@ -219,9 +233,9 @@ fn an_end_date_is_inclusive() {
     let mut s = monthly(d(2025, 1, 15));
     s.end_type = EndType::EndDate;
     s.end_date = Some(d(2025, 3, 15));
-    assert_eq!(s.get_all_dates(d(2030, 1, 1)).len(), 3);
-    assert!(s.is_due(d(2025, 3, 15)));
-    assert!(!s.is_due(d(2025, 4, 15)));
+    assert_eq!(s.get_all_dates(d(2030, 1, 1)).unwrap().len(), 3);
+    assert!(s.is_due(d(2025, 3, 15)).unwrap());
+    assert!(!s.is_due(d(2025, 4, 15)).unwrap());
 }
 
 #[test]
@@ -229,11 +243,11 @@ fn repeats_count_due_dates() {
     let mut s = Schedule::new(d(2025, 1, 1), EndType::EndRepeats, Frequency::Daily, 7);
     s.number_of_repeats = 3;
     assert_eq!(
-        s.get_all_dates(d(2030, 1, 1)),
+        s.get_all_dates(d(2030, 1, 1)).unwrap(),
         vec![d(2025, 1, 1), d(2025, 1, 8), d(2025, 1, 15)]
     );
-    assert!(s.is_due(d(2025, 1, 15)));
-    assert!(!s.is_due(d(2025, 1, 22)));
+    assert!(s.is_due(d(2025, 1, 15)).unwrap());
+    assert!(!s.is_due(d(2025, 1, 22)).unwrap());
 }
 
 #[test]
@@ -242,7 +256,7 @@ fn include_and_exclude_dates() {
     s.include_dates = vec![d(2025, 1, 20), d(2025, 2, 10)];
     s.exclude_dates = vec![d(2025, 3, 10)];
     assert_eq!(
-        s.get_all_dates(d(2025, 4, 10)),
+        s.get_all_dates(d(2025, 4, 10)).unwrap(),
         vec![
             d(2025, 1, 10),
             d(2025, 2, 10),
@@ -250,8 +264,8 @@ fn include_and_exclude_dates() {
             d(2025, 1, 20)
         ]
     );
-    assert!(s.is_due(d(2025, 1, 20)));
-    assert!(!s.is_due(d(2025, 3, 10)));
+    assert!(s.is_due(d(2025, 1, 20)).unwrap());
+    assert!(!s.is_due(d(2025, 3, 10)).unwrap());
 }
 
 #[test]
@@ -260,26 +274,29 @@ fn simple_daily_schedules_honour_include_and_exclude_dates() {
     s.end_date = Some(d(2025, 1, 20));
     s.include_dates = vec![d(2025, 1, 25)];
     s.exclude_dates = vec![d(2025, 1, 15)];
-    assert!(s.is_due(d(2025, 1, 14)));
-    assert!(!s.is_due(d(2025, 1, 15)), "excluded");
-    assert!(s.is_due(d(2025, 1, 25)), "included");
-    assert!(!s.is_due(d(2025, 1, 21)));
+    assert!(s.is_due(d(2025, 1, 14)).unwrap());
+    assert!(!s.is_due(d(2025, 1, 15)).unwrap(), "excluded");
+    assert!(s.is_due(d(2025, 1, 25)).unwrap(), "included");
+    assert!(!s.is_due(d(2025, 1, 21)).unwrap());
 }
 
 #[test]
 fn a_simple_daily_schedule_with_an_end_type_but_no_end_date_never_ends() {
-    let mut s = Schedule::new(d(2025, 1, 10), EndType::EndDate, Frequency::Daily, 1);
-    let mut weekly = Schedule::new(d(2025, 1, 10), EndType::EndDate, Frequency::Daily, 7);
-    assert!(s.is_due(d(2025, 6, 1)));
-    assert!(weekly.is_due(d(2025, 1, 17)));
+    let s = Schedule::new(d(2025, 1, 10), EndType::EndDate, Frequency::Daily, 1);
+    let weekly = Schedule::new(d(2025, 1, 10), EndType::EndDate, Frequency::Daily, 7);
+    assert!(s.is_due(d(2025, 6, 1)).unwrap());
+    assert!(weekly.is_due(d(2025, 1, 17)).unwrap());
 }
 
 #[test]
 fn intervals_below_one_produce_only_the_start_date() {
     for interval in [0, -1] {
         for frequency in [Frequency::Daily, Frequency::Monthly] {
-            let mut s = Schedule::new(d(2025, 1, 10), EndType::NoEnd, frequency, interval);
-            assert_eq!(s.get_all_dates(d(2026, 1, 1)), vec![d(2025, 1, 10)]);
+            let s = Schedule::new(d(2025, 1, 10), EndType::NoEnd, frequency, interval);
+            assert_eq!(
+                s.get_all_dates(d(2026, 1, 1)).unwrap(),
+                vec![d(2025, 1, 10)]
+            );
         }
     }
 }

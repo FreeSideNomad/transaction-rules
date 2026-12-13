@@ -37,7 +37,7 @@ fn run(seed: u64, max_cents: u64, low: bool) -> (usize, usize) {
     let start = d(2026, 12, 31);
     let days = 60;
     let mut acc = opened(&rt, start);
-    let mut live: Vec<Transaction> = rt.take_postings(&mut acc);
+    let mut live: Vec<Transaction> = rt.take_postings(&mut acc).unwrap();
     let mut external: BTreeMap<Date, Vec<ExternalTransaction>> = BTreeMap::new();
     let mut day = start;
     let mut rejected = 0;
@@ -62,11 +62,11 @@ fn run(seed: u64, max_cents: u64, low: bool) -> (usize, usize) {
                 other => panic!("seed {seed}: {other:?}"),
             }
         }
-        live.extend(rt.take_postings(&mut acc));
+        live.extend(rt.take_postings(&mut acc).unwrap());
         if i < days {
             day = day.tomorrow().unwrap();
             rt.advance(&mut acc, day).unwrap();
-            live.extend(rt.take_postings(&mut acc));
+            live.extend(rt.take_postings(&mut acc).unwrap());
         }
     }
     let mut f = rt
@@ -79,7 +79,7 @@ fn run(seed: u64, max_cents: u64, low: bool) -> (usize, usize) {
     let internal =
         |t: &Transaction| rt.product().transaction_types[usize::from(t.transaction_type)].internal;
     let forecast: Vec<Key> = f
-        .transactions
+        .transactions()
         .iter()
         .filter(|t| !internal(t))
         .map(key)
@@ -90,7 +90,7 @@ fn run(seed: u64, max_cents: u64, low: bool) -> (usize, usize) {
         "seed {seed}: too few postings to compare"
     );
     assert_eq!(live_keys, forecast, "seed {seed}");
-    assert_eq!(acc.positions, f.positions, "seed {seed}");
+    assert_eq!(acc.positions(), f.positions(), "seed {seed}");
     let fee = rt
         .product()
         .transaction_types
