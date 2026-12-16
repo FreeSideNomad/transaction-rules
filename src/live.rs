@@ -114,7 +114,7 @@ pub(crate) fn next_day(d: Date) -> Result<Date, Error> {
         .map_err(|_| Error::Arithmetic("date out of range".into()))
 }
 
-fn named(c: &Ctx, tt: usize, d: Date, e: Error) -> Error {
+fn named(c: &Ctx, tt: usize, d: Date, e: &Error) -> Error {
     Error::Formula(safe_expr::Error::new(format!(
         "error calculating {} on {d}: {e}",
         c.p.transaction_types[tt].name
@@ -132,7 +132,7 @@ fn next_sequence(acc: &mut LiveAccount) -> Result<u64, Error> {
 pub(crate) fn positions_after(acc: &LiveAccount, tt: usize) -> Vec<(u16, Decimal)> {
     acc.core.plan.tx_positions[tt]
         .iter()
-        .map(|&i| (i as u16, acc.core.positions[i]))
+        .map(|&i| (crate::model::type_index(i), acc.core.positions[i]))
         .collect()
 }
 
@@ -159,7 +159,7 @@ pub(crate) fn post_one(
     if !internal {
         let t = Transaction {
             value_date: d,
-            transaction_type: tt as u16,
+            transaction_type: crate::model::type_index(tt),
             amount,
             system_generated: system,
             sequence: sequence.unwrap_or(0),
@@ -177,7 +177,7 @@ pub(crate) fn post_one(
         acc.core.set_frame(d, Some(amount));
         let a = eval_expr(c.b, &entry.expr, &acc.core)
             .and_then(|v| Ok(v.as_num()?))
-            .map_err(|x| named(c, entry.generated, d, x))?;
+            .map_err(|x| named(c, entry.generated, d, &x))?;
         post_one(c, acc, mode, entry.generated, d, a, true, sequence)?;
     }
     Ok(())
@@ -204,6 +204,23 @@ fn repost(acc: &mut LiveAccount, mode: &Mode, o: &Transaction) -> Result<(), Err
     Ok(())
 }
 
+/// In a re-run, repost the original postings of frozen type `tt` on `d` from history.
+fn repost_frozen(acc: &mut LiveAccount, mode: &mut Mode, d: Date, tt: usize) -> Result<(), Error> {
+    let key = (d, crate::model::type_index(tt));
+    let originals = mode
+        .history
+        .as_ref()
+        .and_then(|h| h.frozen.get(&key))
+        .cloned();
+    if let Some(originals) = originals {
+        mode.consumed_frozen.insert(key);
+        for o in &originals {
+            repost(acc, mode, o)?;
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn run_scheduled(
     c: &Ctx,
     acc: &mut LiveAccount,
@@ -222,18 +239,7 @@ pub(crate) fn run_scheduled(
             // The first entry is the slot for this type, even if no version is active or due.
             if !reposted.contains(&tt) {
                 reposted.push(tt);
-                let key = (d, tt as u16);
-                let originals = mode
-                    .history
-                    .as_ref()
-                    .and_then(|h| h.frozen.get(&key))
-                    .cloned();
-                if let Some(originals) = originals {
-                    mode.consumed_frozen.insert(key);
-                    for o in &originals {
-                        repost(acc, mode, o)?;
-                    }
-                }
+                repost_frozen(acc, mode, d, tt)?;
             }
             continue;
         }
@@ -245,7 +251,7 @@ pub(crate) fn run_scheduled(
         acc.core.set_frame(d, None);
         let amount = eval_expr(c.b, &acc.core.plan.scheduled_for(timing)[k].expr, &acc.core)
             .and_then(|v| Ok(v.as_num()?))
-            .map_err(|x| named(c, tt, d, x))?;
+            .map_err(|x| named(c, tt, d, &x))?;
         let amount = round_for(&acc.core.plan, tt, amount);
         if !amount.is_zero() || acc.core.plan.tx_sets_position[tt] {
             post_one(c, acc, mode, tt, d, amount, true, None)?;
@@ -281,19 +287,7 @@ fn run_instalment(
         if reposted.contains(&tt) {
             return Ok(()); // the scheduled slot for this type reposted the day's originals
         }
-        let key = (d, tt as u16);
-        let originals = mode
-            .history
-            .as_ref()
-            .and_then(|h| h.frozen.get(&key))
-            .cloned();
-        if let Some(originals) = originals {
-            mode.consumed_frozen.insert(key);
-            for o in &originals {
-                repost(acc, mode, o)?;
-            }
-        }
-        return Ok(());
+        return repost_frozen(acc, mode, d, tt);
     }
     post_one(c, acc, mode, tt, d, inst.amount, true, None)
 }
@@ -604,6 +598,10 @@ pub(crate) fn apply_changes_live(
 /// Re-run the days from `from`. Return adjustments and any new transaction and its triggers
 /// through the account's untaken postings.
 #[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "baseline when the complexity limits were set in 0.3.2; split it up to remove this"
+)]
 pub(crate) fn rerun(
     c: &Ctx,
     acc: &mut LiveAccount,

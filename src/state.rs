@@ -384,7 +384,7 @@ pub(crate) fn save(
             .filter_map(|(off, i)| {
                 let i = i.as_ref()?;
                 Some((
-                    crate::schedule::add_days(acc.core.start_date, off as i64)?,
+                    crate::schedule::add_offset(acc.core.start_date, off)?,
                     i.amount,
                     i.is_fixed,
                 ))
@@ -392,7 +392,7 @@ pub(crate) fn save(
             .collect(),
         adjusted_last: acc
             .adjusted_last
-            .and_then(|off| crate::schedule::add_days(acc.core.start_date, off as i64)),
+            .and_then(|off| crate::schedule::add_offset(acc.core.start_date, off)),
     })
 }
 
@@ -464,14 +464,14 @@ pub(crate) fn load(
 fn instalment_slots(s: &AccountState) -> Result<(Vec<Option<Instalment>>, Option<usize>), Error> {
     let offset = |date: Date| -> Result<usize, Error> {
         let off = crate::schedule::days_from(s.start_date, date);
-        let max = crate::schedule::HORIZON_YEARS as i64 * 366 + 2;
-        if off < 0 || off > max {
-            return Err(Error::AccountMismatch(format!(
+        let max = crate::schedule::HORIZON_YEARS as usize * 366 + 2;
+        match usize::try_from(off) {
+            Ok(off) if off <= max => Ok(off),
+            _ => Err(Error::AccountMismatch(format!(
                 "state's instalment on {date} is outside the account's dates from {}",
                 s.start_date
-            )));
+            ))),
         }
-        Ok(off as usize)
     };
     let mut slots: Vec<Option<Instalment>> = Vec::new();
     for &(date, amount, is_fixed) in &s.instalments {

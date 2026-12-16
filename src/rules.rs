@@ -434,6 +434,10 @@ impl RuleBody {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "baseline when the complexity limits were set in 0.3.2; split it up to remove this"
+)]
 fn check_rule(c: &CheckCtx<'_>, rule: &AccountRule, groups: &RuleGroups<'_>) -> Result<(), Error> {
     let product = c.p;
     let name = rule.name();

@@ -1198,15 +1198,7 @@ impl AccountTypeRuntime {
         amount: Decimal,
     ) -> Result<(), Error> {
         self.check_live(acc)?;
-        let from = acc.core.offset(acc.open_day) + 1;
-        let adjusted = acc.adjusted_last;
-        for (off, slot) in acc.instalments.iter_mut().enumerate().skip(from) {
-            if let Some(i) = slot {
-                if !i.is_fixed && adjusted != Some(off) {
-                    i.amount = amount;
-                }
-            }
-        }
+        acc.apply_calculated_after_open(amount);
         acc.terms_hash = acc.live_terms_hash();
         Ok(())
     }
@@ -1225,14 +1217,7 @@ impl AccountTypeRuntime {
         amount: Decimal,
     ) -> Result<(), Error> {
         self.check_live(acc)?;
-        acc.check_future(date)?;
-        let off = acc.core.offset(date);
-        let slot = live_slot(acc, date)?;
-        slot.amount = amount;
-        slot.is_fixed = true;
-        if acc.adjusted_last == Some(off) {
-            acc.adjusted_last = None;
-        }
+        acc.fix_future(date, amount)?;
         acc.terms_hash = acc.live_terms_hash();
         Ok(())
     }
@@ -1246,8 +1231,7 @@ impl AccountTypeRuntime {
     /// instalment slot.
     pub fn unfix_instalment_live(&self, acc: &mut LiveAccount, date: Date) -> Result<(), Error> {
         self.check_live(acc)?;
-        acc.check_future(date)?;
-        live_slot(acc, date)?.is_fixed = false;
+        acc.unfix_future(date)?;
         acc.terms_hash = acc.live_terms_hash();
         Ok(())
     }
@@ -1273,12 +1257,4 @@ impl AccountTypeRuntime {
             .solve_window
             .map(|w| w.cutoff))
     }
-}
-
-fn live_slot(acc: &mut LiveAccount, date: Date) -> Result<&mut crate::account::Instalment, Error> {
-    acc.core
-        .checked_offset(date)
-        .and_then(|off| acc.instalments.get_mut(off))
-        .and_then(Option::as_mut)
-        .ok_or_else(|| Error::InvalidParams(format!("no instalment slot on {date}")))
 }

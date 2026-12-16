@@ -15,6 +15,17 @@ pub(crate) fn add_days(d: Date, n: i64) -> Option<Date> {
     d.checked_add(Span::new().try_days(n).ok()?).ok()
 }
 
+/// `d` plus a day offset (an index into per-day vectors), if representable.
+pub(crate) fn add_offset(d: Date, off: usize) -> Option<Date> {
+    add_days(d, i64::try_from(off).ok()?)
+}
+
+/// The day offset of `to` from `from` as a per-day vector index. A date before `from` maps to
+/// `usize::MAX`, past the end of any vector.
+pub(crate) fn offset_from(from: Date, to: Date) -> usize {
+    usize::try_from(days_from(from, to)).unwrap_or(usize::MAX)
+}
+
 /// `d` plus `n` months (clamped to the month end), if representable.
 pub(crate) fn add_months(d: Date, n: i64) -> Option<Date> {
     d.checked_add(Span::new().try_months(n).ok()?).ok()
@@ -135,7 +146,7 @@ impl Schedule {
         ))
     }
 
-    pub(crate) fn arithmetic_error(&self, date: Date, err: CalendarError) -> Error {
+    pub(crate) fn arithmetic_error(&self, date: Date, err: &CalendarError) -> Error {
         Error::Arithmetic(format!(
             "cannot adjust {:?} occurrence on {date}: {err}",
             self.adjustment
@@ -168,9 +179,8 @@ impl Schedule {
             Frequency::Daily => add_days(self.start_date, delta),
             // Always offset from the original anchor so month-end clamping never drifts.
             Frequency::Monthly => add_months(self.start_date, delta),
-            Frequency::MonthEnd => {
-                add_months(self.start_date.first_of_month(), delta).map(|d| d.last_of_month())
-            }
+            Frequency::MonthEnd => add_months(self.start_date.first_of_month(), delta)
+                .map(business_calendar::Date::last_of_month),
         }
     }
 
@@ -312,7 +322,7 @@ impl Schedule {
             // Detect impossible calendar adjustment if `date` itself is an eligible nominal date.
             if self.nominal_is_due(date, nominal_limit) {
                 cal.try_get_calculated_business_day(date, calc)
-                    .map_err(|e| self.arithmetic_error(date, e))?;
+                    .map_err(|e| self.arithmetic_error(date, &e))?;
             }
             return Ok(false);
         }
@@ -418,6 +428,10 @@ impl Schedule {
     /// # Errors
     ///
     /// As [`is_due_on_with`](Self::is_due_on_with).
+    #[expect(
+        clippy::cognitive_complexity,
+        reason = "baseline when the complexity limits were set in 0.3.2; split it up to remove this"
+    )]
     pub fn get_all_dates_with(
         &self,
         to: Date,
@@ -481,7 +495,7 @@ impl Schedule {
         {
             let adj = cal
                 .try_get_calculated_business_day(u, calc)
-                .map_err(|e| self.arithmetic_error(u, e))?;
+                .map_err(|e| self.arithmetic_error(u, &e))?;
             if adj <= to && seen.insert(adj) {
                 dates.push(adj);
             }
@@ -522,6 +536,11 @@ impl Schedule {
     }
 
     /// Due flags by day offset from `origin`, for `days` days, matching [`is_due_with`](Self::is_due_with).
+    #[expect(
+        clippy::cognitive_complexity,
+        clippy::too_many_lines,
+        reason = "baseline when the complexity limits were set in 0.3.2; split it up to remove this"
+    )]
     pub(crate) fn due_flags_with(
         &self,
         origin: Date,
@@ -535,14 +554,14 @@ impl Schedule {
             }
             return Ok(flags);
         }
-        let window_end = add_days(origin, (days - 1) as i64).unwrap_or(Date::MAX);
+        let window_end = add_offset(origin, days - 1).unwrap_or(Date::MAX);
 
         if self.adjustment == BusinessDayAdjustment::NoAdjustment {
             if self.is_simple_daily() && self.end_type != EndType::EndRepeats {
                 let end = self.end().unwrap_or(window_end).min(window_end);
                 let mut d = self.start_date.max(origin);
                 while d <= end {
-                    let off = days_from(origin, d) as usize;
+                    let off = offset_from(origin, d);
                     if let Some(f) = flags.get_mut(off) {
                         *f = true;
                     }
@@ -619,7 +638,7 @@ impl Schedule {
                 {
                     let adj = cal
                         .try_get_calculated_business_day(u, calc)
-                        .map_err(|e| self.arithmetic_error(u, e))?;
+                        .map_err(|e| self.arithmetic_error(u, &e))?;
                     if let Ok(off) = usize::try_from(days_from(origin, adj)) {
                         if let Some(f) = flags.get_mut(off) {
                             *f = true;
@@ -697,7 +716,7 @@ mod tests {
             } else {
                 let cal = cal.ok_or_else(|| s.missing_calendar_error())?;
                 cal.try_get_calculated_business_day(u, s.adjustment.into())
-                    .map_err(|e| s.arithmetic_error(u, e))?
+                    .map_err(|e| s.arithmetic_error(u, &e))?
             };
             if adj <= to && seen.insert(adj) {
                 out.push(adj);
@@ -772,7 +791,7 @@ mod tests {
                         let due_on = s.is_due_on_with(cur, cal_opt).unwrap();
                         let due_fc = s.is_due_with(cur, cal_opt).unwrap();
                         prop_assert_eq!(due_on, set.contains(&cur), "is_due_on_with mismatch on {}", cur);
-                        prop_assert_eq!(due_fc, flags[off as usize], "due_flags_with mismatch on {}", cur);
+                        prop_assert_eq!(due_fc, flags[usize::try_from(off).unwrap()], "due_flags_with mismatch on {}", cur);
                         prop_assert_eq!(due_fc, due_on, "within 200 days horizon agrees with live");
                     }
                 }
@@ -790,13 +809,13 @@ mod tests {
         s.include_dates.push(inc);
 
         let origin = d(2025, 1, 1);
-        let days = days_from(origin, d(2075, 1, 1)) as usize + 1;
+        let days = offset_from(origin, d(2075, 1, 1)) + 1;
         let flags = s.due_flags_with(origin, days, None).unwrap();
-        let off = days_from(origin, inc) as usize;
+        let off = offset_from(origin, inc);
         assert!(flags[off]);
         assert!(s.is_due_with(inc, None).unwrap());
         // Nominal date after schedule's 50-year horizon (2070-01-01) is not due in forecast.
-        assert!(!flags[days_from(origin, d(2070, 1, 3)) as usize]);
+        assert!(!flags[offset_from(origin, d(2070, 1, 3))]);
         assert!(!s.is_due_with(d(2070, 1, 3), None).unwrap());
 
         let _ = Weekday::Monday;

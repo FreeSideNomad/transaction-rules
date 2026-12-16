@@ -81,6 +81,10 @@ impl std::fmt::Debug for CalendarRegistry {
 }
 
 impl CalendarRegistry {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "baseline when the complexity limits were set in 0.3.2; split it up to remove this"
+    )]
     pub(crate) fn build(
         registrations: Vec<CalendarRegistration>,
         explicit_defaults: Option<Vec<String>>,
@@ -258,7 +262,10 @@ impl CalendarRegistry {
             }
         }
         {
-            let mut cache = self.aggregates.lock().unwrap_or_else(|e| e.into_inner());
+            let mut cache = self
+                .aggregates
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Some(hit) = cache.get(canonical) {
                 return Ok(hit);
             }
@@ -277,7 +284,10 @@ impl CalendarRegistry {
             .map_err(|e| format!("{context} has no valid joint business-day calendar: {e}"))?;
         let binding = aggregate_binding(canonical, &member_fps, index);
         {
-            let mut cache = self.aggregates.lock().unwrap_or_else(|e| e.into_inner());
+            let mut cache = self
+                .aggregates
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Some(hit) = cache.get(canonical) {
                 return Ok(hit);
             }
@@ -456,8 +466,8 @@ pub(crate) fn compute_calendar_hash(acc: &AccountCore) -> Option<u64> {
         h.len(segs.len());
         for (boundary, bound) in segs {
             h.bytes(&boundary.year().to_le_bytes());
-            h.byte(boundary.month() as u8);
-            h.byte(boundary.day() as u8);
+            h.byte(boundary.month().unsigned_abs());
+            h.byte(boundary.day().unsigned_abs());
             h.byte(adjustment_tag(bound.schedule.adjustment));
             h.sorted_names(&bound.schedule.calendar_names);
             encode_binding(&mut h, bound.calendar.as_deref());

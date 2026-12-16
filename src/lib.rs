@@ -93,6 +93,20 @@
 //! [`Error::UntakenPostings`], [`Error::OutsideBackValueWindow`] and [`Error::Arithmetic`] without
 //! parsing strings.
 #![warn(missing_docs)]
+// Quality gates for library code (CI denies warnings). Complexity limits are in clippy.toml;
+// functions above them today carry an `#[expect]` with a reason, so the baseline can only shrink.
+// Test code may be long and branchy.
+#![warn(
+    clippy::cognitive_complexity,
+    clippy::too_many_lines,
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    clippy::needless_pass_by_value,
+    clippy::missing_panics_doc,
+    clippy::redundant_closure_for_method_calls
+)]
+#![cfg_attr(test, allow(clippy::cognitive_complexity, clippy::too_many_lines))]
 
 #[doc = include_str!("../GUIDE.md")]
 pub mod guide {}

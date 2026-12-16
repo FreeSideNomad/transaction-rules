@@ -42,6 +42,13 @@ pub enum Frequency {
     MonthEnd,
 }
 
+/// A position or transaction type index as stored in a transaction. Products are checked to have
+/// at most `u16::MAX` of each, so the index always fits.
+#[inline]
+pub(crate) fn type_index(i: usize) -> u16 {
+    u16::try_from(i).unwrap_or(u16::MAX)
+}
+
 /// How a schedule ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
@@ -507,7 +514,8 @@ impl AccountType {
     ) -> &mut TransactionType {
         self.transaction_types
             .push(TransactionType::new(name, maximum_precision));
-        self.transaction_types.last_mut().unwrap()
+        let last = self.transaction_types.len() - 1;
+        &mut self.transaction_types[last]
     }
     /// Add a schedule.
     pub fn add_schedule_type(&mut self, s: ScheduleType) {
@@ -533,7 +541,8 @@ impl AccountType {
     /// Add a rate table and return it for `add_tier`.
     pub fn add_rate_type(&mut self, name: &str) -> &mut RateType {
         self.rates.push(RateType::new(name));
-        self.rates.last_mut().unwrap()
+        let last = self.rates.len() - 1;
+        &mut self.rates[last]
     }
     /// Add a triggered transaction with a name unique among triggered transactions.
     pub fn add_trigger_transaction(

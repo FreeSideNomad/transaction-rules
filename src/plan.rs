@@ -510,6 +510,10 @@ impl Plan {
 }
 
 /// Assemble an account rule plan. Schedule expressions use the plan before bodies are materialised.
+#[expect(
+    clippy::too_many_lines,
+    reason = "baseline when the complexity limits were set in 0.3.2; split it up to remove this"
+)]
 pub(crate) fn plan_with_rules(
     rt: &AccountTypeRuntime,
     rules: &[AccountRule],
@@ -723,6 +727,10 @@ pub(crate) fn eval_expr(b: &Expressions, expr: &Expr, acc: &AccountCore) -> Resu
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "baseline when the complexity limits were set in 0.3.2; split it up to remove this"
+)]
 pub(crate) fn build_product_plan(
     p: &AccountType,
     b: &Expressions,

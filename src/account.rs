@@ -6,7 +6,7 @@ use crate::model::{AccountType, ScheduleType, Transaction, index_of};
 use crate::plan::{Plan, SchedRef, account_plan, evaluate_schedule_bodies, plan_with_rules};
 use crate::rules::{AccountRule, CheckCtx, DateValue, check_attach};
 use crate::runtime::AccountTypeRuntime;
-use crate::schedule::{Schedule, add_days, days_from, horizon};
+use crate::schedule::{Schedule, add_offset, days_from, horizon, offset_from};
 use business_calendar::CalendarIndex;
 use jiff::civil::Date;
 use rust_decimal::Decimal;
@@ -525,7 +525,7 @@ impl AccountCore {
                                     first,
                                     resolved.schedule.adjustment.into(),
                                 )
-                                .map_err(|e| resolved.schedule.arithmetic_error(first, e))?;
+                                .map_err(|e| resolved.schedule.arithmetic_error(first, &e))?;
                             if adj < self.start_date
                                 && !resolved.schedule.exclude_dates.contains(&adj)
                             {
@@ -553,7 +553,7 @@ impl AccountCore {
                                     u,
                                     resolved.schedule.adjustment.into(),
                                 )
-                                .map_err(|e| resolved.schedule.arithmetic_error(u, e))?;
+                                .map_err(|e| resolved.schedule.arithmetic_error(u, &e))?;
                             if adj < self.start_date
                                 && !resolved.schedule.exclude_dates.contains(&adj)
                             {
@@ -571,6 +571,10 @@ impl AccountCore {
     }
 
     /// Check the parameters and evaluate the start-date schedules.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "baseline when the complexity limits were set in 0.3.2; split it up to remove this"
+    )]
     pub(crate) fn open_base(
         rt: &AccountTypeRuntime,
         params: OpenParams,
@@ -774,7 +778,7 @@ impl AccountCore {
     fn resolved_due_flags(&self, schedule: SchedRef, days: usize) -> Result<Vec<bool>, Error> {
         let mut flags = Vec::with_capacity(days);
         for offset in 0..days {
-            let due = match add_days(self.start_date, offset as i64) {
+            let due = match add_offset(self.start_date, offset) {
                 Some(day) => self.plan.is_due_forecast(self, schedule, day)?,
                 None => false,
             };
@@ -813,7 +817,7 @@ impl AccountCore {
 
     #[inline]
     pub(crate) fn offset(&self, d: Date) -> usize {
-        days_from(self.start_date, d) as usize
+        offset_from(self.start_date, d)
     }
 }
 
@@ -906,7 +910,8 @@ impl ForecastAccount {
                     );
                 }
             }
-            let last_horizon = add_days(self.core.start_date, days as i64 - 1).unwrap_or(Date::MAX);
+            let last_horizon =
+                add_offset(self.core.start_date, days.saturating_sub(1)).unwrap_or(Date::MAX);
             let maturity = self
                 .maturity()
                 .expect("an account with an instalment has a maturity");
@@ -943,14 +948,7 @@ impl ForecastAccount {
         amount: Decimal,
         skip_adjusted: bool,
     ) {
-        let adjusted = skip_adjusted.then_some(self.adjusted_last).flatten();
-        for (off, slot) in self.instalments.iter_mut().enumerate().skip(from_off) {
-            if let Some(i) = slot {
-                if !i.is_fixed && adjusted != Some(off) {
-                    i.amount = amount;
-                }
-            }
-        }
+        self.apply_calculated_instalment_range(from_off, usize::MAX, amount, skip_adjusted);
     }
 
     /// Set the amount of every calculated (not fixed) instalment in `from_off..=to_off`.
@@ -962,50 +960,24 @@ impl ForecastAccount {
         skip_adjusted: bool,
     ) {
         let adjusted = skip_adjusted.then_some(self.adjusted_last).flatten();
-        for (off, slot) in self
-            .instalments
-            .iter_mut()
-            .enumerate()
-            .take(to_off.saturating_add(1))
-            .skip(from_off)
-        {
-            if let Some(i) = slot {
-                if !i.is_fixed && adjusted != Some(off) {
-                    i.amount = amount;
-                }
-            }
-        }
+        set_calculated(&mut self.instalments, from_off, to_off, amount, adjusted);
     }
 
     pub(crate) fn fix_instalment(&mut self, date: Date, amount: Decimal) -> Result<(), Error> {
-        let off = self
-            .core
-            .checked_offset(date)
-            .ok_or_else(|| Error::InvalidParams(format!("no instalment slot on {date}")))?;
-        let slot = self.instalment_slot_mut(date)?;
-        slot.amount = amount;
-        slot.is_fixed = true;
-        if self.adjusted_last == Some(off) {
-            self.adjusted_last = None;
-        }
-        Ok(())
+        let off = self.core.checked_offset(date);
+        fix_slot(
+            &mut self.instalments,
+            &mut self.adjusted_last,
+            off,
+            date,
+            amount,
+        )
     }
 
     pub(crate) fn unfix_instalment(&mut self, date: Date) -> Result<(), Error> {
-        let slot = self.instalment_slot_mut(date)?;
-        slot.is_fixed = false;
+        let off = self.core.checked_offset(date);
+        slot_mut(&mut self.instalments, off, date)?.is_fixed = false;
         Ok(())
-    }
-
-    fn instalment_slot_mut(&mut self, date: Date) -> Result<&mut Instalment, Error> {
-        if let Some(off) = self.core.checked_offset(date) {
-            if let Some(Some(slot)) = self.instalments.get_mut(off) {
-                return Ok(slot);
-            }
-        }
-        Err(Error::InvalidParams(format!(
-            "no instalment slot on {date}"
-        )))
     }
 
     /// Every instalment slot: its date and amount (R7.7).
@@ -1042,7 +1014,7 @@ impl ForecastAccount {
     pub(crate) fn has_instalment_between(&self, from: Date, to: Date) -> bool {
         self.instalments.iter().enumerate().any(|(off, i)| {
             i.is_some()
-                && add_days(self.core.start_date, off as i64).is_some_and(|d| from <= d && d <= to)
+                && add_offset(self.core.start_date, off).is_some_and(|d| from <= d && d <= to)
         })
     }
 
@@ -1061,7 +1033,7 @@ impl ForecastAccount {
             .iter()
             .enumerate()
             .filter(|(_, due)| **due)
-            .filter_map(|(off, _)| add_days(self.core.start_date, off as i64))
+            .filter_map(|(off, _)| add_offset(self.core.start_date, off))
             .collect())
     }
 
@@ -1263,6 +1235,39 @@ impl LiveAccount {
     }
 
     /// Refuse a change to an instalment on or before the open day.
+    /// Set every calculated instalment after the open day to `amount`, except the adjusted last.
+    pub(crate) fn apply_calculated_after_open(&mut self, amount: Decimal) {
+        let from = self.core.offset(self.open_day).saturating_add(1);
+        set_calculated(
+            &mut self.instalments,
+            from,
+            usize::MAX,
+            amount,
+            self.adjusted_last,
+        );
+    }
+
+    /// Fix the instalment on `date`, after the open day, at `amount`.
+    pub(crate) fn fix_future(&mut self, date: Date, amount: Decimal) -> Result<(), Error> {
+        self.check_future(date)?;
+        let off = self.core.checked_offset(date);
+        fix_slot(
+            &mut self.instalments,
+            &mut self.adjusted_last,
+            off,
+            date,
+            amount,
+        )
+    }
+
+    /// Clear the fixed mark on the instalment on `date`, after the open day.
+    pub(crate) fn unfix_future(&mut self, date: Date) -> Result<(), Error> {
+        self.check_future(date)?;
+        let off = self.core.checked_offset(date);
+        slot_mut(&mut self.instalments, off, date)?.is_fixed = false;
+        Ok(())
+    }
+
     pub(crate) fn check_future(&self, date: Date) -> Result<(), Error> {
         if date <= self.open_day {
             return Err(Error::InvalidParams(format!(
@@ -1289,14 +1294,14 @@ fn instalment_list(start: Date, instalments: &[Option<Instalment>]) -> Vec<(Date
     instalments
         .iter()
         .enumerate()
-        .filter_map(|(off, i)| Some((add_days(start, off as i64)?, i.as_ref()?.amount)))
+        .filter_map(|(off, i)| Some((add_offset(start, off)?, i.as_ref()?.amount)))
         .collect()
 }
 
 /// Days processed for an account opened on `start`: up to and including its horizon.
 fn horizon_days(start: Date) -> Result<usize, Error> {
     horizon(start)
-        .map(|h| days_from(start, h) as usize + 1)
+        .map(|h| offset_from(start, h) + 1)
         .ok_or_else(|| {
             Error::InvalidParams(format!(
                 "start_date {start} is too late: accounts are processed for {} years",
@@ -1466,4 +1471,55 @@ mod opt_arc_vec {
         let items = Vec::<T>::deserialize(d)?;
         Ok((!items.is_empty()).then(|| Arc::new(items)))
     }
+}
+
+/// Set every calculated (not fixed) slot in `from..=to` to `amount`, except the `adjusted` one.
+fn set_calculated(
+    slots: &mut [Option<Instalment>],
+    from: usize,
+    to: usize,
+    amount: Decimal,
+    adjusted: Option<usize>,
+) {
+    for (off, slot) in slots
+        .iter_mut()
+        .enumerate()
+        .take(to.saturating_add(1))
+        .skip(from)
+    {
+        if let Some(i) = slot {
+            if !i.is_fixed && adjusted != Some(off) {
+                i.amount = amount;
+            }
+        }
+    }
+}
+
+/// The instalment slot at `off`, the offset of `date`.
+fn slot_mut(
+    slots: &mut [Option<Instalment>],
+    off: Option<usize>,
+    date: Date,
+) -> Result<&mut Instalment, Error> {
+    off.and_then(|o| slots.get_mut(o))
+        .and_then(Option::as_mut)
+        .ok_or_else(|| Error::InvalidParams(format!("no instalment slot on {date}")))
+}
+
+/// Fix the slot at `off`, the offset of `date`, at `amount`; a fixed slot is no longer the
+/// adjusted last one.
+fn fix_slot(
+    slots: &mut [Option<Instalment>],
+    adjusted_last: &mut Option<usize>,
+    off: Option<usize>,
+    date: Date,
+    amount: Decimal,
+) -> Result<(), Error> {
+    let slot = slot_mut(slots, off, date)?;
+    slot.amount = amount;
+    slot.is_fixed = true;
+    if *adjusted_last == off {
+        *adjusted_last = None;
+    }
+    Ok(())
 }

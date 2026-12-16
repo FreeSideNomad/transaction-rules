@@ -1,0 +1,5 @@
+# Complexity limits, enforced through the lints in Cargo.toml's [lints.clippy] table.
+# Functions above them today carry an #[expect(..., reason = "...")] that fails once the
+# function gets under the limit, so the baseline can only shrink.
+cognitive-complexity-threshold = 15
+too-many-lines-threshold = 100

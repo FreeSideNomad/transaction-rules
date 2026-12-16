@@ -31,6 +31,18 @@ literal must set them).
   fixing or unfixing a slot makes an earlier `Pending` stale (`PendingStaleReason::TermsChanged`).
   Without an instalment it is unchanged.
 
+Quality gates (no behaviour change):
+
+- CI runs `cargo clippy --all-targets -- -D warnings`, so clippy warnings fail the build.
+- Library code is held to a cognitive complexity of 15 and 100 lines per function (`clippy.toml`).
+  The nine functions over those limits today carry an `#[expect(...)]` with a reason, which fails
+  once a function gets under the limit, so the baseline can only shrink.
+- The cast lints (`cast_possible_truncation`, `cast_possible_wrap`, `cast_sign_loss`),
+  `needless_pass_by_value`, `missing_panics_doc` and `redundant_closure_for_method_calls` are on for
+  library code; every finding is fixed. Day offsets go through checked helpers instead of `as`.
+- `reports/code-quality-0.3.2.md` records the baseline: complexity, CRAP scores, smells and code
+  that only edge-case tests reach.
+
 ## 0.3.1 (2026-12-13)
 
 - Add the explicit crates.io documentation link to docs.rs.
