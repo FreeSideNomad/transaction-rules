@@ -1018,10 +1018,8 @@ impl ForecastAccount {
         let Some(open_off) = self.core.checked_offset(open) else {
             return;
         };
+        // `derive` sizes the slots to the horizon, which is past the open day
         let keep = open_off.saturating_add(1);
-        if self.instalments.len() < keep {
-            self.instalments.resize(keep, None);
-        }
         for (off, slot) in self.instalments.iter_mut().enumerate().take(keep) {
             *slot = stored.get(off).copied().flatten();
         }
@@ -1236,17 +1234,17 @@ impl LiveAccount {
             self.instalments = Vec::new();
             return Ok(());
         }
+        // The view keeps the stored slots up to the open day and derives the later ones, so the
+        // two agree exactly when the stored dates after the open day are the product's.
         let view = self.forecast_view(p)?;
-        let open = self.core.offset(self.open_day);
-        let after = |v: &[Option<Instalment>]| -> Vec<usize> {
+        let dates = |v: &[Option<Instalment>]| -> Vec<usize> {
             v.iter()
                 .enumerate()
-                .skip(open + 1)
                 .filter(|(_, i)| i.is_some())
                 .map(|(o, _)| o)
                 .collect()
         };
-        if after(&self.instalments) != after(&view.instalments) {
+        if dates(&self.instalments) != dates(&view.instalments) {
             return Err(Error::AccountMismatch(format!(
                 "account's instalment dates after its open day {} differ from product '{}' and the account's terms",
                 self.open_day, p.name
