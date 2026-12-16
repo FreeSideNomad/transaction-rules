@@ -21,9 +21,10 @@ pub struct TransactionDifference {
     pub new: Vec<Transaction>,
 }
 
-/// Compare two lists of transactions of product `p`, e.g. before and after a change: for each
-/// (date, transaction type) whose summed amounts differ, the new total minus the original.
-/// A transaction type `p` does not have is named by its index, e.g. `#7`.
+/// Compare two lists of transactions of product `p`, e.g. before and after a change.
+///
+/// For each (date, transaction type) whose summed amounts differ, the result holds the new total
+/// minus the original. A transaction type `p` does not have is named by its index, e.g. `#7`.
 ///
 /// # Errors
 ///

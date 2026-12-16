@@ -74,7 +74,7 @@ fn once(name: &str, date_expr: &str) -> ScheduleType {
         .with_end_date(date_expr)
 }
 
-fn adjusted_fee_product(adjustment: BusinessDayAdjustment, cal_names: &[&str]) -> AccountType {
+fn adjusted_fee_product(adjustment: BusinessDayCalculation, cal_names: &[&str]) -> AccountType {
     let mut p = AccountType::new("adj-fee-product");
     p.max_back_value_days = 40;
     p.add_position_type("balance");
@@ -103,7 +103,7 @@ fn adjusted_loan_product(
     freq: Frequency,
     interval_expr: &str,
     end_type: EndType,
-    adj: BusinessDayAdjustment,
+    adj: BusinessDayCalculation,
 ) -> AccountType {
     let mut p = AccountType::new("adj-loan");
     p.add_position_type("principal");
@@ -350,39 +350,38 @@ fn c1_backward_cutoff_includes_adjusted_previous_closest_and_modified_following(
 
     // Sat 2025-03-29 -> Fri 2025-03-28 under Previous and Closest
     for adj in [
-        BusinessDayAdjustment::PreviousWorkingDay,
-        BusinessDayAdjustment::ClosestWorkingDay,
+        BusinessDayCalculation::PreviousBusinessDay,
+        BusinessDayCalculation::ClosestBusinessDayOrNext,
     ] {
         let mut s = Schedule::new(d(2025, 3, 29), EndType::EndRepeats, Frequency::Daily, 1)
             .with_adjustment(adj);
         s.number_of_repeats = 1;
 
         assert_eq!(
-            s.get_all_dates_with(d(2025, 3, 28), Some(&base_idx))
-                .unwrap(),
+            s.get_all_dates(d(2025, 3, 28), Some(&base_idx)).unwrap(),
             vec![d(2025, 3, 28)],
-            "get_all_dates_with missed Fri 2025-03-28 for {adj:?}"
+            "get_all_dates missed Fri 2025-03-28 for {adj:?}"
         );
         assert!(
-            s.is_due_on_with(d(2025, 3, 28), Some(&base_idx)).unwrap(),
-            "is_due_on_with missed Fri 2025-03-28 for {adj:?}"
+            s.is_due(d(2025, 3, 28), Some(&base_idx)).unwrap(),
+            "is_due_on missed Fri 2025-03-28 for {adj:?}"
         );
-        assert!(!s.is_due_on_with(d(2025, 3, 29), Some(&base_idx)).unwrap());
+        assert!(!s.is_due(d(2025, 3, 29), Some(&base_idx)).unwrap());
     }
 
     // Modified Following on Sat 2025-05-31 (next business day is Mon 2025-06-02 in June) -> Fri 2025-05-30
     let mut mod_fol_month = Schedule::new(d(2025, 5, 31), EndType::EndRepeats, Frequency::Daily, 1)
-        .with_adjustment(BusinessDayAdjustment::NextWorkingDayThisMonthOrPrevious);
+        .with_adjustment(BusinessDayCalculation::NextBusinessDayThisMonthOrPrevious);
     mod_fol_month.number_of_repeats = 1;
     assert_eq!(
         mod_fol_month
-            .get_all_dates_with(d(2025, 5, 30), Some(&base_idx))
+            .get_all_dates(d(2025, 5, 30), Some(&base_idx))
             .unwrap(),
         vec![d(2025, 5, 30)]
     );
     assert!(
         mod_fol_month
-            .is_due_on_with(d(2025, 5, 30), Some(&base_idx))
+            .is_due(d(2025, 5, 30), Some(&base_idx))
             .unwrap()
     );
 
@@ -391,19 +390,15 @@ fn c1_backward_cutoff_includes_adjusted_previous_closest_and_modified_following(
     mar_hol.add("Month-end holiday", d(2025, 3, 31));
     let mar_idx = mar_hol.to_index();
     let mut mod_fol_hol = Schedule::new(d(2025, 3, 29), EndType::EndRepeats, Frequency::Daily, 1)
-        .with_adjustment(BusinessDayAdjustment::NextWorkingDayThisMonthOrPrevious);
+        .with_adjustment(BusinessDayCalculation::NextBusinessDayThisMonthOrPrevious);
     mod_fol_hol.number_of_repeats = 1;
     assert_eq!(
         mod_fol_hol
-            .get_all_dates_with(d(2025, 3, 28), Some(&mar_idx))
+            .get_all_dates(d(2025, 3, 28), Some(&mar_idx))
             .unwrap(),
         vec![d(2025, 3, 28)]
     );
-    assert!(
-        mod_fol_hol
-            .is_due_on_with(d(2025, 3, 28), Some(&mar_idx))
-            .unwrap()
-    );
+    assert!(mod_fol_hol.is_due(d(2025, 3, 28), Some(&mar_idx)).unwrap());
 }
 
 #[test]
@@ -422,11 +417,11 @@ fn schedule_equivalence_across_all_adjustments_calendars_and_frequencies() {
         ("US+IL", &us_il_idx),
     ];
     let adjustments = [
-        BusinessDayAdjustment::NoAdjustment,
-        BusinessDayAdjustment::NextWorkingDay,
-        BusinessDayAdjustment::PreviousWorkingDay,
-        BusinessDayAdjustment::ClosestWorkingDay,
-        BusinessDayAdjustment::NextWorkingDayThisMonthOrPrevious,
+        BusinessDayCalculation::AnyDay,
+        BusinessDayCalculation::NextBusinessDay,
+        BusinessDayCalculation::PreviousBusinessDay,
+        BusinessDayCalculation::ClosestBusinessDayOrNext,
+        BusinessDayCalculation::NextBusinessDayThisMonthOrPrevious,
     ];
 
     // Daily (interval 3), Monthly (31st across non-leap Feb 2027 & leap Feb 2028), MonthEnd (mid-month start!)
@@ -461,7 +456,7 @@ fn schedule_equivalence_across_all_adjustments_calendars_and_frequencies() {
                     Schedule::new(*start, EndType::EndDate, *freq, *interval).with_adjustment(adj);
                 s.end_date = Some(*to);
 
-                let all = s.get_all_dates_with(*to, Some(idx)).unwrap();
+                let all = s.get_all_dates(*to, Some(idx)).unwrap();
                 let set: BTreeSet<Date> = all.iter().copied().collect();
                 assert_eq!(
                     all.len(),
@@ -470,7 +465,7 @@ fn schedule_equivalence_across_all_adjustments_calendars_and_frequencies() {
                 );
 
                 // Verify anchor retention for Monthly 31st and mid-month MonthEnd start (M4)
-                if *cfg_name == "monthly_31" && adj == BusinessDayAdjustment::NoAdjustment {
+                if *cfg_name == "monthly_31" && adj == BusinessDayCalculation::AnyDay {
                     assert!(set.contains(&d(2027, 2, 28)));
                     assert!(set.contains(&d(2027, 3, 31)));
                     assert!(set.contains(&d(2028, 2, 29)));
@@ -480,10 +475,10 @@ fn schedule_equivalence_across_all_adjustments_calendars_and_frequencies() {
                     assert!(!set.contains(&d(2027, 1, 15)));
                 }
 
-                // Day-by-day parity between get_all_dates_with and is_due_on_with
+                // Day-by-day parity between get_all_dates and is_due_on
                 let mut cur = start.checked_sub(jiff::Span::new().days(5)).unwrap();
                 while cur <= *to {
-                    let due = s.is_due_on_with(cur, Some(idx)).unwrap();
+                    let due = s.is_due(cur, Some(idx)).unwrap();
                     assert_eq!(
                         due,
                         set.contains(&cur),
@@ -499,17 +494,17 @@ fn schedule_equivalence_across_all_adjustments_calendars_and_frequencies() {
     let std_idx = Calendar::new("STD", false).to_index();
     for (adj, feb, mar) in [
         (
-            BusinessDayAdjustment::NextWorkingDay,
+            BusinessDayCalculation::NextBusinessDay,
             d(2026, 3, 2),
             d(2026, 3, 31),
         ),
         (
-            BusinessDayAdjustment::PreviousWorkingDay,
+            BusinessDayCalculation::PreviousBusinessDay,
             d(2026, 2, 27),
             d(2026, 3, 31),
         ),
         (
-            BusinessDayAdjustment::NextWorkingDayThisMonthOrPrevious,
+            BusinessDayCalculation::NextBusinessDayThisMonthOrPrevious,
             d(2026, 2, 27),
             d(2026, 3, 31),
         ),
@@ -517,17 +512,21 @@ fn schedule_equivalence_across_all_adjustments_calendars_and_frequencies() {
         let mut s = Schedule::new(d(2026, 1, 31), EndType::EndDate, Frequency::Monthly, 1)
             .with_adjustment(adj);
         s.end_date = Some(d(2026, 3, 31));
-        let dates = s.get_all_dates_with(d(2026, 4, 5), Some(&std_idx)).unwrap();
+        let dates = s.get_all_dates(d(2026, 4, 5), Some(&std_idx)).unwrap();
         assert!(dates.contains(&feb));
         assert!(dates.contains(&mar));
     }
 
     // Standalone adjusted schedule without calendar returns Error (no silent nominal fallback)
     let adjusted_standalone = Schedule::new(d(2027, 1, 30), EndType::NoEnd, Frequency::Daily, 1)
-        .with_adjustment(BusinessDayAdjustment::NextWorkingDay);
-    assert!(adjusted_standalone.is_due_on(d(2027, 2, 1)).is_err());
-    assert!(adjusted_standalone.is_due(d(2027, 2, 1)).is_err());
-    assert!(adjusted_standalone.get_all_dates(d(2027, 2, 5)).is_err());
+        .with_adjustment(BusinessDayCalculation::NextBusinessDay);
+    assert!(adjusted_standalone.is_due(d(2027, 2, 1), None).is_err());
+    assert!(adjusted_standalone.is_due(d(2027, 2, 1), None).is_err());
+    assert!(
+        adjusted_standalone
+            .get_all_dates(d(2027, 2, 5), None)
+            .is_err()
+    );
 
     // Zero and negative standalone intervals produce at most one eligible occurrence
     for bad_interval in [0, -3] {
@@ -537,10 +536,9 @@ fn schedule_equivalence_across_all_adjustments_calendars_and_frequencies() {
             Frequency::Daily,
             bad_interval,
         )
-        .with_adjustment(BusinessDayAdjustment::NextWorkingDay);
+        .with_adjustment(BusinessDayCalculation::NextBusinessDay);
         assert_eq!(
-            s.get_all_dates_with(d(2027, 2, 10), Some(&std_idx))
-                .unwrap(),
+            s.get_all_dates(d(2027, 2, 10), Some(&std_idx)).unwrap(),
             vec![d(2027, 2, 1)]
         );
     }
@@ -551,16 +549,16 @@ fn schedule_equivalence_across_all_adjustments_calendars_and_frequencies() {
     min_closed.add("Max", Date::MAX);
     let min_closed_idx = min_closed.to_index();
     let s_min = Schedule::new(Date::MIN, EndType::NoEnd, Frequency::Daily, 1)
-        .with_adjustment(BusinessDayAdjustment::PreviousWorkingDay);
+        .with_adjustment(BusinessDayCalculation::PreviousBusinessDay);
     assert!(matches!(
-        s_min.is_due_on_with(Date::MIN, Some(&min_closed_idx)),
-        Err(Error::Arithmetic(_))
+        s_min.is_due(Date::MIN, Some(&min_closed_idx)),
+        Err(CalendarError::NoPreviousBusinessDay(_))
     ));
     let s_max = Schedule::new(Date::MAX, EndType::NoEnd, Frequency::Daily, 1)
-        .with_adjustment(BusinessDayAdjustment::NextWorkingDay);
+        .with_adjustment(BusinessDayCalculation::NextBusinessDay);
     assert!(matches!(
-        s_max.is_due_on_with(Date::MAX, Some(&min_closed_idx)),
-        Err(Error::Arithmetic(_))
+        s_max.is_due(Date::MAX, Some(&min_closed_idx)),
+        Err(CalendarError::NoNextBusinessDay(_))
     ));
 }
 
@@ -576,52 +574,36 @@ fn end_date_on_weekend_and_raw_after_end_date() {
         s
     };
 
-    // NextWorkingDay fires Monday AFTER contractual EndDate
-    let next_s = make(BusinessDayAdjustment::NextWorkingDay);
+    // NextBusinessDay fires Monday AFTER contractual EndDate
+    let next_s = make(BusinessDayCalculation::NextBusinessDay);
     assert_eq!(
-        next_s
-            .get_all_dates_with(d(2027, 2, 5), Some(&std_idx))
-            .unwrap(),
+        next_s.get_all_dates(d(2027, 2, 5), Some(&std_idx)).unwrap(),
         vec![d(2027, 2, 1)]
     );
-    assert!(
-        next_s
-            .is_due_on_with(d(2027, 2, 1), Some(&std_idx))
-            .unwrap()
-    );
+    assert!(next_s.is_due(d(2027, 2, 1), Some(&std_idx)).unwrap());
 
     // Modified Following fires Friday inside the same month
-    let mod_s = make(BusinessDayAdjustment::NextWorkingDayThisMonthOrPrevious);
+    let mod_s = make(BusinessDayCalculation::NextBusinessDayThisMonthOrPrevious);
     assert_eq!(
-        mod_s
-            .get_all_dates_with(d(2027, 2, 5), Some(&std_idx))
-            .unwrap(),
+        mod_s.get_all_dates(d(2027, 2, 5), Some(&std_idx)).unwrap(),
         vec![d(2027, 1, 29)]
     );
-    assert!(
-        mod_s
-            .is_due_on_with(d(2027, 1, 29), Some(&std_idx))
-            .unwrap()
-    );
-    assert!(!mod_s.is_due_on_with(d(2027, 2, 1), Some(&std_idx)).unwrap());
+    assert!(mod_s.is_due(d(2027, 1, 29), Some(&std_idx)).unwrap());
+    assert!(!mod_s.is_due(d(2027, 2, 1), Some(&std_idx)).unwrap());
 
-    // Raw date AFTER EndDate under PreviousWorkingDay is rejected (must NOT pull back!)
+    // Raw date AFTER EndDate under PreviousBusinessDay is rejected (must NOT pull back!)
     // Start Thu 2027-01-28, interval 2 -> nominal dates: Thu 2027-01-28, Sat 2027-01-30.
     // EndDate = Fri 2027-01-29 -> Sat 2027-01-30 > end_date, so Fri 2027-01-29 must NOT be due!
     let mut bounded = Schedule::new(d(2027, 1, 28), EndType::EndDate, Frequency::Daily, 2)
-        .with_adjustment(BusinessDayAdjustment::PreviousWorkingDay);
+        .with_adjustment(BusinessDayCalculation::PreviousBusinessDay);
     bounded.end_date = Some(d(2027, 1, 29));
     assert_eq!(
         bounded
-            .get_all_dates_with(d(2027, 2, 5), Some(&std_idx))
+            .get_all_dates(d(2027, 2, 5), Some(&std_idx))
             .unwrap(),
         vec![d(2027, 1, 28)]
     );
-    assert!(
-        !bounded
-            .is_due_on_with(d(2027, 1, 29), Some(&std_idx))
-            .unwrap()
-    );
+    assert!(!bounded.is_due(d(2027, 1, 29), Some(&std_idx)).unwrap());
 }
 
 #[test]
@@ -630,35 +612,33 @@ fn m1_collapsed_repeats_consume_raw_count_and_ignore_end_date() {
 
     // 3 daily repeats starting Sat 2026-01-31 (Sat 31, Sun 1, Mon 2) -> collapse into 1 Monday posting
     let mut s = Schedule::new(d(2026, 1, 31), EndType::EndRepeats, Frequency::Daily, 1)
-        .with_adjustment(BusinessDayAdjustment::NextWorkingDay);
+        .with_adjustment(BusinessDayCalculation::NextBusinessDay);
     s.number_of_repeats = 3;
     // Populate an irrelevant end_date: EndRepeats must ignore it (M1)
     s.end_date = Some(d(2026, 1, 31));
 
     assert_eq!(
-        s.get_all_dates_with(d(2026, 2, 10), Some(&std_idx))
-            .unwrap(),
+        s.get_all_dates(d(2026, 2, 10), Some(&std_idx)).unwrap(),
         vec![d(2026, 2, 2)]
     );
-    assert!(s.is_due_on_with(d(2026, 2, 2), Some(&std_idx)).unwrap());
-    assert!(!s.is_due_on_with(d(2026, 2, 3), Some(&std_idx)).unwrap());
+    assert!(s.is_due(d(2026, 2, 2), Some(&std_idx)).unwrap());
+    assert!(!s.is_due(d(2026, 2, 3), Some(&std_idx)).unwrap());
 
     // Excluding Monday drops the collapsed posting without replenishing Tuesday
     s.exclude_dates.push(d(2026, 2, 2));
     assert!(
-        s.get_all_dates_with(d(2026, 2, 10), Some(&std_idx))
+        s.get_all_dates(d(2026, 2, 10), Some(&std_idx))
             .unwrap()
             .is_empty()
     );
-    assert!(!s.is_due_on_with(d(2026, 2, 3), Some(&std_idx)).unwrap());
+    assert!(!s.is_due(d(2026, 2, 3), Some(&std_idx)).unwrap());
 
     // 3 daily repeats starting Fri 2027-01-29 (Fri 29, Sat 30, Sun 31) -> Fri + Mon only
     let mut s2 = Schedule::new(d(2027, 1, 29), EndType::EndRepeats, Frequency::Daily, 1)
-        .with_adjustment(BusinessDayAdjustment::NextWorkingDay);
+        .with_adjustment(BusinessDayCalculation::NextBusinessDay);
     s2.number_of_repeats = 3;
     assert_eq!(
-        s2.get_all_dates_with(d(2027, 2, 10), Some(&std_idx))
-            .unwrap(),
+        s2.get_all_dates(d(2027, 2, 10), Some(&std_idx)).unwrap(),
         vec![d(2027, 1, 29), d(2027, 2, 1)]
     );
 }
@@ -672,31 +652,31 @@ fn m2_include_and_exclude_dates_operate_on_value_dates() {
     // 2. Explicit exclude on Sat 2027-01-30 does NOT cancel adjusted Mon 2027-02-01.
     // 3. Explicit exclude on Mon 2027-02-01 wins over explicit include on Mon 2027-02-01.
     let mut s = Schedule::new(d(2027, 1, 30), EndType::EndRepeats, Frequency::Daily, 1)
-        .with_adjustment(BusinessDayAdjustment::NextWorkingDay);
+        .with_adjustment(BusinessDayCalculation::NextBusinessDay);
     s.number_of_repeats = 1;
     s.include_dates.push(d(2027, 1, 31));
     s.exclude_dates.push(d(2027, 1, 30));
 
     assert_eq!(
-        s.get_all_dates_with(d(2027, 2, 5), Some(&std_idx)).unwrap(),
+        s.get_all_dates(d(2027, 2, 5), Some(&std_idx)).unwrap(),
         vec![d(2027, 2, 1), d(2027, 1, 31)]
     );
-    assert!(s.is_due_on_with(d(2027, 1, 31), Some(&std_idx)).unwrap());
-    assert!(s.is_due_on_with(d(2027, 2, 1), Some(&std_idx)).unwrap());
+    assert!(s.is_due(d(2027, 1, 31), Some(&std_idx)).unwrap());
+    assert!(s.is_due(d(2027, 2, 1), Some(&std_idx)).unwrap());
 
     // Now both include and exclude Mon 2027-02-01 -> exclusion wins
     s.include_dates.push(d(2027, 2, 1));
     s.exclude_dates.push(d(2027, 2, 1));
     assert_eq!(
-        s.get_all_dates_with(d(2027, 2, 5), Some(&std_idx)).unwrap(),
+        s.get_all_dates(d(2027, 2, 5), Some(&std_idx)).unwrap(),
         vec![d(2027, 1, 31)]
     );
-    assert!(!s.is_due_on_with(d(2027, 2, 1), Some(&std_idx)).unwrap());
+    assert!(!s.is_due(d(2027, 2, 1), Some(&std_idx)).unwrap());
 
-    // get_all_dates_with clips inclusions beyond `to`
+    // get_all_dates clips inclusions beyond `to`
     s.include_dates.push(d(2027, 2, 20));
     assert_eq!(
-        s.get_all_dates_with(d(2027, 2, 5), Some(&std_idx)).unwrap(),
+        s.get_all_dates(d(2027, 2, 5), Some(&std_idx)).unwrap(),
         vec![d(2027, 1, 31)]
     );
 }
@@ -706,10 +686,10 @@ fn c3_raw_forecast_horizon_crossing_weekend() {
     let std_idx = Calendar::new("STD", false).to_index();
 
     // Counterexample A: monthly/annual anchored on 2020-01-25.
-    // Raw horizon last_date = Sat 2070-01-25 -> NextWorkingDay moves to Mon 2070-01-27.
+    // Raw horizon last_date = Sat 2070-01-25 -> NextBusinessDay moves to Mon 2070-01-27.
     let s_fwd = Schedule::new(d(2020, 1, 25), EndType::NoEnd, Frequency::Monthly, 12)
-        .with_adjustment(BusinessDayAdjustment::NextWorkingDay);
-    assert!(s_fwd.is_due_with(d(2070, 1, 27), Some(&std_idx)).unwrap());
+        .with_adjustment(BusinessDayCalculation::NextBusinessDay);
+    assert!(s_fwd.is_due(d(2070, 1, 27), Some(&std_idx)).unwrap());
 
     // Also verify inside forecast account opened in 2025
     let mut p = AccountType::new("c3-horizon");
@@ -724,8 +704,8 @@ fn c3_raw_forecast_horizon_crossing_weekend() {
             "12",
             "account.sched_start",
         )
-        .with_adjustment(BusinessDayAdjustment::NextWorkingDay)
-        .with_calendar("STD"),
+        .with_adjustment(BusinessDayCalculation::NextBusinessDay)
+        .with_calendars(["STD"]),
     );
     p.add_scheduled_transaction("t", "annual", Timing::StartOfDay, "tick", "1");
     let rt = AccountTypeRuntime::builder(p)
@@ -740,16 +720,11 @@ fn c3_raw_forecast_horizon_crossing_weekend() {
 
     // Counterexample B: Daily interval 2 starting 2020-01-24.
     // Horizon is Fri 2070-01-24 (odd offset 18263 -> NOT a raw occurrence).
-    // Sat 2070-01-25 (even offset 18264) is > horizon, so PreviousWorkingDay MUST NOT pull it back to Fri 2070-01-24 in forecast!
+    // Sat 2070-01-25 (even offset 18264) is > horizon, so PreviousBusinessDay MUST NOT pull it back to Fri 2070-01-24 in forecast!
     let mut s_back = Schedule::new(d(2020, 1, 24), EndType::EndRepeats, Frequency::Daily, 2)
-        .with_adjustment(BusinessDayAdjustment::PreviousWorkingDay);
+        .with_adjustment(BusinessDayCalculation::PreviousBusinessDay);
     s_back.number_of_repeats = 1_000_000;
-    assert!(
-        s_back
-            .is_due_on_with(d(2070, 1, 24), Some(&std_idx))
-            .unwrap()
-    );
-    assert!(!s_back.is_due_with(d(2070, 1, 24), Some(&std_idx)).unwrap());
+    assert!(!s_back.is_due(d(2070, 1, 24), Some(&std_idx)).unwrap());
 }
 
 // =========================================================================
@@ -759,8 +734,8 @@ fn c3_raw_forecast_horizon_crossing_weekend() {
 #[test]
 fn calendar_selection_precedence_and_joint_intersection() {
     // Product has:
-    //  - "inherited": NextWorkingDay, empty calendar_names
-    //  - "pinned_us": NextWorkingDay, calendar_names = ["US"]
+    //  - "inherited": NextBusinessDay, empty calendar_names
+    //  - "pinned_us": NextBusinessDay, calendar_names = ["US"]
     // Runtime registers US (2027-07-05), CA (2027-07-01), GB (2027-05-03), default = GB.
     let mut p = AccountType::new("precedence");
     p.add_position_type("a");
@@ -775,7 +750,7 @@ fn calendar_selection_precedence_and_joint_intersection() {
             "1",
             "account.start_date",
         )
-        .with_adjustment(BusinessDayAdjustment::NextWorkingDay),
+        .with_adjustment(BusinessDayCalculation::NextBusinessDay),
     );
     p.add_schedule_type(
         ScheduleType::new(
@@ -785,8 +760,8 @@ fn calendar_selection_precedence_and_joint_intersection() {
             "1",
             "account.start_date",
         )
-        .with_adjustment(BusinessDayAdjustment::NextWorkingDay)
-        .with_calendar("US"),
+        .with_adjustment(BusinessDayCalculation::NextBusinessDay)
+        .with_calendars(["US"]),
     );
     p.add_scheduled_transaction("ta", "inherited", Timing::StartOfDay, "ta", "1");
     p.add_scheduled_transaction("tb", "pinned_us", Timing::StartOfDay, "tb", "1");
@@ -795,7 +770,7 @@ fn calendar_selection_precedence_and_joint_intersection() {
         .calendar(cal_us())
         .calendar(cal_ca())
         .calendar(cal_gb())
-        .default_calendar("GB")
+        .default_calendars(["GB"])
         .build()
         .unwrap();
 
@@ -845,9 +820,9 @@ fn calendar_selection_precedence_and_joint_intersection() {
             .unwrap()
     );
 
-    // Supplied schedule with empty selector inherits account ["US", "CA"] (does NOT recover pinned_us's ["US"])
+    // A supplied schedule takes its calendars from its definition: pinned_us stays on ["US"]
     let supplied = Schedule::new(d(2027, 5, 1), EndType::NoEnd, Frequency::Daily, 1)
-        .with_adjustment(BusinessDayAdjustment::NextWorkingDay);
+        .with_adjustment(BusinessDayCalculation::NextBusinessDay);
     let acc3 = rt
         .open(
             OpenParams::new(d(2027, 5, 1))
@@ -856,14 +831,14 @@ fn calendar_selection_precedence_and_joint_intersection() {
         )
         .unwrap();
     assert!(
-        !rt.is_schedule_due(&acc3, "pinned_us", d(2027, 7, 1))
+        rt.is_schedule_due(&acc3, "pinned_us", d(2027, 7, 1))
             .unwrap()
     );
 }
 
 #[test]
 fn validation_lifecycle_stages_build_open_rules_and_tampered_evaluated() {
-    let base_prod = adjusted_fee_product(BusinessDayAdjustment::NextWorkingDay, &[]);
+    let base_prod = adjusted_fee_product(BusinessDayCalculation::NextBusinessDay, &[]);
 
     // 1. Build: duplicate calendar names -> InvalidProduct
     assert!(matches!(
@@ -888,17 +863,17 @@ fn validation_lifecycle_stages_build_open_rules_and_tampered_evaluated() {
         AccountTypeRuntime::builder(base_prod.clone())
             .calendar(us_def)
             .calendar(cal_ca())
-            .default_calendar("CA")
+            .default_calendars(["CA"])
             .build(),
         Err(Error::InvalidProduct(_))
     ));
 
     // 3. Build: unknown explicit product calendar -> InvalidProduct
-    let bad_prod = adjusted_fee_product(BusinessDayAdjustment::NextWorkingDay, &["NOPE"]);
+    let bad_prod = adjusted_fee_product(BusinessDayCalculation::NextBusinessDay, &["NOPE"]);
     assert!(matches!(
         AccountTypeRuntime::builder(bad_prod)
             .calendar(cal_us())
-            .default_calendar("US")
+            .default_calendars(["US"])
             .build(),
         Err(Error::InvalidProduct(_))
     ));
@@ -930,11 +905,11 @@ fn validation_lifecycle_stages_build_open_rules_and_tampered_evaluated() {
     let rt_with_default = AccountTypeRuntime::builder(base_prod)
         .calendar(cal_us())
         .calendar(cal_ca())
-        .default_calendar("US")
+        .default_calendars(["US"])
         .build()
         .unwrap();
     assert!(matches!(
-        rt_with_default.open(OpenParams::new(d(2027, 1, 1)).with_calendar("UNKNOWN")),
+        rt_with_default.open(OpenParams::new(d(2027, 1, 1)).with_calendars(["UNKNOWN"])),
         Err(Error::InvalidParams(_))
     ));
     assert!(matches!(
@@ -942,22 +917,7 @@ fn validation_lifecycle_stages_build_open_rules_and_tampered_evaluated() {
         Err(Error::InvalidParams(_))
     ));
 
-    // 8. Unknown supplied schedule calendar -> InvalidParams
-    let bad_supplied = Schedule::new(d(2027, 1, 1), EndType::NoEnd, Frequency::Monthly, 1)
-        .with_adjustment(BusinessDayAdjustment::NextWorkingDay)
-        .with_calendar("UNKNOWN");
-    assert!(matches!(
-        rt_with_default
-            .open(OpenParams::new(d(2027, 1, 1)).with_schedule("monthly", bad_supplied.clone())),
-        Err(Error::InvalidParams(_))
-    ));
-    assert!(matches!(
-        rt_with_default
-            .open_live(OpenParams::new(d(2027, 1, 1)).with_schedule("monthly", bad_supplied)),
-        Err(Error::InvalidParams(_))
-    ));
-
-    // 9. apply_changes / check_rules_with_calendars: unknown calendar on unused future Add or Replace -> InvalidRule with rule ID
+    // 9. apply_changes / check_rules with account calendars: unknown calendar on unused future Add or Replace -> InvalidRule with rule ID
     let mut live_acc = rt_with_default
         .open_live(OpenParams::new(d(2027, 1, 1)))
         .unwrap();
@@ -973,8 +933,8 @@ fn validation_lifecycle_stages_build_open_rules_and_tampered_evaluated() {
                 "1",
                 "account.start_date",
             )
-            .with_adjustment(BusinessDayAdjustment::NextWorkingDay)
-            .with_calendar("GHOST"),
+            .with_adjustment(BusinessDayCalculation::NextBusinessDay)
+            .with_calendars(["GHOST"]),
             evaluated: None,
         }),
     );
@@ -988,7 +948,7 @@ fn validation_lifecycle_stages_build_open_rules_and_tampered_evaluated() {
     assert!(matches!(err_add, Error::InvalidRule(_)));
     assert!(err_add.message().contains("unused-add-bad-cal"));
     assert!(matches!(
-        rt_with_default.check_rules_with_calendars(&[unused_add], &["US".to_string()]),
+        rt_with_default.check_rules(&[unused_add], &["US".to_string()]),
         Err(Error::InvalidRule(_))
     ));
 
@@ -1004,8 +964,8 @@ fn validation_lifecycle_stages_build_open_rules_and_tampered_evaluated() {
                 "1",
                 "account.start_date",
             )
-            .with_adjustment(BusinessDayAdjustment::NextWorkingDay)
-            .with_calendar("GHOST"),
+            .with_adjustment(BusinessDayCalculation::NextBusinessDay)
+            .with_calendars(["GHOST"]),
             evaluated: None,
         }),
     );
@@ -1019,11 +979,11 @@ fn validation_lifecycle_stages_build_open_rules_and_tampered_evaluated() {
     assert!(matches!(err_rep, Error::InvalidRule(_)));
     assert!(err_rep.message().contains("unused-replace-bad-cal"));
     assert!(matches!(
-        rt_with_default.check_rules(&[unused_replace]),
+        rt_with_default.check_rules(&[unused_replace], &[]),
         Err(Error::InvalidRule(_))
     ));
 
-    // 10. check_rules vs check_rules_with_calendars when runtime has no default
+    // 10. check_rules without and with account calendars when runtime has no default
     let inherited_rule = rule(
         "inherited-rule",
         d(2027, 2, 1),
@@ -1036,61 +996,27 @@ fn validation_lifecycle_stages_build_open_rules_and_tampered_evaluated() {
                 "1",
                 "account.start_date",
             )
-            .with_adjustment(BusinessDayAdjustment::NextWorkingDay),
+            .with_adjustment(BusinessDayCalculation::NextBusinessDay),
             evaluated: Some(
                 Schedule::new(d(2027, 1, 1), EndType::NoEnd, Frequency::Monthly, 1)
-                    .with_adjustment(BusinessDayAdjustment::NextWorkingDay),
+                    .with_adjustment(BusinessDayCalculation::NextBusinessDay),
             ),
         }),
     );
     assert!(matches!(
-        rt_no_default.check_rules(std::slice::from_ref(&inherited_rule)),
+        rt_no_default.check_rules(std::slice::from_ref(&inherited_rule), &[]),
         Err(Error::InvalidRule(_))
     ));
     assert!(
         rt_no_default
-            .check_rules_with_calendars(&[inherited_rule], &["US".to_string()])
+            .check_rules(&[inherited_rule], &["US".to_string()])
             .is_ok()
     );
-
-    // 11. Tampered RuleBody::Schedule.evaluated.calendar_names -> error on check_rules and load_state (M7)
-    let mut bad_eval = Schedule::new(d(2027, 2, 1), EndType::NoEnd, Frequency::Monthly, 1)
-        .with_adjustment(BusinessDayAdjustment::NextWorkingDay)
-        .with_calendar("GHOST");
-    bad_eval.calendar_names = vec!["GHOST".into()];
-    let tampered_rule = rule(
-        "tampered-eval-cal",
-        d(2027, 2, 1),
-        None,
-        RuleAction::Replace(RuleBody::Schedule {
-            definition: ScheduleType::new(
-                "monthly",
-                Frequency::Monthly,
-                EndType::NoEnd,
-                "1",
-                "account.start_date",
-            )
-            .with_adjustment(BusinessDayAdjustment::NextWorkingDay)
-            .with_calendar("US"),
-            evaluated: Some(bad_eval),
-        }),
-    );
-    assert!(matches!(
-        rt_with_default
-            .check_rules_with_calendars(std::slice::from_ref(&tampered_rule), &["US".to_string()]),
-        Err(Error::InvalidRule(_))
-    ));
-    let mut tampered_state = rt_with_default.save_state(&live_acc).unwrap();
-    tampered_state.rules.push(tampered_rule);
-    assert!(matches!(
-        rt_with_default.load_state(tampered_state),
-        Err(Error::InvalidRule(_))
-    ));
 }
 
 #[test]
 fn c4_opening_occurrence_shifting_before_start_date_is_rejected() {
-    // Account opens Sat 2026-01-31; opening schedule starts account.start_date with PreviousWorkingDay -> Fri 2026-01-30 < start_date
+    // Account opens Sat 2026-01-31; opening schedule starts account.start_date with PreviousBusinessDay -> Fri 2026-01-30 < start_date
     let mut p_open = AccountType::new("c4-open");
     p_open.add_position_type("balance");
     p_open
@@ -1105,8 +1031,8 @@ fn c4_opening_occurrence_shifting_before_start_date_is_rejected() {
             "account.start_date",
         )
         .with_end_date("account.start_date")
-        .with_adjustment(BusinessDayAdjustment::PreviousWorkingDay)
-        .with_calendar("US"),
+        .with_adjustment(BusinessDayCalculation::PreviousBusinessDay)
+        .with_calendars(["US"]),
     );
     p_open.add_scheduled_transaction("bonus", "opening", Timing::StartOfDay, "bonus", "100");
     let rt_open = AccountTypeRuntime::builder(p_open)
@@ -1130,11 +1056,11 @@ fn c4_opening_occurrence_shifting_before_start_date_is_rejected() {
         Frequency::Monthly,
         "1",
         EndType::EndDate,
-        BusinessDayAdjustment::PreviousWorkingDay,
+        BusinessDayCalculation::PreviousBusinessDay,
     );
     let rt_loan = AccountTypeRuntime::builder(p_loan)
         .calendar(cal_us())
-        .default_calendar("US")
+        .default_calendars(["US"])
         .build()
         .unwrap();
     assert!(matches!(
@@ -1147,7 +1073,7 @@ fn c4_opening_occurrence_shifting_before_start_date_is_rejected() {
         Err(Error::InvalidParams(_))
     ));
 
-    // Positive check: occurrence starting Sun 2026-01-25 (before Mon 2026-01-26 opening) with NextWorkingDay
+    // Positive check: occurrence starting Sun 2026-01-25 (before Mon 2026-01-26 opening) with NextBusinessDay
     // shifts forward onto Mon 2026-01-26 and posts cleanly on opening!
     let mut p_before = AccountType::new("c4-forward-into-open");
     p_before.add_position_type("balance");
@@ -1164,8 +1090,8 @@ fn c4_opening_occurrence_shifting_before_start_date_is_rejected() {
             "account.sched_start",
         )
         .with_repeats("1")
-        .with_adjustment(BusinessDayAdjustment::NextWorkingDay)
-        .with_calendar("US"),
+        .with_adjustment(BusinessDayCalculation::NextBusinessDay)
+        .with_calendars(["US"]),
     );
     p_before.add_scheduled_transaction("bonus", "opening", Timing::StartOfDay, "bonus", "100");
     let rt_before = AccountTypeRuntime::builder(p_before)
@@ -1194,7 +1120,7 @@ fn m15_is_schedule_due_matches_segments_replacements_suppressions_adds_and_joint
             "1",
             "account.anchor",
         )
-        .with_adjustment(BusinessDayAdjustment::NextWorkingDay),
+        .with_adjustment(BusinessDayCalculation::NextBusinessDay),
     );
     p.add_scheduled_transaction("fee", "base", Timing::EndOfDay, "fee", "5");
 
@@ -1209,7 +1135,7 @@ fn m15_is_schedule_due_matches_segments_replacements_suppressions_adds_and_joint
     dated_anchor.insert(d(2027, 1, 1), d(2027, 1, 30)); // Sat Jan 30 -> Mon Feb 1
     dated_anchor.insert(d(2027, 6, 1), d(2027, 7, 1)); // Thu Jul 1 (CA holiday) -> Fri Jul 2
 
-    // Replace "base" effective 2027-08-01..2027-09-01 with PreviousWorkingDay on 29th (Sun Aug 29 -> Fri Aug 27)
+    // Replace "base" effective 2027-08-01..2027-09-01 with PreviousBusinessDay on 29th (Sun Aug 29 -> Fri Aug 27)
     let rep = rule(
         "rep-prev",
         d(2027, 8, 1),
@@ -1222,7 +1148,7 @@ fn m15_is_schedule_due_matches_segments_replacements_suppressions_adds_and_joint
                 "1",
                 "date(2027, 8, 29)",
             )
-            .with_adjustment(BusinessDayAdjustment::PreviousWorkingDay),
+            .with_adjustment(BusinessDayCalculation::PreviousBusinessDay),
             evaluated: None,
         }),
     );
@@ -1246,8 +1172,8 @@ fn m15_is_schedule_due_matches_segments_replacements_suppressions_adds_and_joint
                 "1",
                 "date(2027, 6, 4)",
             )
-            .with_adjustment(BusinessDayAdjustment::NextWorkingDay)
-            .with_calendar("US"),
+            .with_adjustment(BusinessDayCalculation::NextBusinessDay)
+            .with_calendars(["US"]),
             evaluated: None,
         }),
     );
@@ -1343,11 +1269,11 @@ fn c5_c6_collapsed_weekend_maturity_loan_solves_for_sod_and_eod() {
             Frequency::Daily,
             "1",
             EndType::EndDate,
-            BusinessDayAdjustment::NextWorkingDay,
+            BusinessDayCalculation::NextBusinessDay,
         );
         let rt = AccountTypeRuntime::builder(p)
             .calendar(cal_us())
-            .default_calendar("US")
+            .default_calendars(["US"])
             .build()
             .unwrap();
 
@@ -1382,11 +1308,11 @@ fn c5_c6_collapsed_weekend_maturity_loan_solves_for_sod_and_eod() {
         Frequency::Daily,
         "1",
         EndType::EndDate,
-        BusinessDayAdjustment::NextWorkingDay,
+        BusinessDayCalculation::NextBusinessDay,
     );
     let rt_eod = AccountTypeRuntime::builder(p_eod)
         .calendar(cal_us())
-        .default_calendar("US")
+        .default_calendars(["US"])
         .build()
         .unwrap();
     let mut acc_eod = rt_eod
@@ -1414,11 +1340,11 @@ fn c5_payment_cutoff_counterexamples_do_not_overextend() {
         Frequency::Monthly,
         "1",
         EndType::EndDate,
-        BusinessDayAdjustment::NextWorkingDay,
+        BusinessDayCalculation::NextBusinessDay,
     );
     let rt_early = AccountTypeRuntime::builder(p_early)
         .calendar(cal_us())
-        .default_calendar("US")
+        .default_calendars(["US"])
         .build()
         .unwrap();
     let acc_early = rt_early
@@ -1436,7 +1362,7 @@ fn c5_payment_cutoff_counterexamples_do_not_overextend() {
 
     // 2. Excluded shifted final Monday instalment -> cutoff stays maturity (2026-01-31)
     let mut supplied = Schedule::new(d(2026, 1, 15), EndType::EndDate, Frequency::Daily, 16)
-        .with_adjustment(BusinessDayAdjustment::NextWorkingDay);
+        .with_adjustment(BusinessDayCalculation::NextBusinessDay);
     supplied.end_date = Some(d(2026, 1, 31));
     supplied.exclude_dates.push(d(2026, 2, 2)); // exclude shifted Mon Feb 2
     // Also add an unrelated include months later -> must NOT independently extend cutoff
@@ -1462,11 +1388,11 @@ fn c5_payment_cutoff_counterexamples_do_not_overextend() {
         Frequency::Daily,
         "1",
         EndType::EndDate,
-        BusinessDayAdjustment::NextWorkingDayThisMonthOrPrevious,
+        BusinessDayCalculation::NextBusinessDayThisMonthOrPrevious,
     );
     let rt_mod = AccountTypeRuntime::builder(p_mod)
         .calendar(cal_us())
-        .default_calendar("US")
+        .default_calendars(["US"])
         .build()
         .unwrap();
     let acc_mod = rt_mod
@@ -1492,12 +1418,12 @@ fn c5_payment_cutoff_counterexamples_do_not_overextend() {
         Frequency::Daily,
         "1",
         EndType::EndDate,
-        BusinessDayAdjustment::NextWorkingDay,
+        BusinessDayCalculation::NextBusinessDay,
     );
     let rt_rep = AccountTypeRuntime::builder(p_rep)
         .calendar(cal_us())
         .calendar(cal_mon_hol)
-        .default_calendar("US")
+        .default_calendars(["US"])
         .build()
         .unwrap();
     let rep_mon = rule(
@@ -1513,8 +1439,8 @@ fn c5_payment_cutoff_counterexamples_do_not_overextend() {
                 "date(2027, 1, 30)",
             )
             .with_end_date("account.maturity")
-            .with_adjustment(BusinessDayAdjustment::NextWorkingDay)
-            .with_calendar("MON_HOL"),
+            .with_adjustment(BusinessDayCalculation::NextBusinessDay)
+            .with_calendars(["MON_HOL"]),
             evaluated: None,
         }),
     );
@@ -1549,11 +1475,11 @@ fn c6_calculate_payment_from_boundaries_fix_unfix_bounded_trial_and_all_fixed_to
         Frequency::Daily,
         "15",
         EndType::EndDate,
-        BusinessDayAdjustment::NextWorkingDay,
+        BusinessDayCalculation::NextBusinessDay,
     );
     let rt = AccountTypeRuntime::builder(p)
         .calendar(cal_us())
-        .default_calendar("US")
+        .default_calendars(["US"])
         .build()
         .unwrap();
 
@@ -1635,11 +1561,11 @@ fn c6_calculate_payment_from_boundaries_fix_unfix_bounded_trial_and_all_fixed_to
         Frequency::Daily,
         "15",
         EndType::NoEnd,
-        BusinessDayAdjustment::NextWorkingDay,
+        BusinessDayCalculation::NextBusinessDay,
     );
     let rt_no_end = AccountTypeRuntime::builder(p_no_end)
         .calendar(cal_us())
-        .default_calendar("US")
+        .default_calendars(["US"])
         .build()
         .unwrap();
     let mut acc_no_end = rt_no_end
@@ -1669,11 +1595,11 @@ fn c7_apply_changes_forecast_suppressing_shifted_monday_checks_unpaid_vs_paid_of
         Frequency::Daily,
         "16",
         EndType::EndDate,
-        BusinessDayAdjustment::NextWorkingDay,
+        BusinessDayCalculation::NextBusinessDay,
     );
     let rt = AccountTypeRuntime::builder(p)
         .calendar(cal_us())
-        .default_calendar("US")
+        .default_calendars(["US"])
         .build()
         .unwrap();
 
@@ -1738,16 +1664,16 @@ fn c8_adjusted_maturity_past_50_year_horizon_returns_error_without_panicking() {
         Frequency::Daily,
         "1",
         EndType::EndDate,
-        BusinessDayAdjustment::NextWorkingDay,
+        BusinessDayCalculation::NextBusinessDay,
     );
     let rt = AccountTypeRuntime::builder(p)
         .calendar(cal_us())
-        .default_calendar("US")
+        .default_calendars(["US"])
         .build()
         .unwrap();
 
     // Start Sun 2025-01-19 -> 50-year horizon is Sat 2075-01-19.
-    // Contractual maturity Sat 2075-01-19 shifts under NextWorkingDay to Mon 2075-01-21 (> horizon).
+    // Contractual maturity Sat 2075-01-19 shifts under NextBusinessDay to Mon 2075-01-21 (> horizon).
     let err = rt
         .open(
             OpenParams::new(d(2025, 1, 19))
@@ -1794,11 +1720,11 @@ fn c11_reopening_forecast_under_changed_calendar_rejects_with_account_mismatch()
         Frequency::Daily,
         "1",
         EndType::EndDate,
-        BusinessDayAdjustment::NextWorkingDay,
+        BusinessDayCalculation::NextBusinessDay,
     );
     let rt1 = AccountTypeRuntime::builder(p.clone())
         .calendar(cal_us())
-        .default_calendar("US")
+        .default_calendars(["US"])
         .build()
         .unwrap();
     let mut acc = rt1
@@ -1818,7 +1744,7 @@ fn c11_reopening_forecast_under_changed_calendar_rejects_with_account_mismatch()
     us_v2.add("Special Closure", d(2027, 2, 1));
     let rt2 = AccountTypeRuntime::builder(p)
         .calendar(us_v2)
-        .default_calendar("US")
+        .default_calendars(["US"])
         .build()
         .unwrap();
 
@@ -1845,7 +1771,7 @@ fn c9_no_rule_accounts_share_plan_but_settle_independently_on_canada_day() {
             "date(2027, 7, 1)",
         )
         .with_repeats("1")
-        .with_adjustment(BusinessDayAdjustment::NextWorkingDay),
+        .with_adjustment(BusinessDayCalculation::NextBusinessDay),
     );
     p.add_scheduled_transaction("fee", "monthly", Timing::EndOfDay, "fee", "5");
 
@@ -1857,7 +1783,7 @@ fn c9_no_rule_accounts_share_plan_but_settle_independently_on_canada_day() {
 
     // Forecast accounts: US vs US+CA
     let mut fc_us = rt
-        .open(OpenParams::new(d(2027, 6, 30)).with_calendar("US"))
+        .open(OpenParams::new(d(2027, 6, 30)).with_calendars(["US"]))
         .unwrap();
     let mut fc_us_ca = rt
         .open(OpenParams::new(d(2027, 6, 30)).with_calendars(["US", "CA"]))
@@ -1871,7 +1797,7 @@ fn c9_no_rule_accounts_share_plan_but_settle_independently_on_canada_day() {
 
     // Live accounts: US vs US+CA
     let mut live_us = rt
-        .open_live(OpenParams::new(d(2027, 6, 30)).with_calendar("US"))
+        .open_live(OpenParams::new(d(2027, 6, 30)).with_calendars(["US"]))
         .unwrap();
     let mut live_us_ca = rt
         .open_live(OpenParams::new(d(2027, 6, 30)).with_calendars(["US", "CA"]))
@@ -1904,8 +1830,8 @@ fn m5_suppression_boundaries_apply_on_adjusted_posting_date() {
             "date(2027, 1, 30)",
         )
         .with_repeats("1")
-        .with_adjustment(BusinessDayAdjustment::NextWorkingDay)
-        .with_calendar("US"),
+        .with_adjustment(BusinessDayCalculation::NextBusinessDay)
+        .with_calendars(["US"]),
     );
     p.add_scheduled_transaction("fee", "weekend_fee", Timing::EndOfDay, "fee", "5");
 
@@ -1965,7 +1891,7 @@ fn calendar_selection_preserves_shape_and_unadjusted_state_omits_calendar_fields
     );
 
     let mut p_dated_adj = p_dated.clone();
-    p_dated_adj.schedule_types[0].business_day_adjustment = BusinessDayAdjustment::NextWorkingDay;
+    p_dated_adj.schedule_types[0].business_day_adjustment = BusinessDayCalculation::NextBusinessDay;
     p_dated_adj.schedule_types[0].calendar_names = vec!["US".into(), "CA".into()];
     assert_eq!(p_dated_adj.shape_hash(), p_dated.shape_hash());
 
@@ -1986,7 +1912,7 @@ fn calendar_selection_preserves_shape_and_unadjusted_state_omits_calendar_fields
 #[test]
 fn c10_m9_m10_pending_equivalence_cross_runtime_mismatch_frozen_replay_and_revisions() {
     // --- Part A: Pending vs advance equivalence under US+CA joint calendar + back-valuation ---
-    let mut p_joint = adjusted_fee_product(BusinessDayAdjustment::NextWorkingDay, &[]);
+    let mut p_joint = adjusted_fee_product(BusinessDayCalculation::NextBusinessDay, &[]);
     // Add daily accrual and monthly schedule anchored on Jan 30 (-> Feb 1), Jul 1 (CA hol -> Jul 2), Jul 4 (US Jul 5 -> Jul 6)
     p_joint.add_position_type("accrued");
     p_joint
@@ -2143,8 +2069,8 @@ fn c10_m9_m10_pending_equivalence_cross_runtime_mismatch_frozen_replay_and_revis
             "14",
             "date(2027, 1, 16)",
         )
-        .with_adjustment(BusinessDayAdjustment::NextWorkingDay)
-        .with_calendar("US_2027_V1"),
+        .with_adjustment(BusinessDayCalculation::NextBusinessDay)
+        .with_calendars(["US_2027_V1"]),
     );
     p_rev.add_scheduled_transaction("fee", "biweekly", Timing::StartOfDay, "fee", "5");
     p_rev.add_scheduled_transaction("bonus", "biweekly", Timing::EndOfDay, "bonus", "2");
@@ -2186,8 +2112,8 @@ fn c10_m9_m10_pending_equivalence_cross_runtime_mismatch_frozen_replay_and_revis
                 "14",
                 "date(2027, 1, 16)",
             )
-            .with_adjustment(BusinessDayAdjustment::NextWorkingDay)
-            .with_calendar("US_2027_V2"),
+            .with_adjustment(BusinessDayCalculation::NextBusinessDay)
+            .with_calendars(["US_2027_V2"]),
             evaluated: None,
         }),
     );
@@ -2236,8 +2162,8 @@ fn c10_m9_m10_pending_equivalence_cross_runtime_mismatch_frozen_replay_and_revis
                 "14",
                 "date(2027, 1, 16)",
             )
-            .with_adjustment(BusinessDayAdjustment::NextWorkingDay)
-            .with_calendar("US_2027_V3"),
+            .with_adjustment(BusinessDayCalculation::NextBusinessDay)
+            .with_calendars(["US_2027_V3"]),
             evaluated: None,
         }),
     );
@@ -2275,7 +2201,7 @@ fn custom_calendar_calculator_evaluates_directly_without_full_domain_scan() {
         calls: calls.clone(),
         closed_weekday: jiff::civil::Weekday::Wednesday,
     });
-    let p = adjusted_fee_product(BusinessDayAdjustment::NextWorkingDay, &["CUSTOM"]);
+    let p = adjusted_fee_product(BusinessDayCalculation::NextBusinessDay, &["CUSTOM"]);
     let rt = AccountTypeRuntime::builder(p)
         .calendar_calculator("CUSTOM", calc)
         .build()
@@ -2300,7 +2226,7 @@ fn custom_calendar_calculator_evaluates_directly_without_full_domain_scan() {
 #[test]
 fn pre_start_anchored_instalment_exclude_dates_and_start_date_rule_recheck() {
     // 1. Pre-start-anchored instalment whose first occurrence >= start_date (Sat 2026-01-31)
-    // shifts backward with PreviousWorkingDay to Fri 2026-01-30 < start_date:
+    // shifts backward with PreviousBusinessDay to Fri 2026-01-30 < start_date:
     // - without exclude_dates: Err(InvalidParams)
     // - with exclude_dates containing Fri 2026-01-30: Ok (kills account.rs:536)
     let p_inst = adjusted_loan_product(
@@ -2309,18 +2235,18 @@ fn pre_start_anchored_instalment_exclude_dates_and_start_date_rule_recheck() {
         Frequency::Monthly,
         "1",
         EndType::EndDate,
-        BusinessDayAdjustment::PreviousWorkingDay,
+        BusinessDayCalculation::PreviousBusinessDay,
     );
     let mut p_inst = p_inst;
     p_inst.add_date_type("first_due");
     let rt_inst = AccountTypeRuntime::builder(p_inst)
         .calendar(cal_us())
-        .default_calendar("US")
+        .default_calendars(["US"])
         .build()
         .unwrap();
 
     // Opening Mon 2026-02-02? No: open Sat 2026-01-31, schedule anchored 2025-12-31 (monthly):
-    // first nominal >= 2026-01-31 is 2026-01-31 (Sat) -> PreviousWorkingDay = 2026-01-30 < 2026-01-31!
+    // first nominal >= 2026-01-31 is 2026-01-31 (Sat) -> PreviousBusinessDay = 2026-01-30 < 2026-01-31!
     assert!(matches!(
         rt_inst.open(
             OpenParams::new(d(2026, 1, 31))
@@ -2333,7 +2259,7 @@ fn pre_start_anchored_instalment_exclude_dates_and_start_date_rule_recheck() {
     ));
 
     let mut overridden = Schedule::new(d(2025, 12, 31), EndType::EndDate, Frequency::Monthly, 1)
-        .with_adjustment(BusinessDayAdjustment::PreviousWorkingDay);
+        .with_adjustment(BusinessDayCalculation::PreviousBusinessDay);
     overridden.end_date = Some(d(2026, 6, 30));
     overridden.exclude_dates.push(d(2026, 1, 30));
     let ok_acc = rt_inst
@@ -2361,8 +2287,8 @@ fn pre_start_anchored_instalment_exclude_dates_and_start_date_rule_recheck() {
             "1",
             "account.fee_start",
         )
-        .with_adjustment(BusinessDayAdjustment::PreviousWorkingDay)
-        .with_calendar("US"),
+        .with_adjustment(BusinessDayCalculation::PreviousBusinessDay)
+        .with_calendars(["US"]),
     );
     p_rule.add_scheduled_transaction("fee", "fees", Timing::StartOfDay, "fee", "10");
     let rt_rule = AccountTypeRuntime::builder(p_rule)
@@ -2409,7 +2335,7 @@ fn runtime_calendar_lookup_effective_names_and_is_schedule_due_boundaries() {
             "1",
             "account.start_date",
         )
-        .with_adjustment(BusinessDayAdjustment::NextWorkingDay)
+        .with_adjustment(BusinessDayCalculation::NextBusinessDay)
         .with_calendars(["US", "CA"]),
     );
     p.add_schedule_type(
@@ -2420,7 +2346,7 @@ fn runtime_calendar_lookup_effective_names_and_is_schedule_due_boundaries() {
             "1",
             "account.start_date",
         )
-        .with_adjustment(BusinessDayAdjustment::NextWorkingDay),
+        .with_adjustment(BusinessDayCalculation::NextBusinessDay),
     );
     p.add_scheduled_transaction("f1", "plain", Timing::StartOfDay, "fee", "1");
 
@@ -2430,7 +2356,7 @@ fn runtime_calendar_lookup_effective_names_and_is_schedule_due_boundaries() {
         .calendar(cal_us())
         .calendar(cal_ca())
         .calendar(cal_target)
-        .default_calendar("TARGET")
+        .default_calendars(["TARGET"])
         .build()
         .unwrap();
 
@@ -2440,7 +2366,7 @@ fn runtime_calendar_lookup_effective_names_and_is_schedule_due_boundaries() {
 
     let acc_default = rt.open(OpenParams::new(d(2027, 7, 2))).unwrap();
     let acc_us = rt
-        .open(OpenParams::new(d(2027, 7, 2)).with_calendar("US"))
+        .open(OpenParams::new(d(2027, 7, 2)).with_calendars(["US"]))
         .unwrap();
 
     assert_eq!(
@@ -2483,7 +2409,7 @@ fn runtime_calendar_lookup_effective_names_and_is_schedule_due_boundaries() {
 #[test]
 fn find_rule_binding_and_name_validation_detect_mismatch_across_versions() {
     // Reject empty OpenParams calendar and whitespace custom calendar name.
-    let p_min = adjusted_fee_product(BusinessDayAdjustment::NextWorkingDay, &["US"]);
+    let p_min = adjusted_fee_product(BusinessDayCalculation::NextBusinessDay, &["US"]);
     let calls = Arc::new(AtomicUsize::new(0));
     assert!(matches!(
         AccountTypeRuntime::builder(p_min.clone())
@@ -2502,33 +2428,9 @@ fn find_rule_binding_and_name_validation_detect_mismatch_across_versions() {
         .build()
         .unwrap();
     assert!(matches!(
-        rt_check.open(OpenParams::new(d(2027, 1, 4)).with_calendar("")),
+        rt_check.open(OpenParams::new(d(2027, 1, 4)).with_calendars([""])),
         Err(Error::InvalidParams(_))
     ));
-    // Tampering serialized schedule.calendar_names on load/reopen must fail restore_plan validation,
-    // even when the schedule uses NoAdjustment so bind_base_schedules does not bind a calendar.
-    let mut tampered_sched: serde_json::Value =
-        serde_json::to_value(rt_check.open(OpenParams::new(d(2027, 1, 4))).unwrap()).unwrap();
-    tampered_sched["schedules"][0]["calendar_names"] = serde_json::json!(["UNREGISTERED"]);
-    assert!(matches!(
-        rt_check.reopen(serde_json::from_value(tampered_sched).unwrap()),
-        Err(Error::InvalidParams(_))
-    ));
-    let rt_plain = AccountTypeRuntime::builder(adjusted_fee_product(
-        BusinessDayAdjustment::NoAdjustment,
-        &[],
-    ))
-    .calendar(cal_us())
-    .build()
-    .unwrap();
-    let mut tampered_plain: serde_json::Value =
-        serde_json::to_value(rt_plain.open(OpenParams::new(d(2027, 1, 4))).unwrap()).unwrap();
-    tampered_plain["schedules"][0]["calendar_names"] = serde_json::json!(["UNREGISTERED"]);
-    assert!(matches!(
-        rt_plain.reopen(serde_json::from_value(tampered_plain).unwrap()),
-        Err(Error::InvalidParams(_))
-    ));
-
     // Account with two Add schedule rules ("fee_a", "fee_b"), two versions of "fee_b",
     // plus two Replace schedule rules with distinct IDs.
     let mut p = AccountType::new("rule-binding-versions");
@@ -2542,8 +2444,8 @@ fn find_rule_binding_and_name_validation_detect_mismatch_across_versions() {
             "1",
             "account.start_date",
         )
-        .with_adjustment(BusinessDayAdjustment::NextWorkingDay)
-        .with_calendar("US"),
+        .with_adjustment(BusinessDayCalculation::NextBusinessDay)
+        .with_calendars(["US"]),
     );
     p.add_scheduled_transaction("f_base", "base_s", Timing::StartOfDay, "fee", "1");
 
@@ -2583,8 +2485,8 @@ fn find_rule_binding_and_name_validation_detect_mismatch_across_versions() {
                 "1",
                 "date(2027, 2, 1)",
             )
-            .with_adjustment(BusinessDayAdjustment::NextWorkingDay)
-            .with_calendar("IL"),
+            .with_adjustment(BusinessDayCalculation::NextBusinessDay)
+            .with_calendars(["IL"]),
             evaluated: None,
         }),
     );
@@ -2600,8 +2502,8 @@ fn find_rule_binding_and_name_validation_detect_mismatch_across_versions() {
                 "1",
                 "date(2027, 2, 1)",
             )
-            .with_adjustment(BusinessDayAdjustment::NextWorkingDay)
-            .with_calendar("US"),
+            .with_adjustment(BusinessDayCalculation::NextBusinessDay)
+            .with_calendars(["US"]),
             evaluated: None,
         }),
     );
@@ -2617,8 +2519,8 @@ fn find_rule_binding_and_name_validation_detect_mismatch_across_versions() {
                 "1",
                 "date(2027, 4, 1)",
             )
-            .with_adjustment(BusinessDayAdjustment::NextWorkingDay)
-            .with_calendar("CA"),
+            .with_adjustment(BusinessDayCalculation::NextBusinessDay)
+            .with_calendars(["CA"]),
             evaluated: None,
         }),
     );
@@ -2634,8 +2536,8 @@ fn find_rule_binding_and_name_validation_detect_mismatch_across_versions() {
                 "1",
                 "date(2027, 6, 1)",
             )
-            .with_adjustment(BusinessDayAdjustment::NextWorkingDay)
-            .with_calendar("JP"),
+            .with_adjustment(BusinessDayCalculation::NextBusinessDay)
+            .with_calendars(["JP"]),
             evaluated: None,
         }),
     );
@@ -2651,8 +2553,8 @@ fn find_rule_binding_and_name_validation_detect_mismatch_across_versions() {
                 "1",
                 "account.start_date",
             )
-            .with_adjustment(BusinessDayAdjustment::NextWorkingDay)
-            .with_calendar("US"),
+            .with_adjustment(BusinessDayCalculation::NextBusinessDay)
+            .with_calendars(["US"]),
             evaluated: None,
         }),
     );
@@ -2668,8 +2570,8 @@ fn find_rule_binding_and_name_validation_detect_mismatch_across_versions() {
                 "1",
                 "account.start_date",
             )
-            .with_adjustment(BusinessDayAdjustment::NextWorkingDay)
-            .with_calendar("GB"),
+            .with_adjustment(BusinessDayCalculation::NextBusinessDay)
+            .with_calendars(["GB"]),
             evaluated: None,
         }),
     );
@@ -2685,8 +2587,8 @@ fn find_rule_binding_and_name_validation_detect_mismatch_across_versions() {
                 "1",
                 "account.start_date",
             )
-            .with_adjustment(BusinessDayAdjustment::NextWorkingDay)
-            .with_calendar("DE"),
+            .with_adjustment(BusinessDayCalculation::NextBusinessDay)
+            .with_calendars(["DE"]),
             evaluated: None,
         }),
     );
@@ -2747,11 +2649,11 @@ fn solver_adjusted_last_payment_clearing_boundaries() {
         Frequency::Monthly,
         "1",
         EndType::EndDate,
-        BusinessDayAdjustment::NextWorkingDay,
+        BusinessDayCalculation::NextBusinessDay,
     );
     let rt = AccountTypeRuntime::builder(p)
         .calendar(cal_us())
-        .default_calendar("US")
+        .default_calendars(["US"])
         .build()
         .unwrap();
 

@@ -1,6 +1,6 @@
 //! Product configuration types, rate tables, transaction data and product validation.
 use crate::error::Error;
-use business_calendar::BusinessDayCalculation;
+use business_calendar::{BusinessDayCalculation, EndType, Frequency};
 use jiff::civil::Date;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
@@ -30,73 +30,11 @@ pub enum Timing {
     EndOfDay,
 }
 
-/// The unit of a schedule's interval.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[non_exhaustive]
-pub enum Frequency {
-    /// Every `interval` days.
-    Daily,
-    /// Every `interval` months, clamped to the month end.
-    Monthly,
-    /// The last day of every `interval` months, from the first month end on or after the start.
-    MonthEnd,
-}
-
 /// A position or transaction type index as stored in a transaction. Products are checked to have
 /// at most `u16::MAX` of each, so the index always fits.
 #[inline]
-pub(crate) fn type_index(i: usize) -> u16 {
+pub fn type_index(i: usize) -> u16 {
     u16::try_from(i).unwrap_or(u16::MAX)
-}
-
-/// How a schedule ends.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[non_exhaustive]
-pub enum EndType {
-    /// Runs to the forecast horizon ([`HORIZON_YEARS`](crate::HORIZON_YEARS)).
-    NoEnd,
-    /// Runs to an end date (inclusive).
-    EndDate,
-    /// Runs for a number of repeats.
-    EndRepeats,
-}
-
-/// How schedule dates falling on non-business days move.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
-#[non_exhaustive]
-pub enum BusinessDayAdjustment {
-    /// Keep the date.
-    #[default]
-    NoAdjustment,
-    /// Move to the next business day.
-    NextWorkingDay,
-    /// Move to the previous business day.
-    PreviousWorkingDay,
-    /// Move to the closest business day (ties go to the next business day).
-    ClosestWorkingDay,
-    /// Move to the next business day if in the same year and month, otherwise the previous business day.
-    NextWorkingDayThisMonthOrPrevious,
-}
-
-impl BusinessDayAdjustment {
-    /// Whether this adjustment requires a calendar binding.
-    pub const fn requires_calendar(self) -> bool {
-        !matches!(self, Self::NoAdjustment)
-    }
-}
-
-impl From<BusinessDayAdjustment> for BusinessDayCalculation {
-    fn from(value: BusinessDayAdjustment) -> Self {
-        match value {
-            BusinessDayAdjustment::NoAdjustment => Self::AnyDay,
-            BusinessDayAdjustment::NextWorkingDay => Self::NextBusinessDay,
-            BusinessDayAdjustment::PreviousWorkingDay => Self::PreviousBusinessDay,
-            BusinessDayAdjustment::ClosestWorkingDay => Self::ClosestBusinessDayOrNext,
-            BusinessDayAdjustment::NextWorkingDayThisMonthOrPrevious => {
-                Self::NextBusinessDayThisMonthOrPrevious
-            }
-        }
-    }
 }
 
 /// One band of a tiered rate table: `rate` applies to amounts in `from..=to`.
@@ -111,7 +49,7 @@ pub struct RateTier {
 }
 
 /// A value-dated, tiered rate table, available to expressions as `accountType.<name>`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RateType {
     /// Name used in expressions.
     pub name: String,
@@ -121,8 +59,9 @@ pub struct RateType {
 
 impl RateType {
     /// An empty rate table.
+    #[must_use]
     pub fn new(name: &str) -> Self {
-        RateType {
+        Self {
             name: name.into(),
             tiers: BTreeMap::new(),
         }
@@ -140,6 +79,7 @@ impl RateType {
     }
 
     /// Highest `to` among the tiers keyed exactly on `value_date` (0 if none).
+    #[must_use]
     pub fn get_max_to_amount(&self, value_date: Date) -> Decimal {
         self.tiers
             .get(&value_date)
@@ -161,6 +101,10 @@ impl RateType {
     }
 
     /// The rate for `amount` on `value_date`; zero for negative amounts below every tier.
+    ///
+    /// # Errors
+    ///
+    /// The rate table has no tiers on `value_date`.
     pub fn get_rate(&self, value_date: Date, amount: Decimal) -> Result<Decimal, Error> {
         match self
             .tiers_at(value_date)?
@@ -209,16 +153,22 @@ impl RateType {
     }
 
     /// Monthly tiered fee for `users`, spread over the days of the month.
+    ///
+    /// # Errors
+    ///
+    /// As [`get_fee`](Self::get_fee).
     pub fn get_daily_fee(&self, users: Decimal, value_date: Date) -> Result<Decimal, Error> {
         let monthly = self.get_fee(value_date, Decimal::ZERO, users)?;
         Ok(monthly / Decimal::from(value_date.days_in_month()))
     }
 }
 
-/// A named boolean rule with a rejection reason: a transaction type's validation (checked before
-/// the posting, with `transaction.amount` and `value_date`) or a product constraint (checked on
-/// the account after an external posting and its triggers).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// A named boolean rule with a rejection reason.
+///
+/// It is a transaction type's validation (checked before the posting, with `transaction.amount`
+/// and `value_date`) or a product constraint (checked on the account after an external posting
+/// and its triggers).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rule {
     /// Reported as the rule that failed.
     pub name: String,
@@ -229,7 +179,7 @@ pub struct Rule {
 }
 
 /// A kind of transaction and the positions it moves.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TransactionType {
     /// Name used by schedules, triggers and external transactions.
     pub name: String,
@@ -251,20 +201,21 @@ pub struct TransactionType {
 
 impl TransactionType {
     /// A transaction type with no position rules or validations yet.
+    #[must_use]
     pub fn new(name: &str, maximum_precision: bool) -> Self {
-        TransactionType {
+        Self {
             name: name.into(),
             maximum_precision,
             ..Default::default()
         }
     }
     /// Mark the type frozen.
-    pub fn frozen(&mut self) -> &mut Self {
+    pub const fn frozen(&mut self) -> &mut Self {
         self.frozen = true;
         self
     }
     /// Mark the type internal.
-    pub fn internal(&mut self) -> &mut Self {
+    pub const fn internal(&mut self) -> &mut Self {
         self.internal = true;
         self
     }
@@ -305,7 +256,7 @@ pub struct ScheduleType {
     pub end_type: EndType,
     /// Business-day adjustment convention.
     #[serde(default)]
-    pub business_day_adjustment: BusinessDayAdjustment,
+    pub business_day_adjustment: BusinessDayCalculation,
     /// Calendar names used when adjusting dates. Empty inherits account or runtime default.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub calendar_names: Vec<String>,
@@ -321,11 +272,11 @@ pub struct ScheduleType {
 
 impl Default for ScheduleType {
     fn default() -> Self {
-        ScheduleType {
+        Self {
             name: String::new(),
             frequency: Frequency::Daily,
             end_type: EndType::NoEnd,
-            business_day_adjustment: BusinessDayAdjustment::NoAdjustment,
+            business_day_adjustment: BusinessDayCalculation::AnyDay,
             calendar_names: Vec::new(),
             interval_expression: String::new(),
             start_date_expression: String::new(),
@@ -337,6 +288,7 @@ impl Default for ScheduleType {
 
 impl ScheduleType {
     /// A schedule with interval and start-date expressions.
+    #[must_use]
     pub fn new(
         name: &str,
         frequency: Frequency,
@@ -344,11 +296,11 @@ impl ScheduleType {
         interval: &str,
         start: &str,
     ) -> Self {
-        ScheduleType {
+        Self {
             name: name.into(),
             frequency,
             end_type,
-            business_day_adjustment: BusinessDayAdjustment::NoAdjustment,
+            business_day_adjustment: BusinessDayCalculation::AnyDay,
             calendar_names: Vec::new(),
             interval_expression: interval.into(),
             start_date_expression: start.into(),
@@ -357,16 +309,13 @@ impl ScheduleType {
         }
     }
     /// Set the business-day adjustment convention.
-    pub fn with_adjustment(mut self, adjustment: BusinessDayAdjustment) -> Self {
+    #[must_use]
+    pub const fn with_adjustment(mut self, adjustment: BusinessDayCalculation) -> Self {
         self.business_day_adjustment = adjustment;
         self
     }
-    /// Select a single calendar for business-day adjustment (replaces any prior selection).
-    pub fn with_calendar(mut self, name: impl Into<String>) -> Self {
-        self.calendar_names = vec![name.into()];
-        self
-    }
     /// Select calendars for joint business-day adjustment (replaces any prior selection).
+    #[must_use]
     pub fn with_calendars<I, S>(mut self, names: I) -> Self
     where
         I: IntoIterator<Item = S>,
@@ -376,11 +325,13 @@ impl ScheduleType {
         self
     }
     /// Set the end-date expression.
+    #[must_use]
     pub fn with_end_date(mut self, expression: &str) -> Self {
         self.end_date_expression = Some(expression.into());
         self
     }
     /// Set the number-of-repeats expression.
+    #[must_use]
     pub fn with_repeats(mut self, expression: &str) -> Self {
         self.number_of_repeats_expression = Some(expression.into());
         self
@@ -418,7 +369,7 @@ pub struct TriggeredTransaction {
 
 /// A calculated instalment (loan or mortgage payment), solved by
 /// [`AccountTypeRuntime::calculate_payment`](crate::AccountTypeRuntime::calculate_payment).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InstalmentType {
     /// When in the day it is posted.
     pub timing: Timing,
@@ -435,7 +386,7 @@ pub struct InstalmentType {
 /// A product configuration: pure data, serialisable with serde (e.g. JSON).
 ///
 /// Turn it into an [`AccountTypeRuntime`](crate::AccountTypeRuntime) to open and forecast accounts.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AccountType {
     /// Product name.
     pub name: String,
@@ -471,14 +422,14 @@ pub struct AccountType {
     pub constraints: Vec<Rule>,
 }
 
-pub(crate) fn index_of(names: &[String], name: &str, what: &str) -> Result<usize, Error> {
+pub fn index_of(names: &[String], name: &str, what: &str) -> Result<usize, Error> {
     names
         .iter()
         .position(|n| n == name)
         .ok_or_else(|| Error::InvalidParams(format!("unknown {what} '{name}'")))
 }
 
-pub(crate) fn product_index_of(names: &[String], name: &str, what: &str) -> Result<usize, Error> {
+pub fn product_index_of(names: &[String], name: &str, what: &str) -> Result<usize, Error> {
     names
         .iter()
         .position(|n| n == name)
@@ -488,8 +439,9 @@ pub(crate) fn product_index_of(names: &[String], name: &str, what: &str) -> Resu
 /// Builder methods.
 impl AccountType {
     /// An empty product.
+    #[must_use]
     pub fn new(name: &str) -> Self {
-        AccountType {
+        Self {
             name: name.into(),
             ..Default::default()
         }
@@ -577,6 +529,7 @@ impl AccountType {
     }
 
     /// Every expression string in the product (compiled up front by a backend).
+    #[must_use]
     pub fn expressions(&self) -> Vec<&str> {
         let mut v: Vec<&str> = Vec::new();
         for s in &self.schedule_types {
@@ -602,6 +555,7 @@ impl AccountType {
         v
     }
     /// The name of the transaction type at `index`, e.g. of a posted [`Transaction`].
+    #[must_use]
     pub fn transaction_type_name(&self, index: u16) -> Option<&str> {
         self.transaction_types
             .get(usize::from(index))
@@ -674,7 +628,7 @@ pub struct ExternalTransaction {
 // ---- product validation ---------------------------------------------------------
 
 /// Require unique names within each kind of product item and check index limits.
-pub(crate) fn check_names(p: &AccountType) -> Result<(), Error> {
+pub fn check_names(p: &AccountType) -> Result<(), Error> {
     fn unique<'a>(kind: &str, names: impl Iterator<Item = &'a str>) -> Result<(), Error> {
         let mut seen = std::collections::HashSet::new();
         for name in names {
@@ -735,7 +689,7 @@ pub(crate) fn check_names(p: &AccountType) -> Result<(), Error> {
 }
 
 /// Reject triggered transactions that would trigger themselves, directly or through others.
-pub(crate) fn check_trigger_cycles(p: &AccountType) -> Result<(), Error> {
+pub fn check_trigger_cycles(p: &AccountType) -> Result<(), Error> {
     fn visit<'a>(p: &'a AccountType, t: &'a str, path: &mut Vec<&'a str>) -> Result<(), Error> {
         if let Some(i) = path.iter().position(|x| *x == t) {
             let mut cycle = path[i..].to_vec();
@@ -761,7 +715,7 @@ pub(crate) fn check_trigger_cycles(p: &AccountType) -> Result<(), Error> {
 /// Frozen and internal types: a type can't be both; a frozen type is scheduled at most once (a
 /// re-run re-posts the stored postings of a day once per scheduled entry); a frozen type triggers
 /// and is triggered only by frozen types; an internal type triggers only internal types.
-pub(crate) fn check_kinds(p: &AccountType) -> Result<(), Error> {
+pub fn check_kinds(p: &AccountType) -> Result<(), Error> {
     for t in &p.transaction_types {
         if t.frozen && t.internal {
             return Err(Error::InvalidProduct(format!(

@@ -54,40 +54,43 @@ fn assert_runs_live(
 ) {
     let mut f = rt.open(params.clone()).unwrap();
     let mut live = rt.open_live(params).unwrap();
-    assert_eq!(rt.instalments_live(&live), rt.instalments(&f));
+    assert_eq!(rt.instalments(&live), rt.instalments(&f));
     for &(date, amount) in fixes {
         rt.fix_instalment(&mut f, date, amount).unwrap();
-        rt.fix_instalment_live(&mut live, date, amount).unwrap();
+        rt.fix_instalment(&mut live, date, amount).unwrap();
     }
     let (expected, solved) = match solve_from {
         Some(from) => (
             rt.calculate_payment_from(&mut f, from, true).unwrap(),
-            rt.calculate_payment_from_live(&mut live, from, true)
-                .unwrap(),
+            rt.calculate_payment_from(&mut live, from, true).unwrap(),
         ),
         None => (
             rt.calculate_payment(&mut f, true).unwrap(),
-            rt.calculate_payment_live(&mut live, true).unwrap(),
+            rt.calculate_payment(&mut live, true).unwrap(),
         ),
     };
     assert_eq!(solved, expected);
-    assert_eq!(rt.instalments_live(&live), rt.instalments(&f));
+    assert_eq!(rt.instalments(&live), rt.instalments(&f));
     let cutoff = rt.payment_cutoff(&f).unwrap().unwrap();
-    assert_eq!(rt.payment_cutoff_live(&live).unwrap(), Some(cutoff));
+    assert_eq!(rt.payment_cutoff(&live).unwrap(), Some(cutoff));
 
     rt.advance(&mut live, advance_to).unwrap();
     rt.forecast(&mut f, advance_to).unwrap();
     assert_eq!(live.positions(), f.positions());
 
     let after = cutoff.tomorrow().unwrap();
-    let projected = rt.forecast_live(&live, after).unwrap();
+    let projected = {
+        let mut p = rt.projection(&live).unwrap();
+        rt.forecast(&mut p, after).unwrap();
+        p
+    };
     assert_eq!(live.open_day(), advance_to);
     rt.forecast(&mut f, after).unwrap();
     assert_eq!(projected.positions(), f.positions());
 
     rt.take_postings(&mut live).unwrap();
     let mut loaded = round_trip_live(rt, &live);
-    assert_eq!(rt.instalments_live(&loaded), rt.instalments(&f));
+    assert_eq!(rt.instalments(&loaded), rt.instalments(&f));
     rt.advance(&mut loaded, after).unwrap();
     assert_eq!(loaded.positions(), f.positions());
 }
@@ -151,7 +154,7 @@ fn product_01_everyday_checking_account() {
             "1",
             "account.start_date",
         )
-        .with_adjustment(BusinessDayAdjustment::PreviousWorkingDay),
+        .with_adjustment(BusinessDayCalculation::PreviousBusinessDay),
     );
     p.add_scheduled_transaction(
         "accrual",
@@ -177,7 +180,7 @@ fn product_01_everyday_checking_account() {
 
     let rt = AccountTypeRuntime::builder(p)
         .calendar(us)
-        .default_calendar("US")
+        .default_calendars(["US"])
         .build()
         .unwrap();
     let mut acc = rt.open_live(OpenParams::new(d(2027, 1, 1))).unwrap();
@@ -356,7 +359,7 @@ fn product_02_tiered_high_yield_savings_with_wht() {
             "1",
             "account.start_date",
         )
-        .with_adjustment(BusinessDayAdjustment::NextWorkingDayThisMonthOrPrevious),
+        .with_adjustment(BusinessDayCalculation::NextBusinessDayThisMonthOrPrevious),
     );
     p.add_scheduled_transaction(
         "accrual",
@@ -387,7 +390,7 @@ fn product_02_tiered_high_yield_savings_with_wht() {
                     "tax_rate",
                     PropertyValue::dated([(d(2027, 1, 1), dec!(0.20))]),
                 )
-                .with_calendar("GB"),
+                .with_calendars(["GB"]),
         )
         .unwrap();
     assert!(
@@ -521,8 +524,8 @@ fn product_03_term_deposit_cd_penalty_and_rollover() {
             "account.maturity",
         )
         .with_end_date("account.maturity")
-        .with_adjustment(BusinessDayAdjustment::NextWorkingDay)
-        .with_calendar("US"),
+        .with_adjustment(BusinessDayCalculation::NextBusinessDay)
+        .with_calendars(["US"]),
     );
 
     p.add_scheduled_transaction(
@@ -677,8 +680,8 @@ fn product_04_bonus_goal_saver_conditional_bonus() {
             "1",
             "account.start_date",
         )
-        .with_adjustment(BusinessDayAdjustment::PreviousWorkingDay)
-        .with_calendar("CA"),
+        .with_adjustment(BusinessDayCalculation::PreviousBusinessDay)
+        .with_calendars(["CA"]),
     );
 
     p.add_trigger_transaction("flag_wd", "withdrawal", "mark_withdrawal", "1");
@@ -819,11 +822,11 @@ fn product_05_30yr_fixed_rate_mortgage() {
         .iter_mut()
         .find(|s| s.name == "redemption")
         .unwrap()
-        .business_day_adjustment = BusinessDayAdjustment::NextWorkingDay;
+        .business_day_adjustment = BusinessDayCalculation::NextBusinessDay;
 
     let rt = AccountTypeRuntime::builder(product)
         .calendar(us)
-        .default_calendar("US")
+        .default_calendars(["US"])
         .build()
         .unwrap();
 
@@ -922,7 +925,7 @@ fn product_06_adjustable_rate_tracker_mortgage() {
         .find(|s| s.name == "redemption")
         .unwrap();
     red.frequency = Frequency::MonthEnd;
-    red.business_day_adjustment = BusinessDayAdjustment::NextWorkingDayThisMonthOrPrevious;
+    red.business_day_adjustment = BusinessDayCalculation::NextBusinessDayThisMonthOrPrevious;
     product
         .scheduled_transactions
         .iter_mut()
@@ -942,7 +945,7 @@ fn product_06_adjustable_rate_tracker_mortgage() {
                 .with_property("payment", dec!(0))
                 .with_property("margin", PropertyValue::dated([(d(2025, 1, 31), dec!(0))]))
                 .with_date("end_date", d(2055, 1, 31))
-                .with_calendar("GB"),
+                .with_calendars(["GB"]),
         )
         .unwrap();
     let initial = rt.calculate_payment(&mut acc, false).unwrap().payment;
@@ -1014,7 +1017,7 @@ fn product_06_adjustable_rate_tracker_mortgage() {
             .with_property("payment", dec!(0))
             .with_property("margin", PropertyValue::dated([(d(2025, 1, 31), dec!(0))]))
             .with_date("end_date", d(2055, 1, 31))
-            .with_calendar("GB"),
+            .with_calendars(["GB"]),
         &[],
         None,
         d(2027, 6, 1),
@@ -1079,8 +1082,8 @@ fn product_07_io_then_amortising_mortgage() {
             "account.start_date + months(1)",
         )
         .with_end_date("account.io_end")
-        .with_adjustment(BusinessDayAdjustment::NextWorkingDay)
-        .with_calendar("CA"),
+        .with_adjustment(BusinessDayCalculation::NextBusinessDay)
+        .with_calendars(["CA"]),
     );
     p.add_schedule_type(
         ScheduleType::new(
@@ -1091,8 +1094,8 @@ fn product_07_io_then_amortising_mortgage() {
             "account.io_end + months(1)",
         )
         .with_end_date("account.end_date")
-        .with_adjustment(BusinessDayAdjustment::NextWorkingDay)
-        .with_calendar("CA"),
+        .with_adjustment(BusinessDayCalculation::NextBusinessDay)
+        .with_calendars(["CA"]),
     );
     p.add_schedule_type(
         ScheduleType::new(
@@ -1103,8 +1106,8 @@ fn product_07_io_then_amortising_mortgage() {
             "account.start_date + months(1)",
         )
         .with_end_date("account.end_date")
-        .with_adjustment(BusinessDayAdjustment::NextWorkingDay)
-        .with_calendar("CA"),
+        .with_adjustment(BusinessDayCalculation::NextBusinessDay)
+        .with_calendars(["CA"]),
     );
 
     p.add_scheduled_transaction(
@@ -1229,7 +1232,7 @@ fn product_08_commercial_balloon_mortgage() {
         .find(|s| s.name == "redemption")
         .unwrap();
     red.frequency = Frequency::MonthEnd;
-    red.business_day_adjustment = BusinessDayAdjustment::NextWorkingDayThisMonthOrPrevious;
+    red.business_day_adjustment = BusinessDayCalculation::NextBusinessDayThisMonthOrPrevious;
 
     let rt = AccountTypeRuntime::builder(p)
         .calendar(us)
@@ -1341,7 +1344,7 @@ fn product_09_personal_instalment_loan_with_origination_and_holiday() {
             "account.start_date + months(1)",
         )
         .with_end_date("account.maturity")
-        .with_adjustment(BusinessDayAdjustment::NextWorkingDay),
+        .with_adjustment(BusinessDayCalculation::NextBusinessDay),
     );
 
     p.add_scheduled_transaction(
@@ -1375,7 +1378,7 @@ fn product_09_personal_instalment_loan_with_origination_and_holiday() {
 
     let rt = AccountTypeRuntime::builder(p)
         .calendar(us)
-        .default_calendar("US")
+        .default_calendars(["US"])
         .build()
         .unwrap();
     let mut acc = rt
@@ -1503,8 +1506,8 @@ fn product_10_auto_equipment_lease_with_residual() {
             "account.start_date + months(1)",
         )
         .with_end_date("account.maturity")
-        .with_adjustment(BusinessDayAdjustment::NextWorkingDayThisMonthOrPrevious)
-        .with_calendar("DE"),
+        .with_adjustment(BusinessDayCalculation::NextBusinessDayThisMonthOrPrevious)
+        .with_calendars(["DE"]),
     );
 
     p.add_scheduled_transaction(
@@ -1650,7 +1653,7 @@ fn product_11_deferred_interest_promo_financing() {
             "account.promo_end",
         )
         .with_end_date("account.promo_end")
-        .with_adjustment(BusinessDayAdjustment::NextWorkingDay),
+        .with_adjustment(BusinessDayCalculation::NextBusinessDay),
     );
     p.add_schedule_type(
         ScheduleType::new(
@@ -1661,7 +1664,7 @@ fn product_11_deferred_interest_promo_financing() {
             "account.start_date + months(1)",
         )
         .with_end_date("account.maturity")
-        .with_adjustment(BusinessDayAdjustment::NextWorkingDay),
+        .with_adjustment(BusinessDayCalculation::NextBusinessDay),
     );
 
     p.add_scheduled_transaction(
@@ -1709,7 +1712,7 @@ fn product_11_deferred_interest_promo_financing() {
 
     let rt = AccountTypeRuntime::builder(p)
         .calendar(us)
-        .default_calendar("US")
+        .default_calendars(["US"])
         .build()
         .unwrap();
     let promo_dates = [
@@ -1846,7 +1849,7 @@ fn product_12_student_loan_grace_and_capitalisation() {
             "account.repayment_start",
         )
         .with_end_date("account.repayment_start")
-        .with_adjustment(BusinessDayAdjustment::NextWorkingDay),
+        .with_adjustment(BusinessDayCalculation::NextBusinessDay),
     );
     p.add_schedule_type(
         ScheduleType::new(
@@ -1857,7 +1860,7 @@ fn product_12_student_loan_grace_and_capitalisation() {
             "account.repayment_start + months(1)",
         )
         .with_end_date("account.maturity")
-        .with_adjustment(BusinessDayAdjustment::NextWorkingDay),
+        .with_adjustment(BusinessDayCalculation::NextBusinessDay),
     );
 
     p.add_scheduled_transaction(
@@ -1898,7 +1901,7 @@ fn product_12_student_loan_grace_and_capitalisation() {
 
     let rt = AccountTypeRuntime::builder(p)
         .calendar(us)
-        .default_calendar("US")
+        .default_calendars(["US"])
         .build()
         .unwrap();
     let mut acc = rt
@@ -2020,8 +2023,8 @@ fn product_13_overdraft_facility_constraint_and_tiered_fee() {
             "1",
             "account.start_date",
         )
-        .with_adjustment(BusinessDayAdjustment::PreviousWorkingDay)
-        .with_calendar("GB"),
+        .with_adjustment(BusinessDayCalculation::PreviousBusinessDay)
+        .with_calendars(["GB"]),
     );
     p.add_scheduled_transaction(
         "od_accrual",
@@ -2288,7 +2291,7 @@ fn tsys_credit_card_product(max_back_value_days: u32) -> AccountType {
             "1",
             "account.start_date + months(1) + days(14)",
         )
-        .with_adjustment(BusinessDayAdjustment::NextWorkingDay),
+        .with_adjustment(BusinessDayCalculation::NextBusinessDay),
     );
 
     p.add_scheduled_transaction(
@@ -2369,7 +2372,7 @@ fn tsys_runtime(max_back_value_days: u32) -> AccountTypeRuntime {
     us.add("Presidents' Day", d(2027, 2, 15)); // Mon holiday -> Feb 15 due date shifts to Tue Feb 16
     AccountTypeRuntime::builder(tsys_credit_card_product(max_back_value_days))
         .calendar(us)
-        .default_calendar("US")
+        .default_calendars(["US"])
         .build()
         .unwrap()
 }
@@ -2774,7 +2777,7 @@ fn product_15_corporate_rcf_with_undrawn_commitment() {
             "3",
             "date(2027, 2, 28)",
         )
-        .with_adjustment(BusinessDayAdjustment::NextWorkingDayThisMonthOrPrevious),
+        .with_adjustment(BusinessDayCalculation::NextBusinessDayThisMonthOrPrevious),
     );
     p.add_scheduled_transaction(
         "drawn_int",
@@ -3013,7 +3016,7 @@ fn product_16_trade_finance_invoice_factoring() {
             "account.settlement_date",
         )
         .with_end_date("account.settlement_date")
-        .with_adjustment(BusinessDayAdjustment::NextWorkingDay)
+        .with_adjustment(BusinessDayCalculation::NextBusinessDay)
         .with_calendars(["US", "IL"]),
     );
     p.add_scheduled_transaction(
@@ -3162,7 +3165,7 @@ fn product_17_escrow_trust_holiday_calendar() {
                 "account.release_date",
             )
             .with_end_date("account.release_date")
-            .with_adjustment(BusinessDayAdjustment::NextWorkingDay)
+            .with_adjustment(BusinessDayCalculation::NextBusinessDay)
             .with_calendars(["US", "CA"]),
         );
 
@@ -3303,7 +3306,7 @@ fn product_18_fixed_coupon_treasury_bond() {
             "account.start_date + months(6)",
         )
         .with_end_date("account.maturity")
-        .with_adjustment(BusinessDayAdjustment::NextWorkingDayThisMonthOrPrevious),
+        .with_adjustment(BusinessDayCalculation::NextBusinessDayThisMonthOrPrevious),
     );
     p.add_schedule_type(
         ScheduleType::new(
@@ -3314,7 +3317,7 @@ fn product_18_fixed_coupon_treasury_bond() {
             "account.maturity",
         )
         .with_end_date("account.maturity")
-        .with_adjustment(BusinessDayAdjustment::NextWorkingDay),
+        .with_adjustment(BusinessDayCalculation::NextBusinessDay),
     );
 
     p.add_scheduled_transaction("issue", "issue", Timing::StartOfDay, "issue", "account.par");
@@ -3487,7 +3490,7 @@ fn product_19_brokerage_margin_account() {
             "1",
             "account.start_date",
         )
-        .with_adjustment(BusinessDayAdjustment::ClosestWorkingDay)
+        .with_adjustment(BusinessDayCalculation::ClosestBusinessDayOrNext)
         .with_calendars(["US", "JP"]),
     );
     p.add_scheduled_transaction(
@@ -3565,7 +3568,7 @@ fn product_19_brokerage_margin_account() {
                 .with_rule(rebate_tx),
         )
         .unwrap();
-    // ClosestWorkingDay on ["US", "JP"]: Sun Feb 28 -> Mon Mar 1; Mon Memorial Day May 31 -> Tue Jun 1; Sat Jul 31 -> Fri Jul 30.
+    // ClosestBusinessDayOrNext on ["US", "JP"]: Sun Feb 28 -> Mon Mar 1; Mon Memorial Day May 31 -> Tue Jun 1; Sat Jul 31 -> Fri Jul 30.
     assert!(
         !rt.is_schedule_due(&acc, "monthly_settle", d(2027, 2, 28))
             .unwrap()
@@ -3614,7 +3617,7 @@ fn product_19_brokerage_margin_account() {
     assert_eq!(adj.len(), 4);
     assert_eq!(rt.position(&acc, "accrued_custody_fee").unwrap(), dec!(160));
 
-    // Save/load state round-trip, settle Feb on Mon Mar 1 StartOfDay (ClosestWorkingDay), and verify leap-year Feb 2028 = exact $420.00.
+    // Save/load state round-trip, settle Feb on Mon Mar 1 StartOfDay (ClosestBusinessDayOrNext), and verify leap-year Feb 2028 = exact $420.00.
     let mut loaded = round_trip_live(&rt, &acc);
     rt.advance(&mut loaded, d(2027, 3, 2)).unwrap();
     assert_eq!(
@@ -3685,7 +3688,7 @@ fn product_20_treasury_target_balance_sweeping() {
             "1",
             "account.start_date",
         )
-        .with_adjustment(BusinessDayAdjustment::NextWorkingDay),
+        .with_adjustment(BusinessDayCalculation::NextBusinessDay),
     );
     p.add_scheduled_transaction(
         "sweep_excess",
@@ -3797,7 +3800,7 @@ fn product_20_treasury_target_balance_sweeping() {
     // 52,000 * 7.3% / 365 = 10.40 -> total accrued = 28.80.
     assert_eq!(rt.position(&loaded, "accrued").unwrap(), dec!(28.80));
 
-    // Across Sat Jan 16, Sun Jan 17, and Mon Jan 18 (US-only MLK Day), no sweep runs, while daily accrual (`NoAdjustment`)
+    // Across Sat Jan 16, Sun Jan 17, and Mon Jan 18 (US-only MLK Day), no sweep runs, while daily accrual (`AnyDay`)
     // continues earning $10.40/day; on Tue Jan 19 EOD the $10,000 deposit sweeps into reserve.
     rt.advance(&mut loaded, d(2027, 1, 16)).unwrap(); // 9 days (Jan 7..15) * 10.40 = 93.60 -> 122.40
     rt.post(&mut loaded, &ext("cash_in", dec!(10_000), d(2027, 1, 16)))

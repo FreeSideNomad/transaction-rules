@@ -1,5 +1,5 @@
 //! Tests for 0.3 API encapsulation, constructors/Default, non_exhaustive structs, and
-//! BusinessDayAdjustment rejection.
+//! BusinessDayCalculation rejection.
 use rust_decimal::Decimal;
 use rust_decimal_macros::dec;
 use transaction_rules::*;
@@ -102,7 +102,7 @@ fn non_exhaustive_return_types_and_config_defaults() {
     let _ = ScheduleType::default();
     assert_eq!(
         ScheduleType::default().business_day_adjustment,
-        BusinessDayAdjustment::NoAdjustment
+        BusinessDayCalculation::AnyDay
     );
 
     let rt = AccountTypeRuntime::new(simple_product()).unwrap();
@@ -167,10 +167,10 @@ fn std_calendar() -> Calendar {
 #[test]
 fn unresolved_business_day_adjustment_rejected_and_resolved_accepted_at_build() {
     for adj in [
-        BusinessDayAdjustment::NextWorkingDay,
-        BusinessDayAdjustment::PreviousWorkingDay,
-        BusinessDayAdjustment::ClosestWorkingDay,
-        BusinessDayAdjustment::NextWorkingDayThisMonthOrPrevious,
+        BusinessDayCalculation::NextBusinessDay,
+        BusinessDayCalculation::PreviousBusinessDay,
+        BusinessDayCalculation::ClosestBusinessDayOrNext,
+        BusinessDayCalculation::NextBusinessDayThisMonthOrPrevious,
     ] {
         let mut p = simple_product();
         p.schedule_types[0].business_day_adjustment = adj;
@@ -200,14 +200,13 @@ fn unresolved_business_day_adjustment_rejected_and_resolved_accepted_at_open_and
     let start = d(2027, 1, 4);
 
     for adj in [
-        BusinessDayAdjustment::NextWorkingDay,
-        BusinessDayAdjustment::PreviousWorkingDay,
-        BusinessDayAdjustment::ClosestWorkingDay,
-        BusinessDayAdjustment::NextWorkingDayThisMonthOrPrevious,
+        BusinessDayCalculation::NextBusinessDay,
+        BusinessDayCalculation::PreviousBusinessDay,
+        BusinessDayCalculation::ClosestBusinessDayOrNext,
+        BusinessDayCalculation::NextBusinessDayThisMonthOrPrevious,
     ] {
-        let bad_sched = Schedule::new(start, EndType::NoEnd, Frequency::Monthly, 1)
-            .with_adjustment(adj)
-            .with_calendar("MISSING");
+        let bad_sched =
+            Schedule::new(start, EndType::NoEnd, Frequency::Monthly, 1).with_adjustment(adj);
         let params = OpenParams::new(start)
             .with_property("fee", dec!(5))
             .with_schedule("monthly", bad_sched);
@@ -237,7 +236,7 @@ fn unresolved_business_day_adjustment_rejected_and_resolved_accepted_at_open_and
             "account.start_date",
         )
         .with_adjustment(adj)
-        .with_calendar("MISSING");
+        .with_calendars(["MISSING"]);
         let rule = AccountRule {
             id: "r1".into(),
             effective_from: start,
@@ -273,10 +272,10 @@ fn unresolved_business_day_adjustment_rejected_at_load_state_reopen_and_rules() 
     // Reject on load_state when a stored schedule requires a calendar that is absent.
     let base_state = rt.save_state(&acc).unwrap();
     for adj in [
-        BusinessDayAdjustment::NextWorkingDay,
-        BusinessDayAdjustment::PreviousWorkingDay,
-        BusinessDayAdjustment::ClosestWorkingDay,
-        BusinessDayAdjustment::NextWorkingDayThisMonthOrPrevious,
+        BusinessDayCalculation::NextBusinessDay,
+        BusinessDayCalculation::PreviousBusinessDay,
+        BusinessDayCalculation::ClosestBusinessDayOrNext,
+        BusinessDayCalculation::NextBusinessDayThisMonthOrPrevious,
     ] {
         let mut bad_state = base_state.clone();
         bad_state.schedules[0].adjustment = adj;
@@ -290,7 +289,7 @@ fn unresolved_business_day_adjustment_rejected_at_load_state_reopen_and_rules() 
         .open(OpenParams::new(start).with_property("fee", dec!(5)))
         .unwrap();
     let mut acc_json = serde_json::to_value(&forecast_acc).unwrap();
-    acc_json["schedules"][0]["adjustment"] = serde_json::json!("NextWorkingDay");
+    acc_json["schedules"][0]["adjustment"] = serde_json::json!("NextBusinessDay");
     let bad_acc: ForecastAccount = serde_json::from_value(acc_json).unwrap();
     let err = rt.reopen(bad_acc).unwrap_err();
     assert!(matches!(err, Error::InvalidParams(_)));
@@ -298,7 +297,7 @@ fn unresolved_business_day_adjustment_rejected_at_load_state_reopen_and_rules() 
 
     // Reject on reopen_live when a deserialised LiveAccount carries an unresolvable adjustment.
     let mut live_json = serde_json::to_value(&acc).unwrap();
-    live_json["schedules"][0]["adjustment"] = serde_json::json!("NextWorkingDay");
+    live_json["schedules"][0]["adjustment"] = serde_json::json!("NextBusinessDay");
     let bad_live: LiveAccount = serde_json::from_value(live_json).unwrap();
     let err = rt.reopen_live(bad_live).unwrap_err();
     assert!(matches!(err, Error::InvalidParams(_)));
@@ -312,7 +311,7 @@ fn unresolved_business_day_adjustment_rejected_at_load_state_reopen_and_rules() 
         "1",
         "account.start_date",
     )
-    .with_adjustment(BusinessDayAdjustment::PreviousWorkingDay);
+    .with_adjustment(BusinessDayCalculation::PreviousBusinessDay);
     let bad_rule = AccountRule {
         id: "sched-replace".into(),
         effective_from: d(2027, 2, 1),
@@ -329,14 +328,14 @@ fn unresolved_business_day_adjustment_rejected_at_load_state_reopen_and_rules() 
     assert!(matches!(err, Error::InvalidRule(_)));
     assert!(err.message().contains("sched-replace"));
     assert!(matches!(
-        rt.check_rules(&[bad_rule]),
+        rt.check_rules(&[bad_rule], &[]),
         Err(Error::InvalidRule(_))
     ));
 
     // Reject on load_state and check_rules when a stored rule's evaluated schedule has
     // a mismatched adjustment even if definition has NoAdjustment.
     let mut bad_eval = Schedule::new(d(2027, 2, 1), EndType::NoEnd, Frequency::Monthly, 1);
-    bad_eval.adjustment = BusinessDayAdjustment::ClosestWorkingDay;
+    bad_eval.adjustment = BusinessDayCalculation::ClosestBusinessDayOrNext;
     let tampered_rule = AccountRule {
         id: "sched-eval".into(),
         effective_from: d(2027, 2, 1),
@@ -354,7 +353,7 @@ fn unresolved_business_day_adjustment_rejected_at_load_state_reopen_and_rules() 
         }),
     };
     assert!(matches!(
-        rt.check_rules(std::slice::from_ref(&tampered_rule)),
+        rt.check_rules(std::slice::from_ref(&tampered_rule), &[]),
         Err(Error::InvalidRule(_))
     ));
     let mut tampered_state = base_state;

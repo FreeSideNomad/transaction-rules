@@ -217,7 +217,7 @@ fn monthly(start: Date) -> Schedule {
 fn monthly_schedules_clamp_to_month_end_without_drifting() {
     let s = monthly(d(2025, 1, 31));
     assert_eq!(
-        s.get_all_dates(d(2025, 5, 31)).unwrap(),
+        s.get_all_dates(d(2025, 5, 31), None).unwrap(),
         vec![
             d(2025, 1, 31),
             d(2025, 2, 28),
@@ -233,9 +233,9 @@ fn an_end_date_is_inclusive() {
     let mut s = monthly(d(2025, 1, 15));
     s.end_type = EndType::EndDate;
     s.end_date = Some(d(2025, 3, 15));
-    assert_eq!(s.get_all_dates(d(2030, 1, 1)).unwrap().len(), 3);
-    assert!(s.is_due(d(2025, 3, 15)).unwrap());
-    assert!(!s.is_due(d(2025, 4, 15)).unwrap());
+    assert_eq!(s.get_all_dates(d(2030, 1, 1), None).unwrap().len(), 3);
+    assert!(s.is_due(d(2025, 3, 15), None).unwrap());
+    assert!(!s.is_due(d(2025, 4, 15), None).unwrap());
 }
 
 #[test]
@@ -243,11 +243,11 @@ fn repeats_count_due_dates() {
     let mut s = Schedule::new(d(2025, 1, 1), EndType::EndRepeats, Frequency::Daily, 7);
     s.number_of_repeats = 3;
     assert_eq!(
-        s.get_all_dates(d(2030, 1, 1)).unwrap(),
+        s.get_all_dates(d(2030, 1, 1), None).unwrap(),
         vec![d(2025, 1, 1), d(2025, 1, 8), d(2025, 1, 15)]
     );
-    assert!(s.is_due(d(2025, 1, 15)).unwrap());
-    assert!(!s.is_due(d(2025, 1, 22)).unwrap());
+    assert!(s.is_due(d(2025, 1, 15), None).unwrap());
+    assert!(!s.is_due(d(2025, 1, 22), None).unwrap());
 }
 
 #[test]
@@ -256,7 +256,7 @@ fn include_and_exclude_dates() {
     s.include_dates = vec![d(2025, 1, 20), d(2025, 2, 10)];
     s.exclude_dates = vec![d(2025, 3, 10)];
     assert_eq!(
-        s.get_all_dates(d(2025, 4, 10)).unwrap(),
+        s.get_all_dates(d(2025, 4, 10), None).unwrap(),
         vec![
             d(2025, 1, 10),
             d(2025, 2, 10),
@@ -264,8 +264,8 @@ fn include_and_exclude_dates() {
             d(2025, 1, 20)
         ]
     );
-    assert!(s.is_due(d(2025, 1, 20)).unwrap());
-    assert!(!s.is_due(d(2025, 3, 10)).unwrap());
+    assert!(s.is_due(d(2025, 1, 20), None).unwrap());
+    assert!(!s.is_due(d(2025, 3, 10), None).unwrap());
 }
 
 #[test]
@@ -274,18 +274,18 @@ fn simple_daily_schedules_honour_include_and_exclude_dates() {
     s.end_date = Some(d(2025, 1, 20));
     s.include_dates = vec![d(2025, 1, 25)];
     s.exclude_dates = vec![d(2025, 1, 15)];
-    assert!(s.is_due(d(2025, 1, 14)).unwrap());
-    assert!(!s.is_due(d(2025, 1, 15)).unwrap(), "excluded");
-    assert!(s.is_due(d(2025, 1, 25)).unwrap(), "included");
-    assert!(!s.is_due(d(2025, 1, 21)).unwrap());
+    assert!(s.is_due(d(2025, 1, 14), None).unwrap());
+    assert!(!s.is_due(d(2025, 1, 15), None).unwrap(), "excluded");
+    assert!(s.is_due(d(2025, 1, 25), None).unwrap(), "included");
+    assert!(!s.is_due(d(2025, 1, 21), None).unwrap());
 }
 
 #[test]
 fn a_simple_daily_schedule_with_an_end_type_but_no_end_date_never_ends() {
     let s = Schedule::new(d(2025, 1, 10), EndType::EndDate, Frequency::Daily, 1);
     let weekly = Schedule::new(d(2025, 1, 10), EndType::EndDate, Frequency::Daily, 7);
-    assert!(s.is_due(d(2025, 6, 1)).unwrap());
-    assert!(weekly.is_due(d(2025, 1, 17)).unwrap());
+    assert!(s.is_due(d(2025, 6, 1), None).unwrap());
+    assert!(weekly.is_due(d(2025, 1, 17), None).unwrap());
 }
 
 #[test]
@@ -294,7 +294,7 @@ fn intervals_below_one_produce_only_the_start_date() {
         for frequency in [Frequency::Daily, Frequency::Monthly] {
             let s = Schedule::new(d(2025, 1, 10), EndType::NoEnd, frequency, interval);
             assert_eq!(
-                s.get_all_dates(d(2026, 1, 1)).unwrap(),
+                s.get_all_dates(d(2026, 1, 1), None).unwrap(),
                 vec![d(2025, 1, 10)]
             );
         }

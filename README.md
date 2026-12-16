@@ -45,10 +45,12 @@ credit, treasury bonds, escrow & brokerage margin).
 - **Exact arithmetic:** decimal throughout; every posting is rounded to the cent (banker's
   rounding) unless its transaction type keeps maximum precision.
 - **Tiered, value-dated rates, properties and account dates.**
-- **Native business-day adjustment & calendars (`business-calendar 0.1`):** re-exports `Calendar`,
-  `WeekendMask`, `BusinessDayCalculation`, `BusinessDayCalculator`,
-  `CalendarIndex`, `HolidayDate`, `CalendarError`, and `calendar_namespace`. Schedules support all
-  five `BusinessDayAdjustment` conventions — including `NextWorkingDayThisMonthOrPrevious` (Modified
+- **Schedules, business-day adjustment & calendars from
+  [business-calendar 0.2](https://crates.io/crates/business-calendar):** re-exports `Schedule`,
+  `Frequency`, `EndType`, `Occurrence`, `HORIZON_YEARS`, `Calendar`, `WeekendMask`,
+  `BusinessDayCalculation`, `BusinessDayCalculator`, `CalendarIndex`, `HolidayDate` and
+  `CalendarError`, and adds `calendar_namespace`. Schedules support all
+  five `BusinessDayCalculation` conventions — including `NextBusinessDayThisMonthOrPrevious` (Modified
   Following) — with single or joint calendars (e.g. `["US", "CA"]` or US + Israel via
   `WeekendMask::FRIDAY_SATURDAY`), configured via `RuntimeBuilder::calendar` /
   `default_calendars`, `ScheduleType::with_adjustment` / `.with_calendars`, and
@@ -66,8 +68,9 @@ credit, treasury bonds, escrow & brokerage margin).
   time (with validations and constraints that reject), advance one day-end at a time, back-value a
   posting within a window (frozen types keep closed periods closed; differences come back as
   adjustment postings), and store compact versioned state. Loans and mortgages run live too
-  (0.3.2): instalments post as they fall due, past ones are frozen, future ones are solved from
-  today's positions (`calculate_payment_live`), and `forecast_live` projects a copy from today.
+  (0.3.2, one API for both account types since 0.4): instalments post as they fall due, past ones are frozen, future ones are solved from
+  today's positions with the same `calculate_payment` as a forecast account, and `projection`
+  gives a forecast account that continues from today.
   See the [guide](GUIDE.md#live-accounts).
 - **Account rules (0.3):** attach effective-dated rules per account — add, replace or suppress
   schedules, scheduled transactions, triggers and rate tables (with `accountRate` for account-local
@@ -80,7 +83,7 @@ credit, treasury bonds, escrow & brokerage margin).
 ## Performance
 
 Solving the payment of a 30-year mortgage (500,000 at 5.25 %, daily accrual, monthly
-capitalisation; 15 full daily forecasts): **13 ms** on Apple Silicon
+capitalisation; 15 full daily forecasts): **15 ms** on Apple Silicon
 (`cargo run --release --example bench_mortgage`).
 
 ## Origin

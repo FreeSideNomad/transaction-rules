@@ -93,20 +93,24 @@
 //! [`Error::UntakenPostings`], [`Error::OutsideBackValueWindow`] and [`Error::Arithmetic`] without
 //! parsing strings.
 #![warn(missing_docs)]
-// Quality gates for library code (CI denies warnings). Complexity limits are in clippy.toml;
-// functions above them today carry an `#[expect]` with a reason, so the baseline can only shrink.
-// Test code may be long and branchy.
-#![warn(
-    clippy::cognitive_complexity,
-    clippy::too_many_lines,
-    clippy::cast_possible_truncation,
-    clippy::cast_possible_wrap,
-    clippy::cast_sign_loss,
-    clippy::needless_pass_by_value,
-    clippy::missing_panics_doc,
-    clippy::redundant_closure_for_method_calls
+// Quality gates for library code (CI denies warnings): clippy's whole `pedantic` and `nursery`
+// groups. Complexity limits are in clippy.toml; functions above them today carry an `#[expect]`
+// with a reason, so the baseline can only shrink. Test code may be long and branchy.
+#![warn(clippy::pedantic, clippy::nursery)]
+// Visibility convention: items inside private modules are `pub`, and the public API is exactly
+// what this file re-exports. Clippy's `redundant_pub_crate` enforces it; rustc's
+// `unreachable_pub` enforces the opposite convention (`pub(crate)`), so it is switched off.
+#![warn(clippy::redundant_pub_crate)]
+#![allow(unreachable_pub)]
+#![cfg_attr(
+    test,
+    allow(
+        clippy::cognitive_complexity,
+        clippy::too_many_lines,
+        clippy::suboptimal_flops,
+        clippy::many_single_char_names
+    )
 )]
-#![cfg_attr(test, allow(clippy::cognitive_complexity, clippy::too_many_lines))]
 
 #[doc = include_str!("../GUIDE.md")]
 pub mod guide {}
@@ -116,6 +120,7 @@ pub mod products {}
 
 mod account;
 mod calendars;
+mod dates;
 mod diff;
 mod error;
 mod expressions;
@@ -126,14 +131,13 @@ mod namespaces;
 mod plan;
 mod rules;
 mod runtime;
-mod schedule;
 mod solver;
 mod state;
 
 pub use account::{AccountCore, ForecastAccount, LiveAccount, OpenParams, PropertyValue};
 pub use business_calendar::{
     self, BusinessDayCalculation, BusinessDayCalculator, Calendar, CalendarError, CalendarIndex,
-    HolidayDate, WeekendMask,
+    EndType, Frequency, HORIZON_YEARS, HolidayDate, Occurrence, Schedule, WeekendMask, horizon,
 };
 pub use calendars::calendar_namespace;
 pub use diff::{TransactionDifference, valuation_difference};
@@ -142,9 +146,8 @@ pub use expressions::Expressions;
 pub use forecast::group_by_date;
 pub use live::{Pending, PostOutcome};
 pub use model::{
-    AccountType, BusinessDayAdjustment, EndType, ExternalTransaction, Frequency, InstalmentType,
-    Op, RateTier, RateType, Rule, ScheduleType, ScheduledTransaction, Timing, Transaction,
-    TransactionType, TriggeredTransaction,
+    AccountType, ExternalTransaction, InstalmentType, Op, RateTier, RateType, Rule, ScheduleType,
+    ScheduledTransaction, Timing, Transaction, TransactionType, TriggeredTransaction,
 };
 pub use namespaces::per_account;
 pub use plan::Period;
@@ -152,7 +155,6 @@ pub use rules::{
     AccountChange, AccountRule, DateValue, Resolved, RuleAction, RuleBody, RuleKind, Source,
 };
 pub use runtime::{AccountTypeRuntime, Applied, ChangeableAccount, RuntimeBuilder};
-pub use schedule::{HORIZON_YEARS, Schedule};
 pub use solver::Solved;
 pub use state::AccountState;
 

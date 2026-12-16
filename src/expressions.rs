@@ -42,7 +42,7 @@ impl Expressions {
             ids.insert(src.to_string(), programs.len());
             programs.push(p);
         }
-        Ok(Expressions {
+        Ok(Self {
             ids,
             programs,
             env,
@@ -50,7 +50,7 @@ impl Expressions {
         })
     }
 
-    pub(crate) fn environment(&self) -> &Environment<AccountCore> {
+    pub(crate) const fn environment(&self) -> &Environment<AccountCore> {
         &self.env
     }
 
@@ -60,6 +60,10 @@ impl Expressions {
     }
 
     /// Evaluate the product expression `id` against `account`.
+    ///
+    /// # Errors
+    ///
+    /// `id` is not a product expression; the expression fails.
     #[inline]
     pub fn eval(&self, id: usize, account: &AccountCore) -> Result<Value, Error> {
         let program = self
@@ -70,13 +74,15 @@ impl Expressions {
     }
 
     /// Evaluate an ad-hoc expression against the account's current frame (compiled once, cached).
-    pub fn evaluate(&self, src: &str, account: &AccountCore) -> Result<Value, Error> {
+    /// Public callers use [`AccountTypeRuntime::evaluate`](crate::AccountTypeRuntime::evaluate),
+    /// which checks the account and sets the frame.
+    pub(crate) fn evaluate(&self, src: &str, account: &AccountCore) -> Result<Value, Error> {
         Ok(self.adhoc.get_or_compile(src, &self.env)?.eval(account)?)
     }
 }
 
 /// Account-rule programs shared by every account on a runtime.
-pub(crate) struct AccountExpressions {
+pub struct AccountExpressions {
     env: Environment<AccountCore>,
     cache: ProgramCache<AccountCore>,
 }

@@ -9,31 +9,31 @@ notes for production ledgers and loan origination systems.
 
 | # | Product | Category | Mode | Key `0.3.0` Features |
 |---|---------|----------|------|----------------------|
-| 1 | [Everyday Interest-Bearing Checking Account](#1-everyday-interest-bearing-checking-account) | Retail & Term Deposits | `LiveAccount` | Tiered `maximum_precision` credit interest + monthly cap, waivable `frozen` monthly fee, `balance >= 0` constraint, `RuleAction::Add` capped standing order (`account:<name>`), `Suppress` waiver, `PreviousWorkingDay` on runtime default `"US"` |
-| 2 | [Tiered High-Yield Savings Account with Withholding Tax](#2-tiered-high-yield-savings-account-with-withholding-tax) | Retail & Term Deposits | `LiveAccount` | Tiered `get_fee` interest, `maximum_precision` accrual, frozen capitalisation & triggered tax via dated `account.tax_rate`, `post_back_valued`, `NextWorkingDayThisMonthOrPrevious` via `OpenParams::with_calendar("GB")` |
-| 3 | [Term Deposit / Certificate of Deposit (CD) with Early Withdrawal Penalty & Rollover](#3-term-deposit--certificate-of-deposit-cd-with-early-withdrawal-penalty--rollover) | Retail & Term Deposits | `LiveAccount` | Daily interest accrual, `account.maturity` dated date, triggered early-withdrawal penalty via `get_fee`, rollover via `AccountChange::Date`, `NextWorkingDay` maturity payout on `"US"` |
-| 4 | [Bonus / Goal Saver with Conditional Bonus Interest](#4-bonus--goal-saver-with-conditional-bonus-interest) | Retail & Term Deposits | `LiveAccount` | Internal monthly tracker, `per_account` extension, conditional bonus accrual, promotional `Replace` `Rate`, `PreviousWorkingDay` monthly payout on `"CA"` |
-| 5 | [30-Year Fixed-Rate Amortising Mortgage](#5-30-year-fixed-rate-amortising-mortgage) | Mortgages | `ForecastAccount` | `calculate_payment(..., true)`, `fix_instalment`, payment holiday `Suppress`, maturity extension `AccountChange::Date` auto re-solve, `NextWorkingDay` repayments on runtime default `"US"` + shifted `payment_cutoff` |
-| 6 | [Adjustable-Rate / Tracker Mortgage](#6-adjustable-rate--tracker-mortgage) | Mortgages | `ForecastAccount` | Base rate + value-dated `account.margin` property, mid-term rate reset via `AccountChange::Property` re-solving from reset date, `NextWorkingDayThisMonthOrPrevious` via `OpenParams::with_calendar("GB")` |
-| 7 | [Interest-Only-Then-Amortising Mortgage](#7-interest-only-then-amortising-mortgage) | Mortgages | `ForecastAccount` | Date-bounded IO interest payout, amortisation start after `io_end`, `calculate_payment_from` after IO expiry, `NextWorkingDay` billing & repayment on `"CA"` |
-| 8 | [Balloon / Residual-Value Commercial Mortgage](#8-balloon--residual-value-commercial-mortgage) | Mortgages | `ForecastAccount` | Fixed final balloon via `fix_instalment` on adjusted maturity, `calculate_payment` solving level amortising instalments around the balloon, `NextWorkingDayThisMonthOrPrevious` on joint `["US", "GB"]` via `OpenParams::with_calendars` |
-| 9 | [Personal Instalment Loan with Origination Fee & Payment Holiday](#9-personal-instalment-loan-with-origination-fee--payment-holiday) | Consumer Loans & Leases | `ForecastAccount` | Triggered origination fee added to principal, `Timing::EndOfDay` maturity instalments, 2-month payment holiday via `Suppress`, `NextWorkingDay` on runtime default `"US"` + shifted `payment_cutoff` |
-| 10 | [Auto / Equipment Finance Lease with Residual Buyout](#10-auto--equipment-finance-lease-with-residual-buyout) | Consumer Loans & Leases | `ForecastAccount` | Interest-bearing lease principal (`lease_rate`), fixed residual buyout via `fix_instalment`, level lease instalments + servicing fee, `NextWorkingDayThisMonthOrPrevious` on `"DE"` |
-| 11 | [Deferred-Interest Promotional Retail Financing](#11-deferred-interest-promotional-retail-financing) | Consumer Loans & Leases | `ForecastAccount` | Daily accrual into `deferred_interest`, waived when paid off by `account.promo_end`, capitalised if balance remains + `calculate_payment_from`, `NextWorkingDay` promo check & repayment on runtime default `"US"` |
-| 12 | [Student Loan with Grace Period & Capitalised In-School Interest](#12-student-loan-with-grace-period--capitalised-in-school-interest) | Consumer Loans & Leases | `ForecastAccount` | In-school accrual before `account.repayment_start`, grace-end capitalisation, amortisation to `account.maturity`, grace extension via `AccountChange::Date`, `NextWorkingDay` on runtime default `"US"` |
-| 13 | [Overdraft Facility with Credit Limit Constraint & Tiered Usage Fee](#13-overdraft-facility-with-credit-limit-constraint--tiered-usage-fee) | Credit Cards & Revolving Credit | `LiveAccount` | `balance >= -account.overdraft_limit`, debit interest on negative balance, tiered `get_fee`, temporary limit increase via `AccountChange::Property`, `PreviousWorkingDay` monthly settlement on `"GB"` |
-| 14 | [TSYS-Style Revolving Credit Card with Grace Period & Payment Waterfall](#14-tsys-style-revolving-credit-card-with-grace-period--payment-waterfall) | Credit Cards & Revolving Credit | `LiveAccount` | Separate `purchases`/`cash_advances`/`balance_transfers` plans, grace period vs immediate cash interest, 5-stage payment waterfall triggers, 0% BT `Replace` `Rate`, limit `AccountChange::Property`, late-fee `Suppress`, `NextWorkingDay` due date on `"US"` |
-| 15 | [Revolving Credit Facility (RCF) with Undrawn Commitment Fee](#15-revolving-credit-facility-rcf-with-undrawn-commitment-fee) | Credit Cards & Revolving Credit | `LiveAccount` | Drawn interest + undrawn commitment fee against `account.facility_limit`, negotiated `Replace` `Rate` + `Add` `Rate` (`accountRate.<name>`), quarterly billing with `NextWorkingDayThisMonthOrPrevious` via `OpenParams::with_calendars(["US", "GB"])` |
-| 16 | [Trade Finance / Invoice Factoring Advance](#16-trade-finance--invoice-factoring-advance) | Credit Cards & Revolving Credit | `LiveAccount` | `advance` & `reserve` positions, daily discount fee on funded advance, triggered factoring commission on drawdown, `NextWorkingDay` settlement on joint `["US", "IL"]` (`IL` using `WeekendMask::FRIDAY_SATURDAY` -> Mon–Thu business week) |
-| 17 | [Interest-Bearing Escrow / Trust Account with Joint Holiday Calendar](#17-interest-bearing-escrow--trust-account-with-joint-holiday-calendar) | Treasury Bonds, Escrow & Custody | `LiveAccount` | Daily escrow yield accrual + capitalisation, native `BusinessDayAdjustment::NextWorkingDay` on joint `["US", "CA"]` calendars + `calendar_namespace`, `frozen` custody fee |
-| 18 | [Fixed-Coupon Treasury Bond](#18-fixed-coupon-treasury-bond) | Treasury Bonds, Escrow & Custody | `LiveAccount` | Face-value position, unadjusted daily coupon accrual, Modified Following (`NextWorkingDayThisMonthOrPrevious`) coupons + `NextWorkingDay` redemption via `OpenParams::with_calendars(["US", "CA"])`, rollover via `AccountChange::Date` |
-| 19 | [Brokerage Margin Account with Tiered Margin Interest & Custody Fee](#19-brokerage-margin-account-with-tiered-margin-interest--custody-fee) | Treasury Bonds, Escrow & Custody | `LiveAccount` | `cash` & `margin_loan` positions, daily margin interest, `RuleAction::Add` `Rate` (`accountRate.<name>`), tiered daily custody fee via `get_daily_fee`, back-dated `apply_changes`, `ClosestWorkingDay` monthly settlement on joint `["US", "JP"]` |
-| 20 | [Treasury Target-Balance Sweeping Account](#20-treasury-target-balance-sweeping-account) | Treasury Bonds, Escrow & Custody | `LiveAccount` | `operating` & `sweep_reserve` positions, EOD excess sweep & shortfall pull-back with `min`/`max` on joint `["US", "DE"]` (`NextWorkingDay`) via `default_calendars`, unadjusted daily yield accrual (`NoAdjustment`), `accountRate` negotiated bonus tier |
+| 1 | [Everyday Interest-Bearing Checking Account](#1-everyday-interest-bearing-checking-account) | Retail & Term Deposits | `LiveAccount` | Tiered `maximum_precision` credit interest + monthly cap, waivable `frozen` monthly fee, `balance >= 0` constraint, `RuleAction::Add` capped standing order (`account:<name>`), `Suppress` waiver, `PreviousBusinessDay` on runtime default `"US"` |
+| 2 | [Tiered High-Yield Savings Account with Withholding Tax](#2-tiered-high-yield-savings-account-with-withholding-tax) | Retail & Term Deposits | `LiveAccount` | Tiered `get_fee` interest, `maximum_precision` accrual, frozen capitalisation & triggered tax via dated `account.tax_rate`, `post_back_valued`, `NextBusinessDayThisMonthOrPrevious` via `OpenParams::with_calendars(["GB"])` |
+| 3 | [Term Deposit / Certificate of Deposit (CD) with Early Withdrawal Penalty & Rollover](#3-term-deposit--certificate-of-deposit-cd-with-early-withdrawal-penalty--rollover) | Retail & Term Deposits | `LiveAccount` | Daily interest accrual, `account.maturity` dated date, triggered early-withdrawal penalty via `get_fee`, rollover via `AccountChange::Date`, `NextBusinessDay` maturity payout on `"US"` |
+| 4 | [Bonus / Goal Saver with Conditional Bonus Interest](#4-bonus--goal-saver-with-conditional-bonus-interest) | Retail & Term Deposits | `LiveAccount` | Internal monthly tracker, `per_account` extension, conditional bonus accrual, promotional `Replace` `Rate`, `PreviousBusinessDay` monthly payout on `"CA"` |
+| 5 | [30-Year Fixed-Rate Amortising Mortgage](#5-30-year-fixed-rate-amortising-mortgage) | Mortgages | `ForecastAccount` | `calculate_payment(..., true)`, `fix_instalment`, payment holiday `Suppress`, maturity extension `AccountChange::Date` auto re-solve, `NextBusinessDay` repayments on runtime default `"US"` + shifted `payment_cutoff` |
+| 6 | [Adjustable-Rate / Tracker Mortgage](#6-adjustable-rate--tracker-mortgage) | Mortgages | `ForecastAccount` | Base rate + value-dated `account.margin` property, mid-term rate reset via `AccountChange::Property` re-solving from reset date, `NextBusinessDayThisMonthOrPrevious` via `OpenParams::with_calendars(["GB"])` |
+| 7 | [Interest-Only-Then-Amortising Mortgage](#7-interest-only-then-amortising-mortgage) | Mortgages | `ForecastAccount` | Date-bounded IO interest payout, amortisation start after `io_end`, `calculate_payment_from` after IO expiry, `NextBusinessDay` billing & repayment on `"CA"` |
+| 8 | [Balloon / Residual-Value Commercial Mortgage](#8-balloon--residual-value-commercial-mortgage) | Mortgages | `ForecastAccount` | Fixed final balloon via `fix_instalment` on adjusted maturity, `calculate_payment` solving level amortising instalments around the balloon, `NextBusinessDayThisMonthOrPrevious` on joint `["US", "GB"]` via `OpenParams::with_calendars` |
+| 9 | [Personal Instalment Loan with Origination Fee & Payment Holiday](#9-personal-instalment-loan-with-origination-fee--payment-holiday) | Consumer Loans & Leases | `ForecastAccount` | Triggered origination fee added to principal, `Timing::EndOfDay` maturity instalments, 2-month payment holiday via `Suppress`, `NextBusinessDay` on runtime default `"US"` + shifted `payment_cutoff` |
+| 10 | [Auto / Equipment Finance Lease with Residual Buyout](#10-auto--equipment-finance-lease-with-residual-buyout) | Consumer Loans & Leases | `ForecastAccount` | Interest-bearing lease principal (`lease_rate`), fixed residual buyout via `fix_instalment`, level lease instalments + servicing fee, `NextBusinessDayThisMonthOrPrevious` on `"DE"` |
+| 11 | [Deferred-Interest Promotional Retail Financing](#11-deferred-interest-promotional-retail-financing) | Consumer Loans & Leases | `ForecastAccount` | Daily accrual into `deferred_interest`, waived when paid off by `account.promo_end`, capitalised if balance remains + `calculate_payment_from`, `NextBusinessDay` promo check & repayment on runtime default `"US"` |
+| 12 | [Student Loan with Grace Period & Capitalised In-School Interest](#12-student-loan-with-grace-period--capitalised-in-school-interest) | Consumer Loans & Leases | `ForecastAccount` | In-school accrual before `account.repayment_start`, grace-end capitalisation, amortisation to `account.maturity`, grace extension via `AccountChange::Date`, `NextBusinessDay` on runtime default `"US"` |
+| 13 | [Overdraft Facility with Credit Limit Constraint & Tiered Usage Fee](#13-overdraft-facility-with-credit-limit-constraint--tiered-usage-fee) | Credit Cards & Revolving Credit | `LiveAccount` | `balance >= -account.overdraft_limit`, debit interest on negative balance, tiered `get_fee`, temporary limit increase via `AccountChange::Property`, `PreviousBusinessDay` monthly settlement on `"GB"` |
+| 14 | [TSYS-Style Revolving Credit Card with Grace Period & Payment Waterfall](#14-tsys-style-revolving-credit-card-with-grace-period--payment-waterfall) | Credit Cards & Revolving Credit | `LiveAccount` | Separate `purchases`/`cash_advances`/`balance_transfers` plans, grace period vs immediate cash interest, 5-stage payment waterfall triggers, 0% BT `Replace` `Rate`, limit `AccountChange::Property`, late-fee `Suppress`, `NextBusinessDay` due date on `"US"` |
+| 15 | [Revolving Credit Facility (RCF) with Undrawn Commitment Fee](#15-revolving-credit-facility-rcf-with-undrawn-commitment-fee) | Credit Cards & Revolving Credit | `LiveAccount` | Drawn interest + undrawn commitment fee against `account.facility_limit`, negotiated `Replace` `Rate` + `Add` `Rate` (`accountRate.<name>`), quarterly billing with `NextBusinessDayThisMonthOrPrevious` via `OpenParams::with_calendars(["US", "GB"])` |
+| 16 | [Trade Finance / Invoice Factoring Advance](#16-trade-finance--invoice-factoring-advance) | Credit Cards & Revolving Credit | `LiveAccount` | `advance` & `reserve` positions, daily discount fee on funded advance, triggered factoring commission on drawdown, `NextBusinessDay` settlement on joint `["US", "IL"]` (`IL` using `WeekendMask::FRIDAY_SATURDAY` -> Mon–Thu business week) |
+| 17 | [Interest-Bearing Escrow / Trust Account with Joint Holiday Calendar](#17-interest-bearing-escrow--trust-account-with-joint-holiday-calendar) | Treasury Bonds, Escrow & Custody | `LiveAccount` | Daily escrow yield accrual + capitalisation, native `BusinessDayCalculation::NextBusinessDay` on joint `["US", "CA"]` calendars + `calendar_namespace`, `frozen` custody fee |
+| 18 | [Fixed-Coupon Treasury Bond](#18-fixed-coupon-treasury-bond) | Treasury Bonds, Escrow & Custody | `LiveAccount` | Face-value position, unadjusted daily coupon accrual, Modified Following (`NextBusinessDayThisMonthOrPrevious`) coupons + `NextBusinessDay` redemption via `OpenParams::with_calendars(["US", "CA"])`, rollover via `AccountChange::Date` |
+| 19 | [Brokerage Margin Account with Tiered Margin Interest & Custody Fee](#19-brokerage-margin-account-with-tiered-margin-interest--custody-fee) | Treasury Bonds, Escrow & Custody | `LiveAccount` | `cash` & `margin_loan` positions, daily margin interest, `RuleAction::Add` `Rate` (`accountRate.<name>`), tiered daily custody fee via `get_daily_fee`, back-dated `apply_changes`, `ClosestBusinessDayOrNext` monthly settlement on joint `["US", "JP"]` |
+| 20 | [Treasury Target-Balance Sweeping Account](#20-treasury-target-balance-sweeping-account) | Treasury Bonds, Escrow & Custody | `LiveAccount` | `operating` & `sweep_reserve` positions, EOD excess sweep & shortfall pull-back with `min`/`max` on joint `["US", "DE"]` (`NextBusinessDay`) via `default_calendars`, unadjusted daily yield accrual (`AnyDay`), `accountRate` negotiated bonus tier |
 
 The *Mode* column names the account type each example uses. Since `0.3.2` the instalment products
 (5–12) also run as a `LiveAccount`: `open_live` stores the instalment slots, `advance` posts them
-as they fall due, `calculate_payment_live` solves the slots after the open day from the live
-positions, and `forecast_live` projects a copy from today. The catalog tests run each of them both
+as they fall due, `calculate_payment` solves the slots after the open day from the live
+positions, and `projection` continues a copy from today. The catalog tests run each of them both
 ways and check that the live account matches the forecast.
 
 ---
@@ -43,7 +43,7 @@ ways and check that the live account matches the forecast.
 ### 1. Everyday Interest-Bearing Checking Account
 
 * **Business overview:** An everyday consumer checking account earning tiered daily credit interest
-  (`NoAdjustment`) capitalised on the last US business day of each month (`PreviousWorkingDay` on
+  (`AnyDay`) capitalised on the last US business day of each month (`PreviousBusinessDay` on
   runtime default `"US"`), with a non-negative balance constraint, a `frozen` monthly maintenance fee
   waivable via `Suppress`, and customer-configured standing orders capped at available funds.
 * **Model blueprint:**
@@ -52,7 +52,7 @@ ways and check that the live account matches the forecast.
   * **Transaction types:** `deposit` (`Credit balance`), `withdrawal` (`Debit balance`),
     `accrual` (`Credit accrued`, `maximum_precision`), `capitalise` (`Credit balance`, `Debit accrued`,
     `frozen`), `monthly_fee` (`Debit balance`, `frozen`), `standing_order_out` (`Debit balance`)
-  * **Schedules & Calendar:** `daily` (`NoAdjustment`), `month_end` (`PreviousWorkingDay` on runtime
+  * **Schedules & Calendar:** `daily` (`AnyDay`), `month_end` (`PreviousBusinessDay` on runtime
     default `"US"`)
   * **Constraints:** `covered`: `account.balance >= 0`
 
@@ -83,7 +83,7 @@ p.add_constraint("covered", "account.balance >= 0", "insufficient_funds");
 p.add_schedule_type(ScheduleType::new("daily", Frequency::Daily, EndType::NoEnd, "1", "account.start_date"));
 p.add_schedule_type(
     ScheduleType::new("month_end", Frequency::MonthEnd, EndType::NoEnd, "1", "account.start_date")
-        .with_adjustment(BusinessDayAdjustment::PreviousWorkingDay),
+        .with_adjustment(BusinessDayCalculation::PreviousBusinessDay),
 );
 p.add_scheduled_transaction(
     "accrual", "daily", Timing::EndOfDay, "accrual",
@@ -92,7 +92,7 @@ p.add_scheduled_transaction(
 p.add_scheduled_transaction("capitalise", "month_end", Timing::EndOfDay, "capitalise", "account.accrued");
 p.add_scheduled_transaction("monthly_fee", "month_end", Timing::EndOfDay, "monthly_fee", "5");
 
-let rt = AccountTypeRuntime::builder(p).calendar(us).default_calendar("US").build()?;
+let rt = AccountTypeRuntime::builder(p).calendar(us).default_calendars(["US"]).build()?;
 let mut acc = rt.open_live(OpenParams::new(d(2027, 1, 1)))?;
 // Sun Jan 31 -> Fri Jan 29; Sun Feb 28 -> Fri Feb 26; Mon Memorial Day May 31 -> Fri May 28:
 assert!(!rt.is_schedule_due(&acc, "month_end", d(2027, 1, 31))?);
@@ -153,16 +153,16 @@ assert_eq!(rt.position(&acc, "balance")?, dec!(1.28));
 * **Design & production notes:** Because scheduled transactions are not checked against product
   constraints, always cap debiting standing-order formulas with `min(amount, max(0, account.balance))`.
   Marking `monthly_fee` and `capitalise` as `frozen()` keeps closed month-end postings immutable
-  across later back-valued transactions, while `PreviousWorkingDay` on runtime default `"US"` pulls
+  across later back-valued transactions, while `PreviousBusinessDay` on runtime default `"US"` pulls
   weekend or holiday month-ends back to the preceding US business day.
 
 ---
 
 ### 2. Tiered High-Yield Savings Account with Withholding Tax
 
-* **Business overview:** A savings account accruing progressive tiered interest daily (`NoAdjustment`)
+* **Business overview:** A savings account accruing progressive tiered interest daily (`AnyDay`)
   at full decimal precision, capitalising interest on Modified Following business days
-  (`NextWorkingDayThisMonthOrPrevious` on `"GB"` via `OpenParams::with_calendar("GB")`), and
+  (`NextBusinessDayThisMonthOrPrevious` on `"GB"` via `OpenParams::with_calendars(["GB"])`), and
   deducting statutory withholding tax based on each customer's value-dated tax rate. Back-dated
   deposits adjust uncapitalised daily accruals automatically.
 * **Model blueprint:**
@@ -171,8 +171,8 @@ assert_eq!(rt.position(&acc, "balance")?, dec!(1.28));
   * **Rate tables:** `interest` (`0..=10_000` at `1.825%`, `10_000..=1_000_000` at `3.65%`)
   * **Transaction types:** `deposit`, `accrual` (`maximum_precision`), `capitalise` (`frozen`),
     `withholding_tax` (`frozen`)
-  * **Schedules & Calendar:** `daily` (`NoAdjustment`), `month_end` (`NextWorkingDayThisMonthOrPrevious`
-    bound via `OpenParams::with_calendar("GB")`)
+  * **Schedules & Calendar:** `daily` (`AnyDay`), `month_end` (`NextBusinessDayThisMonthOrPrevious`
+    bound via `OpenParams::with_calendars(["GB"])`)
   * **Triggers:** `capitalise` triggers `withholding_tax` (`transaction.amount * account.tax_rate`)
 
 ```rust
@@ -201,7 +201,7 @@ p.add_transaction_type("withholding_tax", false).debit("balance").credit("tax_wi
 p.add_schedule_type(ScheduleType::new("daily", Frequency::Daily, EndType::NoEnd, "1", "account.start_date"));
 p.add_schedule_type(
     ScheduleType::new("month_end", Frequency::MonthEnd, EndType::NoEnd, "1", "account.start_date")
-        .with_adjustment(BusinessDayAdjustment::NextWorkingDayThisMonthOrPrevious),
+        .with_adjustment(BusinessDayCalculation::NextBusinessDayThisMonthOrPrevious),
 );
 p.add_scheduled_transaction(
     "accrual", "daily", Timing::EndOfDay, "accrual",
@@ -214,7 +214,7 @@ let rt = AccountTypeRuntime::builder(p).calendar(gb).build()?;
 let mut acc = rt.open_live(
     OpenParams::new(d(2027, 1, 1))
         .with_property("tax_rate", PropertyValue::dated([(d(2027, 1, 1), dec!(0.20))]))
-        .with_calendar("GB"),
+        .with_calendars(["GB"]),
 )?;
 // Sun Jan 31 & Spring Bank Holiday Mon May 31 pull back within their month under Modified Following:
 assert!(rt.is_schedule_due(&acc, "month_end", d(2027, 1, 29))?);
@@ -244,7 +244,7 @@ assert_eq!(rt.position(&acc, "balance")?, dec!(20034.00));
 * **Design & production notes:** Progressive tiering uses `accountType.interest.get_fee(value_date, 0, balance)`
   rather than `get_rate`, so the first `$10,000` earns `1.825%` and only the excess earns `3.65%`.
   Both `capitalise` and `withholding_tax` must share `frozen()` status because frozen types can
-  only trigger other frozen types. Using `OpenParams::with_calendar("GB")` allows the same product
+  only trigger other frozen types. Using `OpenParams::with_calendars(["GB"])` allows the same product
   definition to serve customers in different clearing jurisdictions.
 
 ---
@@ -252,8 +252,8 @@ assert_eq!(rt.position(&acc, "balance")?, dec!(20034.00));
 ### 3. Term Deposit / Certificate of Deposit (CD) with Early Withdrawal Penalty & Rollover
 
 * **Business overview:** A fixed-term deposit (Certificate of Deposit) that locks principal until
-  `account.maturity`, accrues daily interest (`NoAdjustment`), rolls weekend or holiday maturities
-  forward to the next US business day (`NextWorkingDay` on `"US"`), assesses a triggered percentage
+  `account.maturity`, accrues daily interest (`AnyDay`), rolls weekend or holiday maturities
+  forward to the next US business day (`NextBusinessDay` on `"US"`), assesses a triggered percentage
   penalty on early redemptions, and supports rolling over the maturity date via `AccountChange::Date`.
 * **Model blueprint:**
   * **Positions:** `principal`, `accrued`, `payouts`, `penalties`
@@ -261,8 +261,8 @@ assert_eq!(rt.position(&acc, "balance")?, dec!(20034.00));
   * **Rate tables:** `cd_rate` (`3.65%`), `early_penalty` (`2%`)
   * **Transaction types:** `fund`, `early_withdrawal` (triggers `penalty`), `accrual` (`maximum_precision`),
     `maturity_payout` (credits `payouts`, debits `principal` and `accrued`)
-  * **Schedules & Calendar:** `daily` accrual (`NoAdjustment`, `StartOfDay`) and `maturity_sched`
-    (`NextWorkingDay` on `"US"`, `start = "account.maturity"`, `end = "account.maturity"`, `EndOfDay`)
+  * **Schedules & Calendar:** `daily` accrual (`AnyDay`, `StartOfDay`) and `maturity_sched`
+    (`NextBusinessDay` on `"US"`, `start = "account.maturity"`, `end = "account.maturity"`, `EndOfDay`)
 
 ```rust
 use transaction_rules::*;
@@ -293,8 +293,8 @@ p.add_schedule_type(ScheduleType::new("daily", Frequency::Daily, EndType::NoEnd,
 p.add_schedule_type(
     ScheduleType::new("maturity_sched", Frequency::Daily, EndType::EndDate, "1", "account.maturity")
         .with_end_date("account.maturity")
-        .with_adjustment(BusinessDayAdjustment::NextWorkingDay)
-        .with_calendar("US"),
+        .with_adjustment(BusinessDayCalculation::NextBusinessDay)
+        .with_calendars(["US"]),
 );
 
 p.add_scheduled_transaction(
@@ -350,15 +350,15 @@ assert_eq!(rt.position(&acc, "principal")?, dec!(0));
 
 * **Design & production notes:** Placing `accrual` at `Timing::StartOfDay` and `maturity_payout` at
   `Timing::EndOfDay` guarantees that after `maturity_payout` closes out `principal`, the following
-  day's accrual sees zero principal, while `NextWorkingDay` ensures depositors earn interest up to
+  day's accrual sees zero principal, while `NextBusinessDay` ensures depositors earn interest up to
   the actual US business-day redemption date.
 
 ---
 
 ### 4. Bonus / Goal Saver with Conditional Bonus Interest
 
-* **Business overview:** A goal-saver deposit account paying a base daily rate (`NoAdjustment`) plus
-  a conditional bonus rate paid on the last Canadian business day of each month (`PreviousWorkingDay`
+* **Business overview:** A goal-saver deposit account paying a base daily rate (`AnyDay`) plus
+  a conditional bonus rate paid on the last Canadian business day of each month (`PreviousBusinessDay`
   on `"CA"`) only in months with no withdrawal (tracked via an `internal` flag position), enhanced by
   a per-account customer loyalty tier via `per_account` and a promotional `Replace` `Rate` rule.
 * **Model blueprint:**
@@ -367,7 +367,7 @@ assert_eq!(rt.position(&acc, "principal")?, dec!(0));
   * **Transaction types:** `deposit`, `withdrawal` (triggers `mark_withdrawal` `internal`),
     `accrual` (`maximum_precision`), `capitalise` (`frozen`), `bonus_payout` (`frozen`),
     `reset_flag` (`internal`)
-  * **Schedules & Calendar:** `daily` (`NoAdjustment`), `month_end` (`PreviousWorkingDay` on `"CA"`)
+  * **Schedules & Calendar:** `daily` (`AnyDay`), `month_end` (`PreviousBusinessDay` on `"CA"`)
   * **Extension:** `CustomerTier { loyalty_boost: Decimal }` via `per_account::<CustomerTier>("customer")`
 
 ```rust
@@ -399,8 +399,8 @@ p.add_transaction_type("bonus_payout", false).credit("balance").frozen();
 p.add_schedule_type(ScheduleType::new("daily", Frequency::Daily, EndType::NoEnd, "1", "account.start_date"));
 p.add_schedule_type(
     ScheduleType::new("month_end", Frequency::MonthEnd, EndType::NoEnd, "1", "account.start_date")
-        .with_adjustment(BusinessDayAdjustment::PreviousWorkingDay)
-        .with_calendar("CA"),
+        .with_adjustment(BusinessDayCalculation::PreviousBusinessDay)
+        .with_calendars(["CA"]),
 );
 
 p.add_trigger_transaction("flag_wd", "withdrawal", "mark_withdrawal", "1");
@@ -465,15 +465,15 @@ assert_eq!(rt.position(&acc, "withdrew_this_month")?, dec!(0));
 ### 5. 30-Year Fixed-Rate Amortising Mortgage
 
 * **Business overview:** Standard 30-year fixed-rate residential mortgage with unadjusted daily
-  interest accrual (`NoAdjustment`), monthly capitalisation, level monthly repayments shifted to the
-  next US business day (`NextWorkingDay` on runtime default `"US"`), and full support for fixing
+  interest accrual (`AnyDay`), monthly capitalisation, level monthly repayments shifted to the
+  next US business day (`NextBusinessDay` on runtime default `"US"`), and full support for fixing
   custom adjusted slots, payment holidays (`Suppress`), maturity extensions (`AccountChange::Date`),
   and shifted `payment_cutoff`.
 * **Model blueprint:**
   * **Positions:** `principal`, `accrued`, `interest_capitalized`
   * **Properties / Dates:** `advance`, `payment`, `end_date`
   * **Rate tables:** `interest` (`5.25%`)
-  * **Schedules & Calendar:** `accrual` (`NoAdjustment`), `redemption` (`NextWorkingDay` on runtime
+  * **Schedules & Calendar:** `accrual` (`AnyDay`), `redemption` (`NextBusinessDay` on runtime
     default `"US"`)
   * **Instalment:** `Timing::StartOfDay` on `redemption` solving `principal` to zero on `end_date`
 
@@ -489,9 +489,9 @@ us.add("MLK Day", d(2057, 1, 15));         // Mon holiday on extended maturity -
 let json = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/products/mortgage.json")).unwrap();
 let mut product: AccountType = serde_json::from_str(&json).unwrap();
 product.schedule_types.iter_mut().find(|s| s.name == "redemption").unwrap()
-    .business_day_adjustment = BusinessDayAdjustment::NextWorkingDay;
+    .business_day_adjustment = BusinessDayCalculation::NextBusinessDay;
 
-let rt = AccountTypeRuntime::builder(product).calendar(us).default_calendar("US").build()?;
+let rt = AccountTypeRuntime::builder(product).calendar(us).default_calendars(["US"]).build()?;
 let mut acc = rt.open(
     OpenParams::new(d(2025, 1, 15))
         .with_property("advance", dec!(500_000))
@@ -536,14 +536,14 @@ assert!(rt.position(&acc, "principal")? <= dec!(0));
 
 * **Business overview:** A UK tracker mortgage whose daily interest rate equals a benchmark index
   rate table plus a customer-specific value-dated `margin` property, with monthly repayments
-  adjusted under Modified Following (`NextWorkingDayThisMonthOrPrevious`) on `"GB"` via
-  `OpenParams::with_calendar("GB")`. When the tracker reset takes effect on a future date,
+  adjusted under Modified Following (`NextBusinessDayThisMonthOrPrevious`) on `"GB"` via
+  `OpenParams::with_calendars(["GB"])`. When the tracker reset takes effect on a future date,
   `AccountChange::Property` re-solves only the instalments from that date forward.
 * **Model blueprint:**
   * **Positions:** `principal`, `accrued`, `interest_capitalized`
   * **Properties / Dates:** `advance`, `payment`, `margin` (value-dated), `end_date`
-  * **Schedules & Calendar:** `accrual` (`NoAdjustment`), `redemption` (`Frequency::MonthEnd`,
-    `NextWorkingDayThisMonthOrPrevious` via `OpenParams::with_calendar("GB")`)
+  * **Schedules & Calendar:** `accrual` (`AnyDay`), `redemption` (`Frequency::MonthEnd`,
+    `NextBusinessDayThisMonthOrPrevious` via `OpenParams::with_calendars(["GB"])`)
   * **Accrual formula:** `account.principal * (accountType.interest.get_rate(value_date, account.principal) + account.margin) / 365`
 
 ```rust
@@ -560,7 +560,7 @@ product.name = "arm_mortgage".into();
 product.add_property_type("margin");
 let red = product.schedule_types.iter_mut().find(|s| s.name == "redemption").unwrap();
 red.frequency = Frequency::MonthEnd;
-red.business_day_adjustment = BusinessDayAdjustment::NextWorkingDayThisMonthOrPrevious;
+red.business_day_adjustment = BusinessDayCalculation::NextBusinessDayThisMonthOrPrevious;
 product.scheduled_transactions.iter_mut().find(|s| s.name == "interestAccrued").unwrap().amount_expression =
     "account.principal * (accountType.interest.get_rate(value_date, account.principal) + account.margin) / 365".into();
 
@@ -571,7 +571,7 @@ let mut acc = rt.open(
         .with_property("payment", dec!(0))
         .with_property("margin", PropertyValue::dated([(d(2025, 1, 31), dec!(0))]))
         .with_date("end_date", d(2055, 1, 31))
-        .with_calendar("GB"),
+        .with_calendars(["GB"]),
 )?;
 let initial = rt.calculate_payment(&mut acc, false)?.payment;
 // Sat May 31, 2025 -> Fri May 30; Spring Bank Holiday Mon May 31, 2027 -> Fri May 28; Sun Jan 31, 2055 -> Fri Jan 29:
@@ -604,16 +604,16 @@ assert!(rt.position(&acc, "principal")? <= dec!(0));
 ### 7. Interest-Only-Then-Amortising Mortgage
 
 * **Business overview:** A Canadian mortgage with an initial interest-only (IO) phase where
-  monthly accrued interest is paid out on Canadian business days (`NextWorkingDay` on `"CA"`),
+  monthly accrued interest is paid out on Canadian business days (`NextBusinessDay` on `"CA"`),
   followed by an amortising phase solved via `calculate_payment_from` so principal reaches zero at
-  maturity. Daily accrual remains unadjusted (`NoAdjustment`).
+  maturity. Daily accrual remains unadjusted (`AnyDay`).
 * **Model blueprint:**
   * **Positions:** `principal`, `accrued`, `io_paid`, `interest_capitalized`
   * **Properties / Dates:** `advance`, `io_end`, `end_date`
-  * **Schedules & Calendar:** `daily` (`NoAdjustment`), `io_sched` (`start = account.start_date + months(1)`,
-    `end = account.io_end`, `NextWorkingDay` on `"CA"`), `amort_sched` (`start = account.io_end + months(1)`,
-    `end = account.end_date`, `NextWorkingDay` on `"CA"`), `redemption` (`start = account.start_date + months(1)`,
-    `end = account.end_date`, `NextWorkingDay` on `"CA"`, suppressed during `start_date ..= io_end`).
+  * **Schedules & Calendar:** `daily` (`AnyDay`), `io_sched` (`start = account.start_date + months(1)`,
+    `end = account.io_end`, `NextBusinessDay` on `"CA"`), `amort_sched` (`start = account.io_end + months(1)`,
+    `end = account.end_date`, `NextBusinessDay` on `"CA"`), `redemption` (`start = account.start_date + months(1)`,
+    `end = account.end_date`, `NextBusinessDay` on `"CA"`, suppressed during `start_date ..= io_end`).
 
 ```rust
 use transaction_rules::*;
@@ -644,16 +644,16 @@ p.add_schedule_type(ScheduleType::new("advance", Frequency::Daily, EndType::EndD
 p.add_schedule_type(ScheduleType::new("daily", Frequency::Daily, EndType::NoEnd, "1", "account.start_date"));
 p.add_schedule_type(ScheduleType::new("io_sched", Frequency::Monthly, EndType::EndDate, "1", "account.start_date + months(1)")
     .with_end_date("account.io_end")
-    .with_adjustment(BusinessDayAdjustment::NextWorkingDay)
-    .with_calendar("CA"));
+    .with_adjustment(BusinessDayCalculation::NextBusinessDay)
+    .with_calendars(["CA"]));
 p.add_schedule_type(ScheduleType::new("amort_sched", Frequency::Monthly, EndType::EndDate, "1", "account.io_end + months(1)")
     .with_end_date("account.end_date")
-    .with_adjustment(BusinessDayAdjustment::NextWorkingDay)
-    .with_calendar("CA"));
+    .with_adjustment(BusinessDayCalculation::NextBusinessDay)
+    .with_calendars(["CA"]));
 p.add_schedule_type(ScheduleType::new("redemption", Frequency::Monthly, EndType::EndDate, "1", "account.start_date + months(1)")
     .with_end_date("account.end_date")
-    .with_adjustment(BusinessDayAdjustment::NextWorkingDay)
-    .with_calendar("CA"));
+    .with_adjustment(BusinessDayCalculation::NextBusinessDay)
+    .with_calendars(["CA"]));
 
 p.add_scheduled_transaction("advance", "advance", Timing::StartOfDay, "advance", "account.advance");
 p.add_scheduled_transaction("accrual", "daily", Timing::EndOfDay, "accrual",
@@ -704,7 +704,7 @@ assert_eq!(rt.position(&acc, "principal")?, dec!(0));
 ```
 
 * **Design & production notes:** Suppressing `redemption` during the IO phase keeps `amort_sched`
-  and `redemption` cleanly aligned on `io_end + months(1)`, while `NextWorkingDay` on `"CA"`
+  and `redemption` cleanly aligned on `io_end + months(1)`, while `NextBusinessDay` on `"CA"`
   co-adjusts IO billing, amortisation capitalisation, and principal repayments together.
 
 ---
@@ -713,14 +713,14 @@ assert_eq!(rt.position(&acc, "principal")?, dec!(0));
 
 * **Business overview:** A commercial real estate mortgage amortising on a shorter cash-flow
   schedule with a large fixed final balloon payment on maturity, using Modified Following
-  (`NextWorkingDayThisMonthOrPrevious`) on joint `["US", "GB"]` calendars via
+  (`NextBusinessDayThisMonthOrPrevious`) on joint `["US", "GB"]` calendars via
   `OpenParams::with_calendars(["US", "GB"])` and solved around the fixed balloon using
   `fix_instalment` and `calculate_payment`.
 * **Model blueprint:**
   * **Positions:** `principal`, `accrued`, `interest_capitalized`
   * **Properties / Dates:** `advance`, `end_date`
-  * **Schedules & Calendars:** `accrual` (`NoAdjustment`), `redemption` (`Frequency::MonthEnd`,
-    `NextWorkingDayThisMonthOrPrevious` on joint `["US", "GB"]` via `OpenParams::with_calendars`)
+  * **Schedules & Calendars:** `accrual` (`AnyDay`), `redemption` (`Frequency::MonthEnd`,
+    `NextBusinessDayThisMonthOrPrevious` on joint `["US", "GB"]` via `OpenParams::with_calendars`)
   * **Instalment:** `Timing::StartOfDay` on `redemption`, with the adjusted maturity slot fixed to the
     balloon principal (`$150,000`) via `fix_instalment`.
 
@@ -739,7 +739,7 @@ let mut p: AccountType = serde_json::from_str(&json).unwrap();
 p.name = "commercial_balloon".into();
 let red = p.schedule_types.iter_mut().find(|s| s.name == "redemption").unwrap();
 red.frequency = Frequency::MonthEnd;
-red.business_day_adjustment = BusinessDayAdjustment::NextWorkingDayThisMonthOrPrevious;
+red.business_day_adjustment = BusinessDayCalculation::NextBusinessDayThisMonthOrPrevious;
 
 let rt = AccountTypeRuntime::builder(p).calendar(us).calendar(gb).build()?;
 let mut acc = rt.open(
@@ -772,14 +772,14 @@ assert_eq!(rt.position(&acc, "principal")?, dec!(0));
 
 * **Business overview:** An unsecured consumer instalment loan where disbursing the advance
   automatically triggers a percentage origination fee capitalised into principal, repayments occur
-  at `Timing::EndOfDay` shifted to the next US business day (`NextWorkingDay` on runtime default
+  at `Timing::EndOfDay` shifted to the next US business day (`NextBusinessDay` on runtime default
   `"US"`), and a 2-month hardship payment holiday is applied via `Suppress`.
 * **Model blueprint:**
   * **Positions:** `principal`, `accrued`, `origination_fees`
   * **Properties / Dates:** `advance`, `fee_rate`, `maturity`
   * **Triggers:** `disburse` triggers `origination_fee` (`transaction.amount * account.fee_rate`,
     crediting `principal` and `origination_fees`)
-  * **Schedules & Calendar:** `daily` (`NoAdjustment`), `repay` (`NextWorkingDay` on runtime
+  * **Schedules & Calendar:** `daily` (`AnyDay`), `repay` (`NextBusinessDay` on runtime
     default `"US"`, `start = account.start_date + months(1)`, `end = account.maturity`)
   * **Instalment:** `Timing::EndOfDay` on `repay`
 
@@ -811,7 +811,7 @@ p.add_schedule_type(ScheduleType::new("init", Frequency::Daily, EndType::EndDate
 p.add_schedule_type(ScheduleType::new("daily", Frequency::Daily, EndType::NoEnd, "1", "account.start_date"));
 p.add_schedule_type(ScheduleType::new("repay", Frequency::Monthly, EndType::EndDate, "1", "account.start_date + months(1)")
     .with_end_date("account.maturity")
-    .with_adjustment(BusinessDayAdjustment::NextWorkingDay));
+    .with_adjustment(BusinessDayCalculation::NextBusinessDay));
 
 p.add_scheduled_transaction("disburse", "init", Timing::StartOfDay, "disburse", "account.advance");
 p.add_scheduled_transaction("accrual", "daily", Timing::EndOfDay, "accrual",
@@ -826,7 +826,7 @@ p.add_instalment_type(InstalmentType {
     solve_for_date: "maturity".into(),
 });
 
-let rt = AccountTypeRuntime::builder(p).calendar(us).default_calendar("US").build()?;
+let rt = AccountTypeRuntime::builder(p).calendar(us).default_calendars(["US"]).build()?;
 let mut acc = rt.open(
     OpenParams::new(d(2027, 1, 15))
         .with_property("advance", dec!(10_000))
@@ -868,14 +868,14 @@ assert_eq!(rt.position(&acc, "origination_fees")?, dec!(300.00));
 ### 10. Auto / Equipment Finance Lease with Residual Buyout
 
 * **Business overview:** A German closed-end vehicle or equipment finance lease funded at
-  `capex - down_payment`, with unadjusted daily lease-factor accrual (`NoAdjustment`), a fixed
+  `capex - down_payment`, with unadjusted daily lease-factor accrual (`AnyDay`), a fixed
   monthly servicing fee capitalised alongside the lease rental under Modified Following
-  (`NextWorkingDayThisMonthOrPrevious` on `"DE"`), and a guaranteed residual buyout fixed on the
+  (`NextBusinessDayThisMonthOrPrevious` on `"DE"`), and a guaranteed residual buyout fixed on the
   adjusted maturity business day.
 * **Model blueprint:**
   * **Positions:** `lease_receivable`, `accrued`, `fees_billed`
   * **Properties / Dates:** `capex`, `down_payment`, `monthly_admin_fee`, `maturity`
-  * **Schedules & Calendar:** `daily` (`NoAdjustment`), `monthly` (`NextWorkingDayThisMonthOrPrevious`
+  * **Schedules & Calendar:** `daily` (`AnyDay`), `monthly` (`NextBusinessDayThisMonthOrPrevious`
     on `"DE"`)
   * **Instalment:** `Timing::StartOfDay` on `monthly`, with adjusted maturity slot fixed to the residual buyout.
 
@@ -912,8 +912,8 @@ p.add_schedule_type(ScheduleType::new("daily", Frequency::Daily, EndType::NoEnd,
 p.add_schedule_type(
     ScheduleType::new("monthly", Frequency::Monthly, EndType::EndDate, "1", "account.start_date + months(1)")
         .with_end_date("account.maturity")
-        .with_adjustment(BusinessDayAdjustment::NextWorkingDayThisMonthOrPrevious)
-        .with_calendar("DE"),
+        .with_adjustment(BusinessDayCalculation::NextBusinessDayThisMonthOrPrevious)
+        .with_calendars(["DE"]),
 );
 
 p.add_scheduled_transaction("fund", "init", Timing::StartOfDay, "fund_lease", "account.capex - account.down_payment");
@@ -963,16 +963,16 @@ assert_eq!(rt.position(&acc, "fees_billed")?, dec!(540)); // 36 StartOfDay fees 
 ### 11. Deferred-Interest Promotional Retail Financing
 
 * **Business overview:** A US retail "No Interest If Paid in Full Within 6 Months" promotional
-  financing plan: daily financing interest accrues (`NoAdjustment`) into `deferred_interest` during
-  the promo window; if the borrower repays principal to zero by `promo_check` (`NextWorkingDay` on
+  financing plan: daily financing interest accrues (`AnyDay`) into `deferred_interest` during
+  the promo window; if the borrower repays principal to zero by `promo_check` (`NextBusinessDay` on
   runtime default `"US"`), `deferred_interest` is waived to zero, whereas any remaining balance
   capitalises all accrued deferred interest into `principal` and re-solves the post-promo
-  amortising instalments (`NextWorkingDay` on `"US"`) via `calculate_payment_from`.
+  amortising instalments (`NextBusinessDay` on `"US"`) via `calculate_payment_from`.
 * **Model blueprint:**
   * **Positions:** `principal`, `deferred_interest`, `interest_charged`, `interest_waived`
   * **Properties / Dates:** `purchase_amount`, `promo_end`, `maturity`
-  * **Schedules & Calendar:** `daily` (`NoAdjustment`), `promo_check` (`NextWorkingDay` on `"US"`,
-    `start = "account.promo_end"`, `end = "account.promo_end"`, EOD), `monthly` (`NextWorkingDay` on `"US"`)
+  * **Schedules & Calendar:** `daily` (`AnyDay`), `promo_check` (`NextBusinessDay` on `"US"`,
+    `start = "account.promo_end"`, `end = "account.promo_end"`, EOD), `monthly` (`NextBusinessDay` on `"US"`)
 
 ```rust
 use transaction_rules::*;
@@ -1005,10 +1005,10 @@ p.add_schedule_type(ScheduleType::new("init", Frequency::Daily, EndType::EndDate
 p.add_schedule_type(ScheduleType::new("daily", Frequency::Daily, EndType::NoEnd, "1", "account.start_date"));
 p.add_schedule_type(ScheduleType::new("promo_check", Frequency::Daily, EndType::EndDate, "1", "account.promo_end")
     .with_end_date("account.promo_end")
-    .with_adjustment(BusinessDayAdjustment::NextWorkingDay));
+    .with_adjustment(BusinessDayCalculation::NextBusinessDay));
 p.add_schedule_type(ScheduleType::new("monthly", Frequency::Monthly, EndType::EndDate, "1", "account.start_date + months(1)")
     .with_end_date("account.maturity")
-    .with_adjustment(BusinessDayAdjustment::NextWorkingDay));
+    .with_adjustment(BusinessDayCalculation::NextBusinessDay));
 
 p.add_scheduled_transaction("purchase", "init", Timing::StartOfDay, "purchase", "account.purchase_amount");
 p.add_scheduled_transaction("accrual", "daily", Timing::EndOfDay, "accrual",
@@ -1027,7 +1027,7 @@ p.add_instalment_type(InstalmentType {
     solve_for_date: "maturity".into(),
 });
 
-let rt = AccountTypeRuntime::builder(p).calendar(us).default_calendar("US").build()?;
+let rt = AccountTypeRuntime::builder(p).calendar(us).default_calendars(["US"]).build()?;
 let promo_dates = [d(2027, 2, 1), d(2027, 3, 1), d(2027, 4, 1), d(2027, 5, 3), d(2027, 6, 1), d(2027, 7, 1)];
 
 // Scenario A: Paid in full across first 6 months; promo_end Sun Jul 4 shifts past Jul 5 observed holiday to Tue Jul 6 -> waived!
@@ -1075,15 +1075,15 @@ assert!(rt.position(&acc_cap, "interest_charged")? > dec!(100));
 
 ### 12. Student Loan with Grace Period & Capitalised In-School Interest
 
-* **Business overview:** An education loan that accrues interest daily (`NoAdjustment`) during an
+* **Business overview:** An education loan that accrues interest daily (`AnyDay`) during an
   in-school grace period (`start_date` to `repayment_start`), capitalises accumulated grace interest
-  once on `grace_cap` (`NextWorkingDay` on runtime default `"US"`), then amortises to `maturity`
-  (`NextWorkingDay` on `"US"`) — supporting grace extensions via `AccountChange::Date`.
+  once on `grace_cap` (`NextBusinessDay` on runtime default `"US"`), then amortises to `maturity`
+  (`NextBusinessDay` on `"US"`) — supporting grace extensions via `AccountChange::Date`.
 * **Model blueprint:**
   * **Positions:** `principal`, `accrued`, `capitalised`
   * **Properties / Dates:** `advance`, `repayment_start`, `maturity`
-  * **Schedules & Calendar:** `daily` (`NoAdjustment`), `grace_cap` (`NextWorkingDay` on `"US"`,
-    `start = account.repayment_start`, `end = account.repayment_start`), `repay` (`NextWorkingDay` on
+  * **Schedules & Calendar:** `daily` (`AnyDay`), `grace_cap` (`NextBusinessDay` on `"US"`,
+    `start = account.repayment_start`, `end = account.repayment_start`), `repay` (`NextBusinessDay` on
     `"US"`, `start = account.repayment_start + months(1)`, `end = account.maturity`)
 
 ```rust
@@ -1113,10 +1113,10 @@ p.add_schedule_type(ScheduleType::new("init", Frequency::Daily, EndType::EndDate
 p.add_schedule_type(ScheduleType::new("daily", Frequency::Daily, EndType::NoEnd, "1", "account.start_date"));
 p.add_schedule_type(ScheduleType::new("grace_cap", Frequency::Daily, EndType::EndDate, "1", "account.repayment_start")
     .with_end_date("account.repayment_start")
-    .with_adjustment(BusinessDayAdjustment::NextWorkingDay));
+    .with_adjustment(BusinessDayCalculation::NextBusinessDay));
 p.add_schedule_type(ScheduleType::new("repay", Frequency::Monthly, EndType::EndDate, "1", "account.repayment_start + months(1)")
     .with_end_date("account.maturity")
-    .with_adjustment(BusinessDayAdjustment::NextWorkingDay));
+    .with_adjustment(BusinessDayCalculation::NextBusinessDay));
 
 p.add_scheduled_transaction("disburse", "init", Timing::StartOfDay, "disburse", "account.advance");
 p.add_scheduled_transaction("accrual", "daily", Timing::EndOfDay, "accrual",
@@ -1131,7 +1131,7 @@ p.add_instalment_type(InstalmentType {
     solve_for_date: "maturity".into(),
 });
 
-let rt = AccountTypeRuntime::builder(p).calendar(us).default_calendar("US").build()?;
+let rt = AccountTypeRuntime::builder(p).calendar(us).default_calendars(["US"]).build()?;
 let mut acc = rt.open(
     OpenParams::new(d(2025, 9, 1))
         .with_property("advance", dec!(20_000))
@@ -1168,8 +1168,8 @@ assert_eq!(rt.position(&acc, "principal")?, dec!(0));
 ### 13. Overdraft Facility with Credit Limit Constraint & Tiered Usage Fee
 
 * **Business overview:** A UK checking/current account with an authorised overdraft limit enforced by
-  `account.balance >= -account.overdraft_limit`, accruing daily debit interest (`NoAdjustment`) on
-  negative balances, settling monthly interest on the previous UK business day (`PreviousWorkingDay`
+  `account.balance >= -account.overdraft_limit`, accruing daily debit interest (`AnyDay`) on
+  negative balances, settling monthly interest on the previous UK business day (`PreviousBusinessDay`
   on `"GB"`), charging a tiered usage fee via `get_fee`, and supporting temporary limit increases via
   `AccountChange::Property`.
 * **Model blueprint:**
@@ -1177,7 +1177,7 @@ assert_eq!(rt.position(&acc, "principal")?, dec!(0));
   * **Properties:** `overdraft_limit` (value-dated)
   * **Rate tables:** `overdraft_apr` (`14.60%` = `0.04%/day`), `usage_fee` (tiered `0..=500` at `0%`,
     `500..=5000` at `1%` per draw)
-  * **Schedules & Calendar:** `daily` (`NoAdjustment`), `month_end` (`PreviousWorkingDay` on `"GB"`)
+  * **Schedules & Calendar:** `daily` (`AnyDay`), `month_end` (`PreviousBusinessDay` on `"GB"`)
   * **Constraints:** `within_limit`: `account.balance >= -account.overdraft_limit`
 
 ```rust
@@ -1208,8 +1208,8 @@ p.add_constraint("within_limit", "account.balance >= -account.overdraft_limit", 
 p.add_schedule_type(ScheduleType::new("daily", Frequency::Daily, EndType::NoEnd, "1", "account.start_date"));
 p.add_schedule_type(
     ScheduleType::new("month_end", Frequency::MonthEnd, EndType::NoEnd, "1", "account.start_date")
-        .with_adjustment(BusinessDayAdjustment::PreviousWorkingDay)
-        .with_calendar("GB"),
+        .with_adjustment(BusinessDayCalculation::PreviousBusinessDay)
+        .with_calendars(["GB"]),
 );
 p.add_scheduled_transaction(
     "od_accrual", "daily", Timing::EndOfDay, "od_interest",
@@ -1255,7 +1255,7 @@ assert_eq!(rt.position(&acc, "balance")?, dec!(-1016.66));
 
 * **Design & production notes:** Product constraints run *after* an external posting and all of its
   triggered fees, so a withdrawal whose fee pushes the account over its authorised limit is rolled
-  back atomically (`PostOutcome::Rejected`), while `PreviousWorkingDay` on `"GB"` settles monthly
+  back atomically (`PostOutcome::Rejected`), while `PreviousBusinessDay` on `"GB"` settles monthly
   overdraft interest on the last London business day of each month.
 
 ---
@@ -1264,11 +1264,11 @@ assert_eq!(rt.position(&acc, "balance")?, dec!(-1016.66));
 
 * **Business overview:** An illustrative TSYS-style revolving credit card with separate balance plans
   (`purchases`, `cash_advances`, `balance_transfers`, `billed_interest`, `fees`), unadjusted
-  `maximum_precision` daily accrual buckets (`NoAdjustment`), purchase grace period (accrued
+  `maximum_precision` daily accrual buckets (`AnyDay`), purchase grace period (accrued
   purchase interest is waived when `cycle_payments >= statement_balance`, otherwise capitalised),
   immediate cash-advance interest + triggered fee, a 5-stage payment allocation waterfall
   (`billed_interest` -> `fees` -> `cash_advances` -> `purchases` -> `balance_transfers`), statement
-  cut & `NextWorkingDay` due-date late-fee check on runtime default `"US"`, 0%
+  cut & `NextBusinessDay` due-date late-fee check on runtime default `"US"`, 0%
   Balance Transfer promo (`Replace` `Rate`), limit increase (`AccountChange::Property`), and
   hardship late-fee waiver (`Suppress`).
 * **Model blueprint:**
@@ -1278,8 +1278,8 @@ assert_eq!(rt.position(&acc, "balance")?, dec!(-1016.66));
   * **Properties:** `credit_limit` (value-dated), `min_due_floor`
   * **Rate tables:** `purchase_apr` (`18.25%`), `cash_apr` (`25.55%`), `bt_apr` (`14.60%`),
     `cash_advance_fee` (`3%`)
-  * **Schedules & Calendar:** `daily` (`NoAdjustment`), `cycle_cut` (`MonthEnd`, `NoAdjustment`),
-    `due_date` (`Monthly`, `NextWorkingDay` on runtime default `"US"`)
+  * **Schedules & Calendar:** `daily` (`AnyDay`), `cycle_cut` (`MonthEnd`, `AnyDay`),
+    `due_date` (`Monthly`, `NextBusinessDay` on runtime default `"US"`)
   * **Constraints:** `credit_limit`:
     `account.purchases + account.cash_advances + account.balance_transfers + account.fees + account.billed_interest <= account.credit_limit`
 
@@ -1357,7 +1357,7 @@ p.add_schedule_type(ScheduleType::new("daily", Frequency::Daily, EndType::NoEnd,
 p.add_schedule_type(ScheduleType::new("cycle_cut", Frequency::MonthEnd, EndType::NoEnd, "1", "account.start_date"));
 p.add_schedule_type(
     ScheduleType::new("due_date", Frequency::Monthly, EndType::NoEnd, "1", "account.start_date + months(1) + days(14)")
-        .with_adjustment(BusinessDayAdjustment::NextWorkingDay),
+        .with_adjustment(BusinessDayCalculation::NextBusinessDay),
 );
 
 p.add_scheduled_transaction("accrue_purch", "daily", Timing::EndOfDay, "accrue_purch",
@@ -1378,7 +1378,7 @@ p.add_scheduled_transaction("reset_pmt", "cycle_cut", Timing::EndOfDay, "reset_c
 p.add_scheduled_transaction("late_fee", "due_date", Timing::EndOfDay, "late_fee",
     "account.statement_balance > 0 && account.cycle_payments < min(account.statement_balance, max(account.min_due_floor, round(account.statement_balance * 0.03, 2))) ? 35 : 0");
 
-let rt = AccountTypeRuntime::builder(p).calendar(us).default_calendar("US").build()?;
+let rt = AccountTypeRuntime::builder(p).calendar(us).default_calendars(["US"]).build()?;
 let mut acc = rt.open_live(
     OpenParams::new(d(2027, 1, 1))
         .with_property("credit_limit", PropertyValue::dated([(d(2027, 1, 1), dec!(2500))]))
@@ -1433,7 +1433,7 @@ assert_eq!(rt.position(&acc, "billed_interest")?, dec!(17.10));
 * **Design & production notes:** Because `live.rs` evaluates triggers in insertion order and
   updates `account.payment_clearing` immediately after each trigger posting, a 5-stage depth-1
   trigger waterfall allocates payments deterministically with zero trigger cycles. Adjusting
-  `due_date` with `NextWorkingDay` on `"US"` shifts this example's late-fee check past weekends
+  `due_date` with `NextBusinessDay` on `"US"` shifts this example's late-fee check past weekends
   and registered holidays. The example uses a fixed allocation order for the whole payment.
   A US consumer credit-card product needs separate rules for excess payments, generally in
   descending APR order, with exceptions such as certain deferred-interest balances.
@@ -1446,16 +1446,16 @@ assert_eq!(rt.position(&acc, "billed_interest")?, dec!(17.10));
 
 * **Business overview:** A corporate Revolving Credit Facility where the borrower draws and repays
   up to `facility_limit`, paying drawn interest on the funded balance plus an undrawn commitment fee
-  on unused capacity (both accrued daily with `NoAdjustment`), billed quarterly on joint US/UK
-  business days (`NextWorkingDayThisMonthOrPrevious` via `OpenParams::with_calendars(["US", "GB"])`),
+  on unused capacity (both accrued daily with `AnyDay`), billed quarterly on joint US/UK
+  business days (`NextBusinessDayThisMonthOrPrevious` via `OpenParams::with_calendars(["US", "GB"])`),
   and showcasing both a negotiated `Replace` `Rate` and an account-local `accountRate` facility fee
   table (`RuleAction::Add` `Rate`).
 * **Model blueprint:**
   * **Positions:** `drawn`, `accrued_interest`, `accrued_commitment`, `billed_interest`, `billed_commitment`
   * **Properties:** `facility_limit`
   * **Rate tables:** `drawn_rate` (`7.30%`), `commitment_rate` (`0.73%`)
-  * **Schedules & Calendars:** `daily` (`NoAdjustment`), `quarterly_bill` (`Frequency::MonthEnd`,
-    interval `"3"`, `NextWorkingDayThisMonthOrPrevious` via `OpenParams::with_calendars(["US", "GB"])`)
+  * **Schedules & Calendars:** `daily` (`AnyDay`), `quarterly_bill` (`Frequency::MonthEnd`,
+    interval `"3"`, `NextBusinessDayThisMonthOrPrevious` via `OpenParams::with_calendars(["US", "GB"])`)
   * **Constraints:** `within_limit`: `account.drawn >= 0 && account.drawn <= account.facility_limit`
 
 ```rust
@@ -1487,7 +1487,7 @@ p.add_constraint("within_limit", "account.drawn >= 0 && account.drawn <= account
 p.add_schedule_type(ScheduleType::new("daily", Frequency::Daily, EndType::NoEnd, "1", "account.start_date"));
 p.add_schedule_type(
     ScheduleType::new("quarterly_bill", Frequency::MonthEnd, EndType::NoEnd, "3", "date(2027, 2, 28)")
-        .with_adjustment(BusinessDayAdjustment::NextWorkingDayThisMonthOrPrevious),
+        .with_adjustment(BusinessDayCalculation::NextBusinessDayThisMonthOrPrevious),
 );
 p.add_scheduled_transaction(
     "drawn_int", "daily", Timing::EndOfDay, "accrue_int",
@@ -1582,14 +1582,14 @@ assert_eq!(rt.position(&acc, "billed_commitment")?, dec!(672));
 * **Business overview:** A cross-border US/Israel invoice factoring facility that advances working
   capital against assigned receivables (`advance`), sets aside a holdback (`reserve`), charges a
   triggered upfront factoring commission on every funded invoice, accrues a daily discount fee
-  (`NoAdjustment`) on the outstanding advance until buyer settlement, and releases the net reserve
-  holdback on the next joint `["US", "IL"]` business day (`NextWorkingDay`, where `"IL"` uses
+  (`AnyDay`) on the outstanding advance until buyer settlement, and releases the net reserve
+  holdback on the next joint `["US", "IL"]` business day (`NextBusinessDay`, where `"IL"` uses
   [`WeekendMask::FRIDAY_SATURDAY`](crate::WeekendMask::FRIDAY_SATURDAY) -> Monday–Thursday joint
   business week!).
 * **Model blueprint:**
   * **Positions:** `advance`, `reserve`, `reserve_released`, `commission_earned`, `discount_accrued`
   * **Properties / Dates:** `advance_rate` (`0.80`), `commission_rate` (`0.015`), `settlement_date`
-  * **Schedules & Calendars:** `daily` (`NoAdjustment`), `settlement` (`NextWorkingDay` on joint
+  * **Schedules & Calendars:** `daily` (`AnyDay`), `settlement` (`NextBusinessDay` on joint
     `["US", "IL"]` calendars, `start = "account.settlement_date"`, `end = "account.settlement_date"`)
   * **Triggers:** `fund_invoice` triggers `hold_reserve` and `commission`
 
@@ -1622,7 +1622,7 @@ p.add_schedule_type(ScheduleType::new("daily", Frequency::Daily, EndType::NoEnd,
 p.add_schedule_type(
     ScheduleType::new("settlement", Frequency::Daily, EndType::EndDate, "1", "account.settlement_date")
         .with_end_date("account.settlement_date")
-        .with_adjustment(BusinessDayAdjustment::NextWorkingDay)
+        .with_adjustment(BusinessDayCalculation::NextBusinessDay)
         .with_calendars(["US", "IL"]),
 );
 p.add_scheduled_transaction(
@@ -1689,15 +1689,15 @@ assert_eq!(rt.position(&acc, "reserve_released")?, dec!(18_500));
 * **Business overview:** A real-estate or M&A escrow account earning daily trust yield (accrued at
   `maximum_precision` and capitalised at month-end), charging a `frozen` monthly custody fee, and
   automatically shifting scheduled disbursement off weekends and joint US/Canada holidays using
-  native [`BusinessDayAdjustment::NextWorkingDay`](crate::BusinessDayAdjustment), alongside
+  native [`BusinessDayCalculation::NextBusinessDay`](crate::BusinessDayCalculation), alongside
   formula-level [`calendar_namespace`](crate::calendar_namespace) over a
   joint [`CalendarIndex`](crate::CalendarIndex).
 * **Model blueprint:**
   * **Positions:** `escrow_balance`, `accrued`, `disbursed`, `custody_fees`
   * **Dates:** `release_date`
   * **Rate tables:** `escrow_yield` (`3.65%`)
-  * **Schedules:** `daily` (`NoAdjustment`), `month_end` (`NoAdjustment`, `capitalise` & `custody_fee`),
-    `release` (`NextWorkingDay` on joint `["US", "CA"]` calendars)
+  * **Schedules:** `daily` (`AnyDay`), `month_end` (`AnyDay`, `capitalise` & `custody_fee`),
+    `release` (`NextBusinessDay` on joint `["US", "CA"]` calendars)
   * **Registered calendars & formula object:** `RuntimeBuilder::calendar(us).calendar(ca)` +
     `calendar_namespace("joint_cal", ...)`
 
@@ -1730,7 +1730,7 @@ p.add_schedule_type(ScheduleType::new("month_end", Frequency::MonthEnd, EndType:
 p.add_schedule_type(
     ScheduleType::new("release", Frequency::Daily, EndType::EndDate, "1", "account.release_date")
         .with_end_date("account.release_date")
-        .with_adjustment(BusinessDayAdjustment::NextWorkingDay)
+        .with_adjustment(BusinessDayCalculation::NextBusinessDay)
         .with_calendars(["US", "CA"]),
 );
 
@@ -1774,8 +1774,8 @@ assert_eq!(rt.position(&acc, "disbursed")?, dec!(100_285));
 ```
 
 * **Design & production notes:** Daily yield accrual (`daily`) stays unadjusted
-  (`BusinessDayAdjustment::NoAdjustment`) so interest accrues on every calendar day, while the
-  `release` settlement schedule uses `BusinessDayAdjustment::NextWorkingDay` with joint `["US", "CA"]`
+  (`BusinessDayCalculation::AnyDay`) so interest accrues on every calendar day, while the
+  `release` settlement schedule uses `BusinessDayCalculation::NextBusinessDay` with joint `["US", "CA"]`
   calendars. Exposing the same joint `CalendarIndex` through [`calendar_namespace`](crate::calendar_namespace)
   also lets product formulas query `joint_cal.is_business_day(...)` and `joint_cal.next_business_day(...)`
   while keeping `AccountType` pure serialisable data.
@@ -1786,16 +1786,16 @@ assert_eq!(rt.position(&acc, "disbursed")?, dec!(100_285));
 
 * **Business overview:** A fixed-coupon Treasury Bond ledger tracking par `face_value`,
   unadjusted `maximum_precision` daily coupon accrual (`accrued_coupon`), semi-annual coupon payouts
-  adjusted with Modified Following ([`BusinessDayAdjustment::NextWorkingDayThisMonthOrPrevious`](crate::BusinessDayAdjustment)),
-  par redemption at `account.maturity` adjusted with [`BusinessDayAdjustment::NextWorkingDay`](crate::BusinessDayAdjustment)
+  adjusted with Modified Following ([`BusinessDayCalculation::NextBusinessDayThisMonthOrPrevious`](crate::BusinessDayCalculation)),
+  par redemption at `account.maturity` adjusted with [`BusinessDayCalculation::NextBusinessDay`](crate::BusinessDayCalculation)
   on account-bound joint `["US", "CA"]` calendars, secondary-market dirty-price valuation via
   `evaluate`, and maturity rollover via `AccountChange::Date`.
 * **Model blueprint:**
   * **Positions:** `face_value`, `accrued_coupon`, `coupons_paid`, `redemption_paid`
   * **Properties / Dates:** `par`, `coupon_rate`, `maturity`
-  * **Schedules:** `issue` (start date, `NoAdjustment`), `daily` (accrual, `NoAdjustment`),
-    `coupon_dates` (`Frequency::Monthly`, interval `"6"`, `NextWorkingDayThisMonthOrPrevious`),
-    `maturity` (`NextWorkingDay`, `start = "account.maturity"`, `end = "account.maturity"`)
+  * **Schedules:** `issue` (start date, `AnyDay`), `daily` (accrual, `AnyDay`),
+    `coupon_dates` (`Frequency::Monthly`, interval `"6"`, `NextBusinessDayThisMonthOrPrevious`),
+    `maturity` (`NextBusinessDay`, `start = "account.maturity"`, `end = "account.maturity"`)
   * **Account calendars:** `OpenParams::with_calendars(["US", "CA"])`
 
 ```rust
@@ -1828,12 +1828,12 @@ p.add_schedule_type(ScheduleType::new("daily", Frequency::Daily, EndType::NoEnd,
 p.add_schedule_type(
     ScheduleType::new("coupon_dates", Frequency::Monthly, EndType::EndDate, "6", "account.start_date + months(6)")
         .with_end_date("account.maturity")
-        .with_adjustment(BusinessDayAdjustment::NextWorkingDayThisMonthOrPrevious),
+        .with_adjustment(BusinessDayCalculation::NextBusinessDayThisMonthOrPrevious),
 );
 p.add_schedule_type(
     ScheduleType::new("maturity", Frequency::Daily, EndType::EndDate, "1", "account.maturity")
         .with_end_date("account.maturity")
-        .with_adjustment(BusinessDayAdjustment::NextWorkingDay),
+        .with_adjustment(BusinessDayCalculation::NextBusinessDay),
 );
 
 p.add_scheduled_transaction("issue", "issue", Timing::StartOfDay, "issue", "account.par");
@@ -1886,7 +1886,7 @@ assert_eq!(rt.position(&acc, "face_value")?, dec!(0));
 ```
 
 * **Design & production notes:** Keeping `daily` unadjusted ensures continuous daily accrual while
-  `coupon_dates` (`NextWorkingDayThisMonthOrPrevious`) and `maturity` (`NextWorkingDay`) settle on
+  `coupon_dates` (`NextBusinessDayThisMonthOrPrevious`) and `maturity` (`NextBusinessDay`) settle on
   joint US+CA business days via `OpenParams::with_calendars(["US", "CA"])`. Using an `internal`
   `reset_coupon` (`Op::Set` `"0"`) immediately after `coupon_payout` zeroes `accrued_coupon` cleanly
   on every adjusted coupon date without emitting spurious zero-reset postings in `take_postings`.
@@ -1897,10 +1897,10 @@ assert_eq!(rt.position(&acc, "face_value")?, dec!(0));
 
 * **Business overview:** A securities brokerage margin account tracking `cash` and `margin_loan`
   positions alongside a value-dated `custody_units` portfolio valuation, accruing daily margin debit
-  interest (`NoAdjustment`, including an account-local negotiated `accountRate` tier override) and a
-  tiered daily custody fee (`NoAdjustment`) via `get_daily_fee(account.custody_units, value_date)`,
+  interest (`AnyDay`, including an account-local negotiated `accountRate` tier override) and a
+  tiered daily custody fee (`AnyDay`) via `get_daily_fee(account.custody_units, value_date)`,
   settling accrued margin interest and custody fees monthly on joint `["US", "JP"]` business days
-  using [`BusinessDayAdjustment::ClosestWorkingDay`](crate::BusinessDayAdjustment), with back-dated
+  using [`BusinessDayCalculation::ClosestBusinessDayOrNext`](crate::BusinessDayCalculation), with back-dated
   AUM correction through `apply_changes`.
 * **Model blueprint:**
   * **Positions:** `cash`, `margin_loan`, `accrued_margin_interest`, `accrued_custody_fee`,
@@ -1908,8 +1908,8 @@ assert_eq!(rt.position(&acc, "face_value")?, dec!(0));
   * **Properties:** `custody_units` (value-dated)
   * **Rate tables:** `margin_rate` (`7.30%`), `custody_fee` (`0..=10` units at `$28/unit/mo`,
     `10..=1000` units at `$14/unit/mo`)
-  * **Schedules & Calendars:** `daily` (`NoAdjustment`), `monthly_settle` (`Frequency::MonthEnd`,
-    `ClosestWorkingDay` on joint `["US", "JP"]`)
+  * **Schedules & Calendars:** `daily` (`AnyDay`), `monthly_settle` (`Frequency::MonthEnd`,
+    `ClosestBusinessDayOrNext` on joint `["US", "JP"]`)
 
 ```rust
 use transaction_rules::*;
@@ -1946,7 +1946,7 @@ p.add_transaction_type("settle_custody", false).credit("settled_custody_fee").de
 p.add_schedule_type(ScheduleType::new("daily", Frequency::Daily, EndType::NoEnd, "1", "account.start_date"));
 p.add_schedule_type(
     ScheduleType::new("monthly_settle", Frequency::MonthEnd, EndType::NoEnd, "1", "account.start_date")
-        .with_adjustment(BusinessDayAdjustment::ClosestWorkingDay)
+        .with_adjustment(BusinessDayCalculation::ClosestBusinessDayOrNext)
         .with_calendars(["US", "JP"]),
 );
 p.add_scheduled_transaction(
@@ -1992,7 +1992,7 @@ let mut acc = rt.open_live(
         .with_rule(rebate_tbl)
         .with_rule(rebate_tx),
 )?;
-// ClosestWorkingDay on ["US", "JP"]: Sun Feb 28 -> Mon Mar 1; Mon Memorial Day May 31 -> Tue Jun 1; Sat Jul 31 -> Fri Jul 30:
+// ClosestBusinessDayOrNext on ["US", "JP"]: Sun Feb 28 -> Mon Mar 1; Mon Memorial Day May 31 -> Tue Jun 1; Sat Jul 31 -> Fri Jul 30:
 assert!(!rt.is_schedule_due(&acc, "monthly_settle", d(2027, 2, 28))?);
 assert!(rt.is_schedule_due(&acc, "monthly_settle", d(2027, 3, 1))?);
 assert!(rt.is_schedule_due(&acc, "monthly_settle", d(2027, 6, 1))?);
@@ -2016,7 +2016,7 @@ let adj = rt.take_postings(&mut acc)?;
 assert_eq!(adj.len(), 4); // +$5/day custody adjustment for Feb 11..14 = +$20
 assert_eq!(rt.position(&acc, "accrued_custody_fee")?, dec!(160));
 
-// Advancing to Tue Mar 2 settles February's accruals on ClosestWorkingDay Mon Mar 1 StartOfDay:
+// Advancing to Tue Mar 2 settles February's accruals on ClosestBusinessDayOrNext Mon Mar 1 StartOfDay:
 rt.advance(&mut acc, d(2027, 3, 2))?;
 assert_eq!(rt.position(&acc, "settled_custody_fee")?, dec!(370)); // 10d * $10 + 18d * $15
 assert_eq!(rt.position(&acc, "settled_margin_interest")?, dec!(140)); // 28d * $5/day
@@ -2026,7 +2026,7 @@ assert_eq!(rt.position(&acc, "settled_margin_interest")?, dec!(140)); // 28d * $
 * **Design & production notes:** `get_daily_fee` divides the monthly tiered fee by
   `value_date.days_in_month()` automatically (28 in Feb 2027, 29 in leap years). Negative
   `RateTier` rates in `accountRate.vip_rebate` allow modeling negotiated basis-point rebates cleanly
-  on top of product margin schedules, while `ClosestWorkingDay` on `["US", "JP"]` picks the nearest
+  on top of product margin schedules, while `ClosestBusinessDayOrNext` on `["US", "JP"]` picks the nearest
   shared New York/Tokyo settlement day (backward on Saturday, forward on Sunday or Monday holiday).
 
 ---
@@ -2035,16 +2035,16 @@ assert_eq!(rt.position(&acc, "settled_margin_interest")?, dec!(140)); // 28d * $
 
 * **Business overview:** A corporate cash-management account maintaining an `operating` balance at
   a `target_balance` by sweeping excess cash end-of-day into a yield-bearing `sweep_reserve` and
-  pulling funds back automatically on shared US/German business days (`NextWorkingDay` via
+  pulling funds back automatically on shared US/German business days (`NextBusinessDay` via
   `RuntimeBuilder::default_calendars(["US", "DE"])`), while reserve yield accrues every calendar day
-  (`NoAdjustment`) — plus an account-local negotiated sweep bonus rate table via `RuleAction::Add`
+  (`AnyDay`) — plus an account-local negotiated sweep bonus rate table via `RuleAction::Add`
   `Rate` (`accountRate.<name>`).
 * **Model blueprint:**
   * **Positions:** `operating`, `sweep_reserve`, `accrued`
   * **Properties:** `target_balance`
   * **Rate tables:** `reserve_yield` (`3.65%`)
-  * **Schedules & Calendars:** `business_day` (`Frequency::Daily`, `NextWorkingDay` on runtime
-    default `["US", "DE"]` for `sweep_excess` & `pull_shortfall`), `daily` (`NoAdjustment` for `accrual`)
+  * **Schedules & Calendars:** `business_day` (`Frequency::Daily`, `NextBusinessDay` on runtime
+    default `["US", "DE"]` for `sweep_excess` & `pull_shortfall`), `daily` (`AnyDay` for `accrual`)
 
 ```rust
 use transaction_rules::*;
@@ -2073,7 +2073,7 @@ p.add_transaction_type("accrual", true).credit("accrued");
 p.add_schedule_type(ScheduleType::new("daily", Frequency::Daily, EndType::NoEnd, "1", "account.start_date"));
 p.add_schedule_type(
     ScheduleType::new("business_day", Frequency::Daily, EndType::NoEnd, "1", "account.start_date")
-        .with_adjustment(BusinessDayAdjustment::NextWorkingDay),
+        .with_adjustment(BusinessDayCalculation::NextBusinessDay),
 );
 p.add_scheduled_transaction(
     "sweep_excess", "business_day", Timing::EndOfDay, "sweep_out",
@@ -2149,7 +2149,7 @@ assert_eq!(rt.position(&acc, "accrued")?, dec!(18.4)); // 10.00 + 8.40
 ```
 
 * **Design & production notes:** Scheduled transactions execute in insertion order at `Timing::EndOfDay`,
-  so `accrual` (`NoAdjustment`) earns daily interest on `sweep_reserve` on every calendar day including
-  weekends and US/German bank holidays, while `business_day` (`NextWorkingDay` on `["US", "DE"]`)
+  so `accrual` (`AnyDay`) earns daily interest on `sweep_reserve` on every calendar day including
+  weekends and US/German bank holidays, while `business_day` (`NextBusinessDay` on `["US", "DE"]`)
   restricts cash sweeps to days when both clearing systems are open. Zero-balance accounts (`ZBA`)
   are the special case where `target_balance` is `0`.

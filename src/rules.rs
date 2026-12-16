@@ -1,6 +1,6 @@
 //! Account terms supplied independently of the product.
 use crate::account::{AccountCore, evaluate_schedule};
-use crate::calendars::{bind_schedule, canonicalize_names, compute_calendar_hash};
+use crate::calendars::{bind_schedule, compute_calendar_hash};
 use crate::error::Error;
 use crate::expressions::AccountExpressions;
 use crate::model::{
@@ -10,7 +10,7 @@ use crate::model::{
 use crate::namespaces::AccountRateNamespace;
 use crate::plan::{Expr, Period, account_plan, evaluate_schedule_bodies, plan_with_rules};
 use crate::runtime::AccountTypeRuntime;
-use crate::schedule::Schedule;
+use business_calendar::Schedule;
 use jiff::civil::Date;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
@@ -81,7 +81,8 @@ pub struct AccountRule {
 
 impl AccountRule {
     /// The period in which this version applies.
-    pub fn period(&self) -> Period {
+    #[must_use]
+    pub const fn period(&self) -> Period {
         Period {
             from: self.effective_from,
             to: self.effective_to,
@@ -89,7 +90,8 @@ impl AccountRule {
     }
 
     /// The kind of rule being added, replaced, or suppressed.
-    pub fn kind(&self) -> RuleKind {
+    #[must_use]
+    pub const fn kind(&self) -> RuleKind {
         match &self.action {
             RuleAction::Add(body) | RuleAction::Replace(body) => body.kind(),
             RuleAction::Suppress { kind, .. } => *kind,
@@ -97,6 +99,7 @@ impl AccountRule {
     }
 
     /// The account name for an add or the product name for a replace or suppress.
+    #[must_use]
     pub fn name(&self) -> &str {
         match &self.action {
             RuleAction::Add(body) | RuleAction::Replace(body) => body.name(),
@@ -161,7 +164,7 @@ pub enum RuleBody {
 }
 
 impl RuleBody {
-    fn kind(&self) -> RuleKind {
+    const fn kind(&self) -> RuleKind {
         match self {
             Self::Schedule { .. } => RuleKind::Schedule,
             Self::ScheduledTransaction(_) => RuleKind::ScheduledTransaction,
@@ -218,7 +221,7 @@ pub enum AccountChange {
 }
 
 /// Apply a nonempty batch to a clone of the account core and return its earliest affected date.
-pub(crate) fn apply_to_clone(
+pub fn apply_to_clone(
     rt: &AccountTypeRuntime,
     acc: &AccountCore,
     changes: &[AccountChange],
@@ -318,7 +321,7 @@ fn set_dated_value<T>(
     Ok(())
 }
 
-pub(crate) struct CheckCtx<'a> {
+pub struct CheckCtx<'a> {
     pub(crate) p: &'a AccountType,
     pub(crate) rt: &'a AccountTypeRuntime,
     pub(crate) start_date: Option<Date>,
@@ -326,11 +329,11 @@ pub(crate) struct CheckCtx<'a> {
     pub(crate) calendar_names: &'a [String],
 }
 
-pub(crate) fn compile_account_expr(rt: &AccountTypeRuntime, src: &str) -> Result<Expr, Error> {
+pub fn compile_account_expr(rt: &AccountTypeRuntime, src: &str) -> Result<Expr, Error> {
     rt.account_expressions.get(src)
 }
 
-pub(crate) fn check_load(c: &CheckCtx<'_>, rules: &[AccountRule]) -> Result<(), Error> {
+pub fn check_load(c: &CheckCtx<'_>, rules: &[AccountRule]) -> Result<(), Error> {
     if rules.is_empty() {
         return Ok(());
     }
@@ -386,7 +389,7 @@ impl AccountRule {
         (self.is_add(), self.kind(), self.name())
     }
 
-    fn is_add(&self) -> bool {
+    const fn is_add(&self) -> bool {
         matches!(self.action, RuleAction::Add(_))
     }
 
@@ -394,7 +397,7 @@ impl AccountRule {
         self.effective_to == Some(self.effective_from)
     }
 
-    pub(crate) fn body(&self) -> Option<&RuleBody> {
+    pub(crate) const fn body(&self) -> Option<&RuleBody> {
         match &self.action {
             RuleAction::Add(body) | RuleAction::Replace(body) => Some(body),
             RuleAction::Suppress { .. } => None,
@@ -407,7 +410,7 @@ impl AccountRule {
 }
 
 impl RuleKind {
-    fn label(self) -> &'static str {
+    const fn label(self) -> &'static str {
         match self {
             Self::Schedule => "schedule",
             Self::ScheduledTransaction => "scheduled transaction",
@@ -434,10 +437,6 @@ impl RuleBody {
     }
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "baseline when the complexity limits were set in 0.3.2; split it up to remove this"
-)]
 fn check_rule(c: &CheckCtx<'_>, rule: &AccountRule, groups: &RuleGroups<'_>) -> Result<(), Error> {
     let product = c.p;
     let name = rule.name();
@@ -480,141 +479,162 @@ fn check_rule(c: &CheckCtx<'_>, rule: &AccountRule, groups: &RuleGroups<'_>) -> 
         .and_then(AccountRule::body);
     match body {
         RuleBody::ScheduledTransaction(s) => {
-            if let Some(account_schedule) = s.schedule.strip_prefix("account:") {
-                if !rule.is_add() {
-                    return Err(Error::InvalidRule(
-                        "a replacement scheduled transaction must name a product schedule".into(),
-                    ));
-                }
-                if !groups.contains_key(&(true, RuleKind::Schedule, account_schedule)) {
-                    return Err(Error::InvalidRule(format!(
-                        "no account schedule '{account_schedule}'"
-                    )));
-                }
-            } else {
-                product.schedule_type(&s.schedule)?;
-            }
-            product.transaction_type(&s.transaction_type)?;
-            let (reference, context) = match first_add {
+            let reference = match first_add {
                 Some(RuleBody::ScheduledTransaction(first)) => {
-                    (Some(first), "versions of an added rule share")
+                    Some((first, "versions of an added rule share"))
                 }
-                _ => (scheduled, "a replacement keeps"),
+                _ => scheduled.map(|r| (r, "a replacement keeps")),
             };
-            if let Some(reference) = reference {
-                if s.transaction_type != reference.transaction_type {
-                    return Err(Error::InvalidRule(format!(
-                        "{context} the transaction type of scheduled transaction {name}"
-                    )));
-                }
-                if s.timing != reference.timing {
-                    return Err(Error::InvalidRule(format!(
-                        "{context} the timing of scheduled transaction {name}"
-                    )));
-                }
-            }
+            check_scheduled_rule(product, rule, s, reference, groups)?;
         }
         RuleBody::Trigger(t) => {
-            product.transaction_type(&t.trigger)?;
-            product.transaction_type(&t.generated)?;
-            let (reference, context) = match first_add {
-                Some(RuleBody::Trigger(first)) => (Some(first), "versions of an added rule share"),
-                _ => (trigger, "a replacement keeps"),
+            let reference = match first_add {
+                Some(RuleBody::Trigger(first)) => Some((first, "versions of an added rule share")),
+                _ => trigger.map(|r| (r, "a replacement keeps")),
             };
-            if let Some(reference) = reference {
-                if t.trigger != reference.trigger {
-                    return Err(Error::InvalidRule(format!(
-                        "{context} the triggering transaction type of trigger {name}"
-                    )));
-                }
-                if t.generated != reference.generated {
-                    return Err(Error::InvalidRule(format!(
-                        "{context} the generated transaction type of trigger {name}"
-                    )));
-                }
-            }
+            check_trigger_rule(product, name, t, reference)?;
         }
         RuleBody::Rate { tiers, .. } => check_rate_shape(tiers)?,
         RuleBody::Schedule {
             definition,
             evaluated,
-        } => {
-            let ctx_name = format!("schedule '{}'", definition.name);
-            let def_canon =
-                c.rt.calendars()
-                    .validate_and_canonicalize(&definition.calendar_names, &ctx_name)
-                    .map_err(Error::InvalidRule)?;
-            if definition.business_day_adjustment.requires_calendar() {
-                let effective = if !def_canon.is_empty() {
-                    &def_canon
-                } else if !c.calendar_names.is_empty() {
-                    c.calendar_names
-                } else {
-                    c.rt.calendars().defaults()
-                };
-                if effective.is_empty() {
-                    return Err(Error::InvalidRule(format!(
-                        "schedule '{}' uses {:?} but no calendar was selected and the runtime has no default calendar",
-                        definition.name, definition.business_day_adjustment
-                    )));
-                }
-                c.rt.calendars()
-                    .resolve_canonical(effective, &ctx_name)
-                    .map_err(Error::InvalidRule)?;
-            }
-            if c.check_evaluated {
-                match evaluated {
-                    None if rule.is_empty() => {}
-                    None => {
-                        return Err(Error::InvalidRule(
-                            "schedule rule is missing its evaluated schedule".into(),
-                        ));
-                    }
-                    Some(schedule) => {
-                        if schedule.interval < 1 {
-                            return Err(Error::InvalidRule(format!(
-                                "schedule '{}' interval must be at least 1, got {}",
-                                definition.name, schedule.interval
-                            )));
-                        }
-                        if schedule.adjustment != definition.business_day_adjustment {
-                            return Err(Error::InvalidRule(format!(
-                                "schedule '{}' evaluated adjustment {:?} does not match definition {:?}",
-                                definition.name,
-                                schedule.adjustment,
-                                definition.business_day_adjustment
-                            )));
-                        }
-                        let eval_canon = if schedule.calendar_names.is_empty() {
-                            Vec::new()
-                        } else {
-                            let validated =
-                                c.rt.calendars()
-                                    .validate_and_canonicalize(&schedule.calendar_names, &ctx_name)
-                                    .map_err(Error::InvalidRule)?;
-                            canonicalize_names(&validated, &ctx_name).map_err(Error::InvalidRule)?
-                        };
-                        if eval_canon != def_canon {
-                            return Err(Error::InvalidRule(format!(
-                                "schedule '{}' evaluated calendars {:?} do not match definition {:?}",
-                                definition.name, schedule.calendar_names, definition.calendar_names
-                            )));
-                        }
-                        bind_schedule(
-                            c.rt.calendars(),
-                            c.calendar_names,
-                            &definition.name,
-                            schedule,
-                        )
-                        .map_err(Error::InvalidRule)?;
-                    }
-                }
-            }
-        }
+        } => check_schedule_rule(c, rule, definition, evaluated.as_ref())?,
     }
     for src in body.expressions() {
         compile_account_expr(c.rt, src)?;
     }
+    Ok(())
+}
+
+/// A scheduled-transaction rule: its schedule and transaction type exist, and it keeps the
+/// transaction type and timing of `reference` (the rule it replaces, or the first version of an
+/// added rule), whose label says which.
+fn check_scheduled_rule(
+    product: &AccountType,
+    rule: &AccountRule,
+    s: &ScheduledTransaction,
+    reference: Option<(&ScheduledTransaction, &str)>,
+    groups: &RuleGroups<'_>,
+) -> Result<(), Error> {
+    if let Some(account_schedule) = s.schedule.strip_prefix("account:") {
+        if !rule.is_add() {
+            return Err(Error::InvalidRule(
+                "a replacement scheduled transaction must name a product schedule".into(),
+            ));
+        }
+        if !groups.contains_key(&(true, RuleKind::Schedule, account_schedule)) {
+            return Err(Error::InvalidRule(format!(
+                "no account schedule '{account_schedule}'"
+            )));
+        }
+    } else {
+        product.schedule_type(&s.schedule)?;
+    }
+    product.transaction_type(&s.transaction_type)?;
+    if let Some((reference, context)) = reference {
+        let name = rule.name();
+        if s.transaction_type != reference.transaction_type {
+            return Err(Error::InvalidRule(format!(
+                "{context} the transaction type of scheduled transaction {name}"
+            )));
+        }
+        if s.timing != reference.timing {
+            return Err(Error::InvalidRule(format!(
+                "{context} the timing of scheduled transaction {name}"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// A trigger rule: its transaction types exist, and it keeps those of `reference`.
+fn check_trigger_rule(
+    product: &AccountType,
+    name: &str,
+    t: &TriggeredTransaction,
+    reference: Option<(&TriggeredTransaction, &str)>,
+) -> Result<(), Error> {
+    product.transaction_type(&t.trigger)?;
+    product.transaction_type(&t.generated)?;
+    if let Some((reference, context)) = reference {
+        if t.trigger != reference.trigger {
+            return Err(Error::InvalidRule(format!(
+                "{context} the triggering transaction type of trigger {name}"
+            )));
+        }
+        if t.generated != reference.generated {
+            return Err(Error::InvalidRule(format!(
+                "{context} the generated transaction type of trigger {name}"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// A schedule rule: its calendars resolve, and, when evaluated schedules are checked, the
+/// evaluated schedule matches the definition.
+fn check_schedule_rule(
+    c: &CheckCtx<'_>,
+    rule: &AccountRule,
+    definition: &ScheduleType,
+    evaluated: Option<&Schedule>,
+) -> Result<(), Error> {
+    let ctx_name = format!("schedule '{}'", definition.name);
+    let def_canon =
+        c.rt.calendars()
+            .validate_and_canonicalize(&definition.calendar_names, &ctx_name)
+            .map_err(Error::InvalidRule)?;
+    if definition.business_day_adjustment.requires_calendar() {
+        let effective = if !def_canon.is_empty() {
+            &def_canon
+        } else if !c.calendar_names.is_empty() {
+            c.calendar_names
+        } else {
+            c.rt.calendars().defaults()
+        };
+        if effective.is_empty() {
+            return Err(Error::InvalidRule(format!(
+                "schedule '{}' uses {:?} but no calendar was selected and the runtime has no default calendar",
+                definition.name, definition.business_day_adjustment
+            )));
+        }
+        c.rt.calendars()
+            .resolve_canonical(effective, &ctx_name)
+            .map_err(Error::InvalidRule)?;
+    }
+    if !c.check_evaluated {
+        return Ok(());
+    }
+    match evaluated {
+        None if rule.is_empty() => Ok(()),
+        None => Err(Error::InvalidRule(
+            "schedule rule is missing its evaluated schedule".into(),
+        )),
+        Some(schedule) => check_evaluated_schedule(c, definition, schedule),
+    }
+}
+
+/// An evaluated schedule matches its definition's interval and adjustment, and its definition's
+/// calendars bind.
+fn check_evaluated_schedule(
+    c: &CheckCtx<'_>,
+    definition: &ScheduleType,
+    schedule: &Schedule,
+) -> Result<(), Error> {
+    if schedule.interval < 1 {
+        return Err(Error::InvalidRule(format!(
+            "schedule '{}' interval must be at least 1, got {}",
+            definition.name, schedule.interval
+        )));
+    }
+    if schedule.adjustment != definition.business_day_adjustment {
+        return Err(Error::InvalidRule(format!(
+            "schedule '{}' evaluated adjustment {:?} does not match definition {:?}",
+            definition.name, schedule.adjustment, definition.business_day_adjustment
+        )));
+    }
+    bind_schedule(c.rt.calendars(), c.calendar_names, definition, schedule)
+        .map_err(Error::InvalidRule)?;
     Ok(())
 }
 
@@ -640,6 +660,14 @@ fn check_rate_shape(tiers: &[RateTier]) -> Result<(), Error> {
 }
 
 fn check_transaction_rules(product: &AccountType, rules: &[AccountRule]) -> Result<(), Error> {
+    fn add(product: &mut AccountType, body: &RuleBody) {
+        match body {
+            RuleBody::Trigger(t) => product.triggered_transactions.push(t.clone()),
+            RuleBody::ScheduledTransaction(s) => product.scheduled_transactions.push(s.clone()),
+            _ => unreachable!("only transaction rules contribute to the union"),
+        }
+    }
+
     let mut scheduled_names = HashSet::new();
     let entries: Vec<_> = rules
         .iter()
@@ -658,14 +686,6 @@ fn check_transaction_rules(product: &AccountType, rules: &[AccountRule]) -> Resu
         .collect();
     if entries.is_empty() {
         return Ok(());
-    }
-
-    fn add(product: &mut AccountType, body: &RuleBody) {
-        match body {
-            RuleBody::Trigger(t) => product.triggered_transactions.push(t.clone()),
-            RuleBody::ScheduledTransaction(s) => product.scheduled_transactions.push(s.clone()),
-            _ => unreachable!("only transaction rules contribute to the union"),
-        }
     }
 
     let mut union = product.clone();
@@ -691,7 +711,7 @@ fn check_transaction_rules(product: &AccountType, rules: &[AccountRule]) -> Resu
     unreachable!("the same union failed its checks before replay")
 }
 
-pub(crate) fn check_attach(
+pub fn check_attach(
     c: &CheckCtx<'_>,
     before: &[AccountRule],
     after: &[AccountRule],
@@ -719,11 +739,7 @@ pub(crate) fn check_attach(
 }
 
 /// Validate a close as requested, including requests that would leave the rule set unchanged.
-pub(crate) fn check_close(
-    rule: Option<&AccountRule>,
-    id: &str,
-    effective_to: Date,
-) -> Result<(), Error> {
+pub fn check_close(rule: Option<&AccountRule>, id: &str, effective_to: Date) -> Result<(), Error> {
     let rule =
         rule.ok_or_else(|| Error::InvalidRule(format!("rule {id}: no existing rule version")))?;
     if effective_to < rule.effective_from {
@@ -903,7 +919,7 @@ mod tests {
         let b = rate("b", 3, None, RuleAction::Add, "bonus", dec!(100));
         let other = rate("other", 2, None, RuleAction::Add, "other", dec!(100));
         let reader = reader();
-        rt.check_rules(std::slice::from_ref(&reader)).unwrap();
+        rt.check_rules(std::slice::from_ref(&reader), &[]).unwrap();
         let unknown = check_attach(&ctx, &[], &[reader.clone(), a.clone(), b.clone()]).unwrap_err();
         assert!(matches!(unknown, Error::InvalidRule(_)));
         assert!(unknown.message().contains("accountRate.other"));

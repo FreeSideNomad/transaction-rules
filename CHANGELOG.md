@@ -1,5 +1,72 @@
 # Changelog
 
+## 0.4.0 (2026-12-15)
+
+Removes duplicate API added in the 0.3 line, and moves schedules to `business-calendar` 0.2.
+Saved accounts and product JSON from 0.3 must be rewritten (see the schedule entry below).
+
+Behaviour changes:
+- On projections of live accounts, `forecast` to a date before the open day returns
+  `Error::InvalidParams` (it did nothing), and `apply_calculated_instalment` leaves the slots on or
+  before the open day alone, as solves already did.
+- Live accounts stop a schedule at its 50-year horizon, as forecasts do (they ran past it).
+- A schedule supplied in `OpenParams::schedules` adjusts by its definition's calendars.
+- At open, a due date before the account start that is scheduled on or after it is checked across
+  the schedule's dates, not only the first.
+
+- **Schedules come from `business-calendar` 0.2.** `Schedule`, `Frequency`, `EndType`,
+  `HORIZON_YEARS` and `horizon` are re-exported from it, with the Python original's two queries,
+  `is_due` and `get_all_dates`, and `occurrences` (due dates in a window with the scheduled date
+  each comes from). Their errors are `CalendarError`; account queries still return `Error`.
+  - `BusinessDayAdjustment` is removed; schedules use `BusinessDayCalculation`. Migration, in code
+    and in product and saved-account JSON: `NoAdjustment` → `AnyDay`, `NextWorkingDay` →
+    `NextBusinessDay`, `PreviousWorkingDay` → `PreviousBusinessDay`, `ClosestWorkingDay` →
+    `ClosestBusinessDayOrNext`, `NextWorkingDayThisMonthOrPrevious` →
+    `NextBusinessDayThisMonthOrPrevious`.
+  - `Schedule::is_due_on` is removed: `is_due` is the one query, with the horizon.
+  - `Schedule::calendar_names` and `Schedule::with_calendars` are removed: a schedule's calendars
+    come from its `ScheduleType`, then the account, then the runtime default. The calendar hash no
+    longer covers per-schedule names, so a 0.3 account saved with calendars fails to reopen with
+    `Error::AccountMismatch`; open it again from its parameters.
+
+- **One set of instalment calls for both account types.** `calculate_payment`,
+  `calculate_payment_from`, `apply_calculated_instalment`, `fix_instalment`, `unfix_instalment`,
+  `instalments` and `payment_cutoff` take any `A: ChangeableAccount` (a `ForecastAccount` or a
+  `LiveAccount`), the way `apply_changes` already did. On a live account they keep 0.3.2's rules:
+  slots on or before the open day are history, and solves start from the live positions.
+  Removed: `calculate_payment_live`, `calculate_payment_from_live`,
+  `apply_calculated_instalment_live`, `fix_instalment_live`, `unfix_instalment_live`,
+  `instalments_live`, `payment_cutoff_live`. Migration: drop the `_live` suffix.
+- **`projection` replaces `forecast_live` and `forecast_live_with_external`.**
+  `AccountTypeRuntime::projection(&LiveAccount) -> Result<ForecastAccount, Error>` returns a
+  forecast account that continues the live account from its open day; forecast or solve it like
+  any forecast account. Migration: `rt.forecast_live(&live, to)?` becomes
+  `{ let mut p = rt.projection(&live)?; rt.forecast(&mut p, to)?; p }` (`forecast_with_external`
+  for the `_with_external` form). Forecasting a projection to a date before its open day returns
+  `Error::InvalidParams`, as `forecast_live` did.
+- **`check_rules` takes the account calendars.** `check_rules(rules, account_calendars)` replaces
+  `check_rules` and `check_rules_with_calendars`. Migration: add `&[]` to `check_rules` calls;
+  rename `check_rules_with_calendars` to `check_rules`.
+- **`Schedule` queries take the calendar.** `is_due(date, calendar)` and
+  `get_all_dates(to, calendar)` take an `Option<&CalendarIndex>` and replace the `_with` variants.
+  Migration: add `None` to calls without a calendar; drop `_with` from the others.
+- **Plural calendar setters only.** `OpenParams::with_calendar`, `ScheduleType::with_calendar`,
+  `Schedule::with_calendar` and `RuntimeBuilder::default_calendar` are removed. Migration:
+  `.with_calendar("GB")` becomes `.with_calendars(["GB"])`, likewise `default_calendars`.
+- **`Expressions::evaluate` is no longer public.** Use `AccountTypeRuntime::evaluate`, which also
+  checks the account and sets the value date. `Expressions::expr_id` and `eval` stay as the
+  precompiled fast path.
+- **Lint gate: clippy's whole `pedantic` and `nursery` groups** for library code, with every
+  finding fixed (256 at the start of 0.4.0). Visible effects: `#[must_use]` on builders and
+  getters; 26 functions are `const fn` (a promise that they stay free of side effects);
+  `AccountType`, `AccountState`, `RateType`, `TransactionType` and `InstalmentType` derive
+  `Eq`; `# Errors` docs on every fallible
+  public function. Items inside private modules are `pub` (clippy's `redundant_pub_crate`
+  convention; the public API is what `lib.rs` re-exports). The one exception is `float_cmp` in
+  `brentq`, whose exact zero and same-point tests are part of the algorithm.
+- **`brentq` uses fused multiply-add** (`mul_add`) and `f64::midpoint` where clippy suggests them.
+  Every golden figure and solver step count in the tests is unchanged.
+
 ## 0.3.2 (2026-12-15)
 
 Live accounts support products with an instalment. No existing method signature changes; the only

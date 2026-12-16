@@ -28,7 +28,7 @@ fn overlapping_suppresses_are_refused() {
         suppress(RuleKind::ScheduledTransaction, "monthly_fee"),
     );
     assert_eq!(
-        msg(rt().check_rules(&[a.clone(), b])),
+        msg(rt().check_rules(&[a.clone(), b], &[])),
         "rule b overlaps rule a for scheduled transaction monthly_fee"
     );
     let c = rule(
@@ -37,7 +37,7 @@ fn overlapping_suppresses_are_refused() {
         None,
         suppress(RuleKind::ScheduledTransaction, "monthly_fee"),
     );
-    rt().check_rules(&[a, c]).unwrap(); // touching periods are fine
+    rt().check_rules(&[a, c], &[]).unwrap(); // touching periods are fine
 }
 
 #[test]
@@ -62,7 +62,7 @@ fn a_replace_and_a_suppress_may_not_overlap() {
         suppress(RuleKind::ScheduledTransaction, "monthly_fee"),
     );
     assert_eq!(
-        msg(rt().check_rules(&[r, s])),
+        msg(rt().check_rules(&[r, s], &[])),
         "rule s overlaps rule r for scheduled transaction monthly_fee"
     );
 }
@@ -76,7 +76,7 @@ fn names_must_resolve() {
         suppress(RuleKind::ScheduledTransaction, "nope"),
     );
     assert_eq!(
-        msg(rt().check_rules(&[x])),
+        msg(rt().check_rules(&[x], &[])),
         "rule x: the product has no scheduled transaction 'nope'"
     );
     let y = rule(
@@ -92,7 +92,7 @@ fn names_must_resolve() {
         )),
     );
     assert_eq!(
-        msg(rt().check_rules(&[y])),
+        msg(rt().check_rules(&[y], &[])),
         "rule y: no account schedule 'nope'"
     );
     let z = rule(
@@ -108,7 +108,7 @@ fn names_must_resolve() {
         )),
     );
     assert_eq!(
-        msg(rt().check_rules(&[z])),
+        msg(rt().check_rules(&[z], &[])),
         "rule z: unknown transaction type 'transfer'"
     );
 }
@@ -129,7 +129,7 @@ fn a_replace_keeps_its_type_and_timing() {
         )),
     );
     assert_eq!(
-        msg(rt().check_rules(&[r])),
+        msg(rt().check_rules(&[r], &[])),
         "rule r: a replacement keeps the timing of scheduled transaction monthly_fee"
     );
 }
@@ -147,7 +147,7 @@ fn trigger_cycles_through_product_triggers_are_refused() {
         RuleAction::Add(trigger("b_a", "sweep_out", "deposit", "0")),
     );
     assert_eq!(
-        msg(rt.check_rules(&[r])),
+        msg(rt.check_rules(&[r], &[])),
         "rule r: triggered transactions form a cycle: deposit -> sweep_out -> deposit"
     );
 }
@@ -166,7 +166,7 @@ fn expressions_must_compile() {
             "account.nope",
         )),
     );
-    assert!(msg(rt().check_rules(&[r])).starts_with("rule r: in expression `account.nope`"));
+    assert!(msg(rt().check_rules(&[r], &[])).starts_with("rule r: in expression `account.nope`"));
 }
 
 #[test]
@@ -178,7 +178,7 @@ fn rate_checks() {
         None,
         RuleAction::Replace(rate("interest", &[(dec!(0), dec!(50000), dec!(0.07))])),
     );
-    rt().check_rules(&[short]).unwrap(); // reach is an attach-only check
+    rt().check_rules(&[short], &[]).unwrap(); // reach is an attach-only check
     let gap = rule(
         "g",
         d(2027, 3, 1),
@@ -192,7 +192,7 @@ fn rate_checks() {
         )),
     );
     assert_eq!(
-        msg(rt().check_rules(&[gap])),
+        msg(rt().check_rules(&[gap], &[])),
         "rule g: rate tiers must start at 0 and be contiguous"
     );
     let inverted = rule(
@@ -202,7 +202,7 @@ fn rate_checks() {
         RuleAction::Replace(rate("interest", &[(dec!(0), dec!(0), dec!(0.01))])),
     );
     assert_eq!(
-        msg(rt().check_rules(&[inverted])),
+        msg(rt().check_rules(&[inverted], &[])),
         "rule i: a rate tier must have from < to"
     );
     let sup = rule(
@@ -212,7 +212,7 @@ fn rate_checks() {
         suppress(RuleKind::Rate, "interest"),
     );
     assert_eq!(
-        msg(rt().check_rules(&[sup])),
+        msg(rt().check_rules(&[sup], &[])),
         "rule u: a rate table cannot be suppressed; replace it with a zero rate"
     );
 }
@@ -232,7 +232,7 @@ fn an_add_may_reuse_a_product_name() {
             "1",
         )),
     );
-    rt().check_rules(&[r]).unwrap();
+    rt().check_rules(&[r], &[]).unwrap();
 }
 
 #[test]
@@ -278,9 +278,9 @@ fn a_cancelled_version_does_not_hide_an_overlap() {
             "1",
         )),
     );
-    rt().check_rules(&[a.clone(), b.clone()]).unwrap();
+    rt().check_rules(&[a.clone(), b.clone()], &[]).unwrap();
     assert_eq!(
-        msg(rt().check_rules(&[a, b, c])),
+        msg(rt().check_rules(&[a, b, c], &[])),
         "rule c overlaps rule a for scheduled transaction monthly_fee"
     );
 }
@@ -301,7 +301,7 @@ fn kind_conflicts_identify_the_offending_rule() {
         RuleAction::Add(trigger("other", "deposit", "sweep_out", "0")),
     );
     let runtime = AccountTypeRuntime::new(fee_test_product(true)).unwrap();
-    let error = msg(runtime.check_rules(&[conflict, valid]));
+    let error = msg(runtime.check_rules(&[conflict, valid], &[]));
     assert!(error.starts_with("rule conflict: frozen type"));
     assert!(error.contains("may be triggered only by frozen types"));
 }
@@ -912,7 +912,9 @@ fn added_trigger_versions_must_share_trigger_and_generated_types() {
         None,
         RuleAction::Add(trigger("sweep", "withdrawal", "sweep_out", "1")),
     );
-    let err = rt.check_rules(&[v1.clone(), diff_trigger]).unwrap_err();
+    let err = rt
+        .check_rules(&[v1.clone(), diff_trigger], &[])
+        .unwrap_err();
     assert!(matches!(err, Error::InvalidRule(_)));
     assert!(
         err.message().contains("versions of an added rule share"),
@@ -926,7 +928,7 @@ fn added_trigger_versions_must_share_trigger_and_generated_types() {
         None,
         RuleAction::Add(trigger("sweep", "deposit", "standing_order_out", "1")),
     );
-    let err = rt.check_rules(&[v1, diff_generated]).unwrap_err();
+    let err = rt.check_rules(&[v1, diff_generated], &[]).unwrap_err();
     assert!(matches!(err, Error::InvalidRule(_)));
     assert!(
         err.message().contains("versions of an added rule share"),

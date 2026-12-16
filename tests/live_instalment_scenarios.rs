@@ -120,7 +120,7 @@ impl Ledger {
 
     /// Record the slots, and check that none on or before an earlier open day has changed.
     fn observe(&mut self, rt: &AccountTypeRuntime, acc: &LiveAccount) {
-        let now = rt.instalments_live(acc);
+        let now = rt.instalments(acc);
         let by_date: BTreeMap<Date, Decimal> = now.iter().copied().collect();
         for (open_day, earlier) in &self.seen {
             for (date, amount) in earlier.iter().filter(|(date, _)| date <= open_day) {
@@ -149,14 +149,18 @@ impl Ledger {
 /// the balance the solve reported (zero when the last payment is adjusted, else a few cents
 /// overpaid at most).
 fn assert_repays(rt: &AccountTypeRuntime, acc: &LiveAccount, solved: &Solved) {
-    let cutoff = rt.payment_cutoff_live(acc).unwrap().unwrap();
-    let end = rt.forecast_live(acc, cutoff.tomorrow().unwrap()).unwrap();
+    let cutoff = rt.payment_cutoff(acc).unwrap().unwrap();
+    let end = {
+        let mut p = rt.projection(acc).unwrap();
+        rt.forecast(&mut p, cutoff.tomorrow().unwrap()).unwrap();
+        p
+    };
     assert_eq!(rt.position(&end, "principal").unwrap(), solved.balance);
     assert!(solved.balance <= dec!(0) && solved.balance > dec!(-1));
 }
 
 fn amount_on(rt: &AccountTypeRuntime, acc: &LiveAccount, date: Date) -> Decimal {
-    rt.instalments_live(acc)
+    rt.instalments(acc)
         .into_iter()
         .find(|(d, _)| *d == date)
         .unwrap_or_else(|| panic!("no instalment on {date}"))
@@ -174,8 +178,8 @@ fn a_live_loan_recalculates_its_future_instalments_through_its_life() {
     ledger.take(&rt, &mut acc);
 
     // 1. Disbursement day: solve the 36 instalments from the opening positions.
-    let p0 = rt.calculate_payment_live(&mut acc, true).unwrap();
-    assert_eq!(rt.instalments_live(&acc).len(), 36);
+    let p0 = rt.calculate_payment(&mut acc, true).unwrap();
+    assert_eq!(rt.instalments(&acc).len(), 36);
     assert_repays(&rt, &acc, &p0);
     ledger.observe(&rt, &acc);
 
@@ -195,7 +199,7 @@ fn a_live_loan_recalculates_its_future_instalments_through_its_life() {
     };
     assert_eq!(rt.post(&mut acc, &prepay).unwrap(), PostOutcome::Posted);
     ledger.take(&rt, &mut acc);
-    let p1 = rt.calculate_payment_live(&mut acc, true).unwrap();
+    let p1 = rt.calculate_payment(&mut acc, true).unwrap();
     assert!(p1.payment < p0.payment);
     assert_eq!(amount_on(&rt, &acc, d(2027, 6, 15)), p0.payment);
     assert_eq!(amount_on(&rt, &acc, d(2027, 7, 15)), p1.payment);
@@ -280,7 +284,7 @@ fn a_live_loan_recalculates_its_future_instalments_through_its_life() {
         .solved
         .unwrap();
     assert!(skip.payment > down.payment);
-    let slots = rt.instalments_live(&acc);
+    let slots = rt.instalments(&acc);
     assert!(
         !slots
             .iter()
@@ -301,10 +305,10 @@ fn a_live_loan_recalculates_its_future_instalments_through_its_life() {
     ledger.observe(&rt, &acc);
     // The re-solves by apply_changes overpay by a few cents; settle the last payment exactly.
     assert_eq!(
-        rt.calculate_payment_live(&mut acc, false).unwrap().payment,
+        rt.calculate_payment(&mut acc, false).unwrap().payment,
         skip.payment
     );
-    let exact = rt.calculate_payment_live(&mut acc, true).unwrap();
+    let exact = rt.calculate_payment(&mut acc, true).unwrap();
     assert_eq!(exact.balance, dec!(0));
     assert_eq!(exact.payment, skip.payment);
     assert_repays(&rt, &acc, &exact);
@@ -317,7 +321,7 @@ fn a_live_loan_recalculates_its_future_instalments_through_its_life() {
     assert_eq!(rt.position(&acc, "principal").unwrap(), dec!(0));
 
     // Every instalment posted is the amount its slot holds, and each slot was posted once.
-    let slots: BTreeMap<Date, Decimal> = rt.instalments_live(&acc).into_iter().collect();
+    let slots: BTreeMap<Date, Decimal> = rt.instalments(&acc).into_iter().collect();
     assert_eq!(ledger.amounts(&rt, "repay"), slots);
     let changes = [
         p0.payment,
@@ -345,7 +349,7 @@ fn an_untouched_live_loan_follows_its_forecast() {
     let mut live = rt.open_live(params()).unwrap();
     let mut f = rt.open(params()).unwrap();
     assert_eq!(
-        rt.calculate_payment_live(&mut live, true).unwrap(),
+        rt.calculate_payment(&mut live, true).unwrap(),
         rt.calculate_payment(&mut f, true).unwrap()
     );
     let mut day = live.open_day();
@@ -369,15 +373,15 @@ fn an_untouched_live_loan_follows_its_forecast() {
 fn a_mid_life_recalculation_matches_a_forecast_solve_with_the_paid_instalments_fixed() {
     let rt = runtime();
     let mut live = rt.open_live(params()).unwrap();
-    rt.calculate_payment_live(&mut live, false).unwrap();
+    rt.calculate_payment(&mut live, false).unwrap();
     rt.advance(&mut live, d(2028, 3, 1)).unwrap();
     rt.take_postings(&mut live).unwrap();
     let solved = rt
-        .calculate_payment_from_live(&mut live, d(2028, 3, 2), false)
+        .calculate_payment_from(&mut live, d(2028, 3, 2), false)
         .unwrap();
 
     let mut f = rt.open(params()).unwrap();
-    for (date, amount) in rt.instalments_live(&live) {
+    for (date, amount) in rt.instalments(&live) {
         if date < d(2028, 3, 1) {
             rt.fix_instalment(&mut f, date, amount).unwrap();
         }
@@ -386,5 +390,5 @@ fn a_mid_life_recalculation_matches_a_forecast_solve_with_the_paid_instalments_f
         .calculate_payment_from(&mut f, d(2028, 3, 2), false)
         .unwrap();
     assert_eq!(solved.payment, expected.payment);
-    assert_eq!(rt.instalments_live(&live), rt.instalments(&f));
+    assert_eq!(rt.instalments(&live), rt.instalments(&f));
 }

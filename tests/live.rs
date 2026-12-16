@@ -198,6 +198,6 @@ fn live_accounts_support_instalments() {
             ..Default::default()
         })
         .unwrap();
-    assert_eq!(rt.payment_cutoff_live(&acc).unwrap(), Some(d(2027, 12, 31)));
-    assert!(!rt.instalments_live(&acc).is_empty());
+    assert_eq!(rt.payment_cutoff(&acc).unwrap(), Some(d(2027, 12, 31)));
+    assert!(!rt.instalments(&acc).is_empty());
 }

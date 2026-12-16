@@ -67,9 +67,9 @@ checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
 
 [[package]]
 name = "business-calendar"
-version = "0.1.0"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "969a9891eef2e8756057a27678e2a8945c71a2c740858b22c7e2314eb3b8889c"
+checksum = "00b6500db04c661df9b437749415d439bfa1035cc14e4d6c4d6def8d2fa5d6f4"
 dependencies = [
  "jiff",
  "serde",
@@ -598,7 +598,7 @@ dependencies = [
 
 [[package]]
 name = "transaction-rules"
-version = "0.3.2"
+version = "0.4.0"
 dependencies = [
  "business-calendar",
  "jiff",

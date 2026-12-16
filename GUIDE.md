@@ -27,7 +27,7 @@ Clean constructors and `Default` implementations are available on configuration 
 (with fluent `.credit(...)`, `.debit(...)`, `.set(...)`, `.frozen()`, `.internal()`, and
 `.validate(...)`), [`ScheduleType::new`](crate::ScheduleType::new) / `ScheduleType::default()`, and
 [`OpenParams::new`](crate::OpenParams::new) with fluent `.with_property(...)`, `.with_date(...)`,
-`.with_schedule(...)`, `.with_rule(...)`, `.with_calendar(...)`, and `.with_calendars(...)`, plus
+`.with_schedule(...)`, `.with_rule(...)`, `.with_calendars([...])`, and `.with_calendars(...)`, plus
 [`ScheduleType::with_adjustment`](crate::ScheduleType::with_adjustment) /
 [`.with_calendars`](crate::ScheduleType::with_calendars). Properties accept [`PropertyValue`](crate::PropertyValue)
 (`Scalar(Decimal)` or `PropertyValue::dated(...)`, with `From<Decimal>`), and dates accept
@@ -42,8 +42,7 @@ a typo fails here and not in the middle of a forecast. `RuntimeBuilder` supports
 * [`variable`](crate::RuntimeBuilder::variable): top-level variables computed from `&AccountCore`.
 * [`function`](crate::RuntimeBuilder::function): standalone functions.
 * [`calendar`](crate::RuntimeBuilder::calendar), [`calendar_calculator`](crate::RuntimeBuilder::calendar_calculator),
-  [`default_calendar`](crate::RuntimeBuilder::default_calendar), and
-  [`default_calendars`](crate::RuntimeBuilder::default_calendars): register named [`Calendar`](crate::Calendar)
+  and [`default_calendars`](crate::RuntimeBuilder::default_calendars): register named [`Calendar`](crate::Calendar)
   values or custom [`BusinessDayCalculator`](crate::BusinessDayCalculator) implementations for
   native business-day schedule adjustment (and runtime defaults).
 * [`namespace`](crate::RuntimeBuilder::namespace): shared objects via `ObjectNamespace::shared`
@@ -78,7 +77,8 @@ Both dereference (`Deref<Target = AccountCore>`) and convert (`AsRef<AccountCore
 [`is_schedule_due`](crate::AccountTypeRuntime::is_schedule_due),
 [`effective_calendar_names`](crate::AccountTypeRuntime::effective_calendar_names)). Live accounts additionally expose
 [`open_day`](crate::LiveAccount::open_day) and
-[`take_postings`](crate::AccountTypeRuntime::take_postings)`(&mut live_acc) -> Result<Vec<Transaction>, Error>`.
+[`take_postings`](crate::AccountTypeRuntime::take_postings), which returns the postings as
+`Result<Vec<Transaction>, Error>`.
 
 ```rust
 use std::sync::Arc;
@@ -319,14 +319,14 @@ times a year; the capitalisation that moves the accrued total is then rounded on
   adjustment (`exclude_dates` takes precedence over both adjusted recurring dates and
   `include_dates`).
 * **Native business-day adjustment:** Schedules support all five
-  [`BusinessDayAdjustment`](crate::BusinessDayAdjustment) conventions (backed by
+  [`BusinessDayCalculation`](crate::BusinessDayCalculation) conventions (backed by
   [`business_calendar`](crate::business_calendar)):
-  * `NoAdjustment` (default) — keep the nominal date; requires no calendar.
-  * `NextWorkingDay` — move a non-business day to the next business day (Following).
-  * `PreviousWorkingDay` — move to the previous business day (Preceding).
-  * `ClosestWorkingDay` — move to the closest business day (equidistant ties go to the next
+  * `AnyDay` (default) — keep the nominal date; requires no calendar.
+  * `NextBusinessDay` — move a non-business day to the next business day (Following).
+  * `PreviousBusinessDay` — move to the previous business day (Preceding).
+  * `ClosestBusinessDayOrNext` — move to the closest business day (equidistant ties go to the next
     business day).
-  * `NextWorkingDayThisMonthOrPrevious` — move to the next business day if in the same year and
+  * `NextBusinessDayThisMonthOrPrevious` — move to the next business day if in the same year and
     month, otherwise the previous business day in that month (Modified Following).
 * **Registering and selecting calendars:** Register concrete [`Calendar`](crate::Calendar) values
   with [`RuntimeBuilder::calendar`](crate::RuntimeBuilder::calendar) (if `is_default` is `true`, it
@@ -338,34 +338,33 @@ times a year; the capitalisation that moves the accrued total is then rounded on
   `BusinessDayCalculator::fingerprint` if changing a custom calendar's availability should
   invalidate saved account bindings. An opaque calculator contributes no definition fingerprint.
   Optionally set
-  runtime defaults with [`default_calendar`](crate::RuntimeBuilder::default_calendar) /
-  [`default_calendars`](crate::RuntimeBuilder::default_calendars). Select single or joint calendars
-  on [`ScheduleType`](crate::ScheduleType) / [`Schedule`](crate::Schedule) via `.with_adjustment` /
-  `.with_calendar` / `.with_calendars`, or per account via [`OpenParams::with_calendar`](crate::OpenParams::with_calendar) /
-  [`.with_calendars`](crate::OpenParams::with_calendars). Multiple calendar names are
+  runtime defaults with [`default_calendars`](crate::RuntimeBuilder::default_calendars). Select single or joint calendars
+  on [`ScheduleType`](crate::ScheduleType) via `.with_adjustment` / `.with_calendars`, or per
+  account via
+  [`OpenParams::with_calendars`](crate::OpenParams::with_calendars). Multiple calendar names are
   canonicalised and intersected into a joint [`CalendarIndex`](crate::CalendarIndex) (a day is open
   only when open in every constituent calendar, including custom
   [`WeekendMask`](crate::WeekendMask) values such as `WeekendMask::FRIDAY_SATURDAY`).
-* **Resolution precedence:** For any adjusted schedule (`adjustment != NoAdjustment`), calendars
-  resolve in strict order: **(1) Schedule** (`Schedule::calendar_names`), **(2) Account**
+* **Resolution precedence:** For any adjusted schedule (`adjustment != AnyDay`), calendars
+  resolve in strict order: **(1) Schedule definition** (`ScheduleType::calendar_names`, which also
+  applies to a schedule supplied in `OpenParams::schedules`), **(2) Account**
   (`OpenParams::calendar_names`), **(3) Runtime default**, or **(4) Error** (`InvalidProduct` /
   `InvalidParams` / `InvalidRule`). An opening occurrence whose adjustment shifts *before*
   `account.start_date` (and is not excluded) is rejected at open with `Error::InvalidParams`.
 * **Nominal bounds, deduplication, and accrual vs. settlement:** `EndDate` and `EndRepeats`
   govern **nominal** dates *before* adjustment (so a weekend maturity nominal date still shifts onto
-  Monday under `NextWorkingDay`, and `EndRepeats` counts nominal occurrences). When multiple nominal
+  Monday under `NextBusinessDay`, and `EndRepeats` counts nominal occurrences). When multiple nominal
   occurrences adjust onto the same business day, the schedule deduplicates them and posts **once**
-  on that business day. **Keep daily accrual schedules unadjusted (`NoAdjustment`) and apply
+  on that business day. **Keep daily accrual schedules unadjusted (`AnyDay`) and apply
   business-day adjustment only to settlement/cashflow schedules** (coupons, disbursements, fees,
   repayments) so daily interest is never skipped or collapsed across weekends/holidays.
-* **Direct queries & `Result` signatures:** [`Schedule::is_due`](crate::Schedule::is_due),
-  [`Schedule::is_due_on`](crate::Schedule::is_due_on), and
-  [`Schedule::get_all_dates`](crate::Schedule::get_all_dates) (along with
-  [`is_due_with`](crate::Schedule::is_due_with),
-  [`is_due_on_with`](crate::Schedule::is_due_on_with), and
-  [`get_all_dates_with`](crate::Schedule::get_all_dates_with)) return `Result<_, Error>` because
-  adjusted schedules fail with `Error::InvalidParams` when no calendar is provided or
-  `Error::Arithmetic` on unadjusted boundaries / fully closed months. On an account, prefer
+* **Direct queries:** [`Schedule`](crate::Schedule) comes from
+  [`business_calendar`](crate::business_calendar). [`Schedule::is_due`](crate::Schedule::is_due),
+  [`Schedule::get_all_dates`](crate::Schedule::get_all_dates) and
+  [`Schedule::occurrences`](crate::Schedule::occurrences) take an optional
+  [`CalendarIndex`](crate::CalendarIndex) and return `Result<_, CalendarError>`: an adjusted
+  schedule fails with `CalendarError::MissingCalendar` when no calendar is provided, or with the
+  calendar's error on an unadjustable boundary or fully closed month. On an account, prefer
   [`AccountTypeRuntime::is_schedule_due`](crate::AccountTypeRuntime::is_schedule_due),
   [`schedule_dates`](crate::AccountTypeRuntime::schedule_dates), and
   [`effective_calendar_names`](crate::AccountTypeRuntime::effective_calendar_names), which apply the
@@ -384,7 +383,7 @@ us.add("Independence Day (Observed)", d(2027, 7, 5));
 let mut ca = Calendar::new("CA", false);
 ca.add("Canada Day", d(2027, 7, 1));
 
-// Daily interest stays unadjusted (`NoAdjustment`); redemption adjusts on joint ["US", "CA"]
+// Daily interest stays unadjusted (`AnyDay`); redemption adjusts on joint ["US", "CA"]
 let mut loan = AccountType::new("joint_settlement_loan");
 for pos in ["principal", "accrued"] { loan.add_position_type(pos); }
 loan.add_property_type("advance");
@@ -403,7 +402,7 @@ loan.add_schedule_type(ScheduleType::new("daily", Frequency::Daily, EndType::NoE
 loan.add_schedule_type(
     ScheduleType::new("settlement", Frequency::Monthly, EndType::EndDate, "1", "account.start_date + months(1)")
         .with_end_date("account.maturity")
-        .with_adjustment(BusinessDayAdjustment::NextWorkingDay),
+        .with_adjustment(BusinessDayCalculation::NextBusinessDay),
 );
 loan.add_scheduled_transaction("init", "init", Timing::StartOfDay, "advance", "account.advance");
 loan.add_scheduled_transaction(
@@ -438,12 +437,12 @@ assert_eq!(solved.balance, dec!(0));
 rt.forecast(&mut acc, d(2027, 7, 7))?; // through shifted maturity cutoff EOD
 assert_eq!(rt.position(&acc, "principal")?, dec!(0));
 
-// US + Israel (Friday/Saturday weekend) with Modified Following (`NextWorkingDayThisMonthOrPrevious`):
+// US + Israel (Friday/Saturday weekend) with Modified Following (`NextBusinessDayThisMonthOrPrevious`):
 let il = Calendar::new("IL", false).with_weekends(WeekendMask::FRIDAY_SATURDAY);
 let joint_us_il = CalendarIndex::from_calculators(vec![Arc::new(us), Arc::new(il)]).unwrap();
 let mod_following = Schedule::new(d(2027, 7, 31), EndType::EndDate, Frequency::Daily, 1)
-    .with_adjustment(BusinessDayAdjustment::NextWorkingDayThisMonthOrPrevious);
-assert_eq!(mod_following.get_all_dates_with(d(2027, 7, 31), Some(&joint_us_il))?, vec![d(2027, 7, 29)]);
+    .with_adjustment(BusinessDayCalculation::NextBusinessDayThisMonthOrPrevious);
+assert_eq!(mod_following.get_all_dates(d(2027, 7, 31), Some(&joint_us_il)).unwrap(), vec![d(2027, 7, 29)]);
 # Ok::<(), transaction_rules::Error>(())
 ```
 
@@ -470,7 +469,7 @@ The account keeps the solved instalments; its positions are reset, ready to fore
 End-of-day instalment schedules ([`Timing::EndOfDay`](crate::Timing)) evaluate through end-of-day
 processing on the effective cutoff date so maturity-day EOD payments are included in the solve (public
 [`forecast`](crate::AccountTypeRuntime::forecast) keeps the opening-of-day convention). When an
-instalment schedule uses [`BusinessDayAdjustment`](crate::BusinessDayAdjustment) and its final
+instalment schedule uses [`BusinessDayCalculation`](crate::BusinessDayCalculation) and its final
 nominal occurrence shifts past contractual `maturity` onto a later business day, the solver extends
 the solve window through [`payment_cutoff`](crate::AccountTypeRuntime::payment_cutoff)
 (`max(maturity, latest eligible shifted maturity instalment)`) and checks that the cutoff does not
@@ -798,22 +797,23 @@ day-end processing posts each one on its (adjusted) date at its stored amount, a
 * **Past instalments are history.** Slots on or before the open day, including an end-of-day slot
   on the open day itself that has not posted yet, cannot be solved, fixed or unfixed: the calls
   return `Error::InvalidParams`. Slots after the open day can.
-* **Solving starts from today.**
-  [`calculate_payment_live`](crate::AccountTypeRuntime::calculate_payment_live) and
-  [`calculate_payment_from_live`](crate::AccountTypeRuntime::calculate_payment_from_live) solve the
-  future slots from the live positions on the open day (after today's postings), not from the
-  opening. Solved on the start date, a live account gets the payment a forecast account gets.
-  [`fix_instalment_live`](crate::AccountTypeRuntime::fix_instalment_live),
-  [`unfix_instalment_live`](crate::AccountTypeRuntime::unfix_instalment_live),
-  [`apply_calculated_instalment_live`](crate::AccountTypeRuntime::apply_calculated_instalment_live),
-  [`instalments_live`](crate::AccountTypeRuntime::instalments_live) and
-  [`payment_cutoff_live`](crate::AccountTypeRuntime::payment_cutoff_live) mirror the forecast calls.
-* **Forecasting from today.** [`forecast_live`](crate::AccountTypeRuntime::forecast_live) and
-  [`forecast_live_with_external`](crate::AccountTypeRuntime::forecast_live_with_external) project a
-  copy from the open day's positions through `to` and return it as a
-  [`ForecastAccount`](crate::ForecastAccount) holding only the projected postings; the live account
-  is not changed. [`ForecastAccount::forecast_from`](crate::ForecastAccount::forecast_from) names
-  the open day the projection starts from.
+* **Same calls as a forecast account.**
+  [`calculate_payment`](crate::AccountTypeRuntime::calculate_payment),
+  [`calculate_payment_from`](crate::AccountTypeRuntime::calculate_payment_from),
+  [`fix_instalment`](crate::AccountTypeRuntime::fix_instalment),
+  [`unfix_instalment`](crate::AccountTypeRuntime::unfix_instalment),
+  [`apply_calculated_instalment`](crate::AccountTypeRuntime::apply_calculated_instalment),
+  [`instalments`](crate::AccountTypeRuntime::instalments) and
+  [`payment_cutoff`](crate::AccountTypeRuntime::payment_cutoff) take either account
+  ([`ChangeableAccount`](crate::ChangeableAccount)). On a live account a solve starts from the live
+  positions on the open day (after today's postings), not from the opening, and changes only the
+  slots after the open day. Solved on the start date, a live account gets the payment a forecast
+  account gets.
+* **Forecasting from today.** [`projection`](crate::AccountTypeRuntime::projection) returns a
+  [`ForecastAccount`](crate::ForecastAccount) that continues the live account from the open day's
+  positions, with no postings; the live account is not changed. Forecast or solve it like any
+  forecast account. [`ForecastAccount::forecast_from`](crate::ForecastAccount::forecast_from) names
+  the open day it starts from.
 * **Changes.** `apply_changes` on a live account with an instalment re-derives the slots after the
   open day under the new terms and re-solves them from the batch's earliest affected date or the
   day after the open day, whichever is later, returning the result in
@@ -839,21 +839,22 @@ let params = OpenParams::new(d(2025, 1, 15))
     .with_date("end_date", d(2055, 1, 15));
 
 let mut live = rt.open_live(params)?;
-let first = rt.calculate_payment_live(&mut live, true)?.payment;
+let first = rt.calculate_payment(&mut live, true)?.payment;
 rt.advance(&mut live, d(2025, 3, 20))?; // posts the 2025-02-15 and 2025-03-15 instalments
 rt.take_postings(&mut live)?;
 
 // Past instalments are history; a prepayment today lowers the future ones.
-assert!(rt.fix_instalment_live(&mut live, d(2025, 3, 15), dec!(1)).is_err());
+assert!(rt.fix_instalment(&mut live, d(2025, 3, 15), dec!(1)).is_err());
 let prepay = ExternalTransaction { transaction_type: "redemption".into(), amount: dec!(50_000), value_date: d(2025, 3, 20) };
 rt.post(&mut live, &prepay)?;
 rt.take_postings(&mut live)?;
-let solved = rt.calculate_payment_live(&mut live, true)?;
+let solved = rt.calculate_payment(&mut live, true)?;
 assert!(solved.payment < first);
-assert_eq!(rt.instalments_live(&live)[1], (d(2025, 3, 15), first));
+assert_eq!(rt.instalments(&live)[1], (d(2025, 3, 15), first));
 
 // A projection from today's positions leaves the live account alone.
-let end = rt.forecast_live(&live, d(2055, 1, 15))?;
+let mut end = rt.projection(&live)?;
+rt.forecast(&mut end, d(2055, 1, 15))?;
 assert_eq!(rt.position(&end, "principal")?, dec!(0));
 assert_eq!(live.open_day(), d(2025, 3, 20));
 # Ok::<(), transaction_rules::Error>(())
@@ -996,8 +997,7 @@ assert!(rt.resolved_on(&acc, date(2027, 3, 31))?.scheduled_transactions.is_empty
   [`rules`](crate::AccountTypeRuntime::rules) to read attached versions,
   [`resolved_on`](crate::AccountTypeRuntime::resolved_on) to inspect the effective rules on a day
   ([`Resolved`](crate::Resolved), [`Source`](crate::Source)),
-  [`check_rules`](crate::AccountTypeRuntime::check_rules) /
-  [`check_rules_with_calendars`](crate::AccountTypeRuntime::check_rules_with_calendars) to validate
+  [`check_rules`](crate::AccountTypeRuntime::check_rules) to validate
   stored accounts' rules against a candidate product version (and account-level calendar bindings)
   before deploying it, and [`is_schedule_due`](crate::AccountTypeRuntime::is_schedule_due) to test
   adjusted due dates under the active rule version and date segment. Keep registered calendars
@@ -1251,7 +1251,7 @@ let promo_rate = AccountRule {
     }),
 };
 // Validate stored rule sets against a candidate runtime before deploying:
-rt.check_rules(&[promo_rate.clone()])?;
+rt.check_rules(&[promo_rate.clone()], &[])?;
 
 let acc = rt.open_live(OpenParams::new(d(2027, 1, 1)).with_rule(promo_rate))?;
 assert_eq!(rt.rules(&acc).len(), 1);
@@ -1280,7 +1280,7 @@ such as [`Error::StalePending`](crate::Error::StalePending) (with
 | opening an account            | `InvalidParams`, `InvalidRule`, `InvalidProduct`, `Formula` | missing `start_date` or property; unknown property or date; a schedule interval below 1; unknown account calendar, unresolved adjusted schedule, opening occurrence shifting before `start_date`, or shifted maturity cutoff exceeding horizon; invalid `OpenParams::rules` |
 | live accounts                 | `InvalidParams`, `UntakenPostings`, `OutsideBackValueWindow`, `StalePending`, `AccountMismatch`, `InvalidRule`, `Arithmetic` | a value date that isn't the open day (`post`) or is outside the back-valuation window; postings not taken before `post_back_valued`, `apply_changes` or `save_state`; a stale `Pending` in `roll` (`PendingStaleReason::DayMismatch(day)` etc.); a state whose `open_day` is before `start_date`, saved under another product, version, shape, mismatched `calendar_hash` or incompatible rules; instalment slots after the open day that don't match the product; solving, fixing or unfixing an instalment on or before the open day (`InvalidParams`) |
 | account changes               | `InvalidRule`, `InvalidParams`, `UntakenPostings`, `OutsideBackValueWindow`, `UnsolvablePayment` | overlapping rule periods; unknown target rule, calendar or `accountRate` table; uncovered `accountRate` reader; trigger cycle or kind conflict; unsolvable loan batch |
-| forecasting & schedule queries| `Formula`, `InvalidParams`, `Arithmetic` | a formula fails on a date (`error calculating accrual on 2025-01-01: division by zero`), including a missing rate tier inside an expression (`Formula`; direct `RateType::get_rate`/`get_fee` returns `InvalidParams`); an external transaction of an unknown type; `Schedule::{is_due, is_due_on, get_all_dates}` called on an adjusted schedule without a calendar (`InvalidParams`); checked position/fee overflow or unadjustable calendar boundary / fully closed month (`Arithmetic`) |
+| forecasting & schedule queries| `Formula`, `InvalidParams`, `Arithmetic` | a formula fails on a date (`error calculating accrual on 2025-01-01: division by zero`), including a missing rate tier inside an expression (`Formula`; direct `RateType::get_rate`/`get_fee` returns `InvalidParams`); an external transaction of an unknown type; account schedule queries on an adjusted schedule with no calendar (`InvalidParams`); checked position/fee overflow or unadjustable calendar boundary / fully closed month (`Arithmetic`) |
 | solving                       | `UnsolvablePayment`, `Formula` | the product has no instalment; all remaining instalments are fixed with a non-zero projected balance; adjusted solve fails to reach exact zero; Brent's method finds no sign change |
 | any runtime method            | `AccountMismatch` | the account belongs to another product or runtime, or must be reopened after loading |
 
@@ -1310,8 +1310,8 @@ financial-product examples using these features. Key changes when upgrading from
   reserved.
 * **Named transactions & native business-day adjustment:** [`ScheduledTransaction`](crate::ScheduledTransaction)
   and [`TriggeredTransaction`](crate::TriggeredTransaction) take a unique `name` first.
-  [`BusinessDayAdjustment`](crate::BusinessDayAdjustment) adds
-  `NextWorkingDayThisMonthOrPrevious` (Modified Following) and full runtime support via
+  [`BusinessDayCalculation`](crate::BusinessDayCalculation) adds
+  `NextBusinessDayThisMonthOrPrevious` (Modified Following) and full runtime support via
   [`business_calendar`](crate::business_calendar) (`Calendar`, `WeekendMask`,
   `BusinessDayCalculation`, `BusinessDayCalculator`, `CalendarIndex`, `calendar_namespace`),
   `RuntimeBuilder::{calendar, calendar_calculator, default_calendar, default_calendars}`,

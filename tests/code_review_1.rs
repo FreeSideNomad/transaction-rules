@@ -378,7 +378,7 @@ fn r9_4_and_r3_10a_hardening_serde_fee_snapshots_history_and_cancelled_schedules
             evaluated: None,
         }),
     );
-    let err = fee_rt.check_rules(&[active_missing_eval]).unwrap_err();
+    let err = fee_rt.check_rules(&[active_missing_eval], &[]).unwrap_err();
     assert!(matches!(err, Error::InvalidRule(_)));
     assert!(err.message().contains("s1"));
 
@@ -551,7 +551,7 @@ fn r10_3a_strict_literals_and_length_limit() {
                 amount_expression: bad.clone(),
             })),
         );
-        let err = rt.check_rules(&[r]).unwrap_err();
+        let err = rt.check_rules(&[r], &[]).unwrap_err();
         assert!(
             matches!(err, Error::InvalidRule(_)) && err.message().contains("in expression"),
             "for {bad:?}: {err:?}"
@@ -571,7 +571,7 @@ fn r10_3a_strict_literals_and_length_limit() {
                 amount_expression: good.into(),
             })),
         );
-        rt.check_rules(&[r]).unwrap();
+        rt.check_rules(&[r], &[]).unwrap();
     }
 }
 
@@ -817,30 +817,30 @@ fn r2_4a_forecast_horizon_parity_with_and_without_rules_and_schedule_mutations()
         Some(d(2070, 1, 15))
     );
 
-    // Live accounts continue past the schedule's 50-year horizon into 2071.
+    // Live accounts stop at the schedule's 50-year horizon too: one `is_due` for both.
     let mut live = rt
         .open_live(OpenParams::new(open_start).with_date("sched_start", sched_start))
         .unwrap();
     rt.advance(&mut live, d(2071, 1, 16)).unwrap();
     let live_tx = rt.take_postings(&mut live).unwrap();
-    assert_eq!(live_tx.last().map(|t| t.value_date), Some(d(2071, 1, 15)));
+    assert_eq!(live_tx.last().map(|t| t.value_date), Some(d(2070, 1, 15)));
 
     // Schedule::is_due reflects field mutations immediately without stale cache.
     let mut s = Schedule::new(d(2025, 1, 1), EndType::NoEnd, Frequency::Monthly, 1);
-    assert!(s.is_due(d(2025, 2, 1)).unwrap());
+    assert!(s.is_due(d(2025, 2, 1), None).unwrap());
     let extra = d(2025, 1, 10);
-    assert!(!s.is_due(extra).unwrap());
+    assert!(!s.is_due(extra, None).unwrap());
     s.include_dates.push(extra);
-    assert!(s.is_due(extra).unwrap());
+    assert!(s.is_due(extra, None).unwrap());
     s.interval = 2;
-    assert!(!s.is_due(d(2025, 2, 1)).unwrap());
+    assert!(!s.is_due(d(2025, 2, 1), None).unwrap());
 
     // Simple daily NoEnd continues past the 50-year horizon, while EndRepeats stops at last_date().
     let daily_no_end = Schedule::new(d(2025, 1, 1), EndType::NoEnd, Frequency::Daily, 1);
-    assert!(daily_no_end.is_due(d(2075, 1, 2)).unwrap());
+    assert!(daily_no_end.is_due(d(2075, 1, 2), None).unwrap());
     let mut daily_repeats = Schedule::new(d(2025, 1, 1), EndType::EndRepeats, Frequency::Daily, 1);
     daily_repeats.number_of_repeats = 1_000_000;
-    assert!(!daily_repeats.is_due(d(2075, 1, 2)).unwrap());
+    assert!(!daily_repeats.is_due(d(2075, 1, 2), None).unwrap());
 
     // Loading state with [null] dated_properties / dated_dates collapses to None so terms_hash matches open.
     let mut p_nulls = AccountType::new("collapse_nulls");

@@ -667,7 +667,7 @@ fn a_product_that_removes_a_targeted_rule_fails_to_load_the_account() {
     product.add_scheduled_transaction("extra", "daily", Timing::EndOfDay, "monthly_fee", "0");
     let changed = AccountTypeRuntime::new(product).unwrap();
     let expected = "rule w: the product has no scheduled transaction 'monthly_fee'";
-    let err = changed.check_rules(&state.rules).unwrap_err();
+    let err = changed.check_rules(&state.rules, &[]).unwrap_err();
     assert!(matches!(err, Error::InvalidRule(_)));
     assert_eq!(err.message(), expected);
     let err = changed.load_state(state).unwrap_err();

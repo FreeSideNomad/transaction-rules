@@ -489,3 +489,19 @@ fn r7_10_all_fixed_slots_accept_zero_balance_and_refuse_nonzero() {
         .unwrap();
     assert!(ok.solved.is_some());
 }
+
+#[test]
+fn calculate_payment_with_every_slot_fixed_names_the_start_date() {
+    let rt = rt();
+    let mut acc = open(&rt);
+    let start = acc.start_date();
+    for (date, _) in rt.instalments(&acc) {
+        rt.fix_instalment(&mut acc, date, dec!(100)).unwrap();
+    }
+    let err = rt.calculate_payment(&mut acc, false).unwrap_err();
+    assert!(
+        err.message().contains(&format!("on or after {start}")),
+        "{}",
+        err.message()
+    );
+}

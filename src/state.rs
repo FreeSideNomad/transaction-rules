@@ -1,10 +1,12 @@
 //! Compact account state for storage (E16).
 use crate::account::{AccountCore, Instalment, LiveAccount};
+use crate::calendars::adjustment_tag;
 use crate::error::Error;
-use crate::model::{AccountType, BusinessDayAdjustment, EndType, Frequency, Timing};
+use crate::model::{AccountType, Timing};
 use crate::plan::Plan;
 use crate::rules::{AccountRule, RuleAction, RuleBody, RuleKind};
-use crate::schedule::Schedule;
+use business_calendar::Schedule;
+use business_calendar::{BusinessDayCalculation, EndType, Frequency};
 use jiff::civil::Date;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
@@ -12,7 +14,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// What a live account stores between calls: no posting history.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AccountState {
     /// Product name.
     pub product: String,
@@ -60,10 +62,10 @@ pub struct AccountState {
 }
 
 /// FNV-1a, 64 bit: stable across Rust releases, unlike `DefaultHasher`.
-pub(crate) struct Fnv(pub(crate) u64);
+pub struct Fnv(pub(crate) u64);
 
 impl Fnv {
-    pub(crate) fn new() -> Self {
+    pub(crate) const fn new() -> Self {
         Self(0xcbf2_9ce4_8422_2325)
     }
 
@@ -138,25 +140,21 @@ impl Fnv {
         &mut self,
         frequency: Frequency,
         end: EndType,
-        adjustment: BusinessDayAdjustment,
+        adjustment: BusinessDayCalculation,
     ) {
         self.byte(match frequency {
             Frequency::Daily => 0,
             Frequency::Monthly => 1,
             Frequency::MonthEnd => 2,
+            _ => u8::MAX,
         });
         self.byte(match end {
             EndType::NoEnd => 0,
             EndType::EndDate => 1,
             EndType::EndRepeats => 2,
+            _ => u8::MAX,
         });
-        self.byte(match adjustment {
-            BusinessDayAdjustment::NoAdjustment => 0,
-            BusinessDayAdjustment::NextWorkingDay => 1,
-            BusinessDayAdjustment::PreviousWorkingDay => 2,
-            BusinessDayAdjustment::ClosestWorkingDay => 3,
-            BusinessDayAdjustment::NextWorkingDayThisMonthOrPrevious => 4,
-        });
+        self.byte(adjustment_tag(adjustment));
     }
 
     fn schedule(&mut self, schedule: &Schedule) {
@@ -237,7 +235,7 @@ impl Fnv {
 
 // The order and tags define the persisted encoding. Slot order encodes property and date
 // indexes; BTreeMap entries are in date order. Rule audit timestamps are excluded.
-pub(crate) fn terms_hash(acc: &AccountCore) -> u64 {
+pub fn terms_hash(acc: &AccountCore) -> u64 {
     let mut h = Fnv::new();
     h.date(acc.start_date);
     h.len(acc.dates.len());
@@ -260,12 +258,8 @@ pub(crate) fn terms_hash(acc: &AccountCore) -> u64 {
     }
     h.dated(acc.dated_properties(), Fnv::decimal);
     if acc.calendar_hash.is_some() {
-        h.str("cal-v1");
+        h.str("cal-v2");
         h.sorted_names(&acc.calendar_names);
-        h.len(acc.schedules.len());
-        for schedule in &acc.schedules {
-            h.sorted_names(&schedule.calendar_names);
-        }
         h.len(rules.len());
         for rule in rules {
             if let Some(RuleBody::Schedule {
@@ -275,9 +269,7 @@ pub(crate) fn terms_hash(acc: &AccountCore) -> u64 {
             {
                 h.byte(1);
                 h.sorted_names(&definition.calendar_names);
-                h.option(evaluated.as_ref(), |h, s| {
-                    h.sorted_names(&s.calendar_names);
-                });
+                h.byte(u8::from(evaluated.is_some()));
             } else {
                 h.byte(0);
             }
@@ -293,7 +285,7 @@ pub(crate) fn terms_hash(acc: &AccountCore) -> u64 {
 
 /// [`terms_hash`] and, with an instalment, its slots, so a pending day-end goes stale when an
 /// instalment is solved, fixed or unfixed. Without one it is `terms_hash` unchanged.
-pub(crate) fn live_terms_hash(
+pub fn live_terms_hash(
     acc: &AccountCore,
     instalments: &[Option<Instalment>],
     adjusted_last: Option<usize>,
@@ -320,6 +312,7 @@ impl AccountType {
     /// schedules and transaction types, and which types are frozen or internal. A saved
     /// [`AccountState`] loads only into a product with the same shape (or one that declares the
     /// state's version compatible).
+    #[must_use]
     pub fn shape_hash(&self) -> u64 {
         let mut h = Fnv::new();
         for (tag, names) in [
@@ -347,11 +340,7 @@ impl AccountType {
     }
 }
 
-pub(crate) fn save(
-    p: &AccountType,
-    shape_hash: u64,
-    acc: &LiveAccount,
-) -> Result<AccountState, Error> {
+pub fn save(p: &AccountType, shape_hash: u64, acc: &LiveAccount) -> Result<AccountState, Error> {
     if !acc.core.transactions.is_empty() {
         return Err(Error::UntakenPostings);
     }
@@ -384,7 +373,7 @@ pub(crate) fn save(
             .filter_map(|(off, i)| {
                 let i = i.as_ref()?;
                 Some((
-                    crate::schedule::add_offset(acc.core.start_date, off)?,
+                    crate::dates::add_offset(acc.core.start_date, off)?,
                     i.amount,
                     i.is_fixed,
                 ))
@@ -392,11 +381,11 @@ pub(crate) fn save(
             .collect(),
         adjusted_last: acc
             .adjusted_last
-            .and_then(|off| crate::schedule::add_offset(acc.core.start_date, off)),
+            .and_then(|off| crate::dates::add_offset(acc.core.start_date, off)),
     })
 }
 
-pub(crate) fn load(
+pub fn load(
     p: &AccountType,
     shape_hash: u64,
     plan: Arc<Plan>,
@@ -463,8 +452,8 @@ pub(crate) fn load(
 /// The stored instalments by day offset from the start date.
 fn instalment_slots(s: &AccountState) -> Result<(Vec<Option<Instalment>>, Option<usize>), Error> {
     let offset = |date: Date| -> Result<usize, Error> {
-        let off = crate::schedule::days_from(s.start_date, date);
-        let max = crate::schedule::HORIZON_YEARS as usize * 366 + 2;
+        let off = crate::dates::days_from(s.start_date, date);
+        let max = business_calendar::HORIZON_YEARS as usize * 366 + 2;
         match usize::try_from(off) {
             Ok(off) if off <= max => Ok(off),
             _ => Err(Error::AccountMismatch(format!(
@@ -490,7 +479,7 @@ fn instalment_slots(s: &AccountState) -> Result<(Vec<Option<Instalment>>, Option
     Ok((slots, adjusted_last))
 }
 
-pub(crate) fn check_snapshots(
+pub fn check_snapshots(
     snapshots: &[(Date, Vec<Decimal>)],
     positions_len: usize,
     open_day: Date,
@@ -609,7 +598,7 @@ mod tests {
             })
             .unwrap();
         assert!(acc.core.rules.is_none());
-        assert!(acc.core.supplied_schedules.is_empty());
+        assert_eq!(acc.core.supplied_schedules, [] as [bool; 0]);
         let initial_hash = acc.terms_hash;
         assert_eq!(acc.terms_hash, terms_hash(&acc));
         assert_eq!(acc.bench_terms_hash(), acc.terms_hash);
@@ -655,7 +644,7 @@ mod tests {
 
         let loaded = rt.load_state(rt.save_state(&cloned).unwrap()).unwrap();
         assert_eq!(loaded.terms_hash, cloned.terms_hash);
-        assert!(loaded.core.supplied_schedules.is_empty());
+        assert_eq!(loaded.core.supplied_schedules, [] as [bool; 0]);
 
         let json = serde_json::to_string(&cloned).unwrap();
         let raw: LiveAccount = serde_json::from_str(&json).unwrap();

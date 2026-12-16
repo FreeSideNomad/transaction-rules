@@ -4,36 +4,26 @@ profile = "mutants"
 timeout_multiplier = 3.0
 minimum_test_timeout = 10
 
-# Mutants that cannot change behaviour. Line-anchored ones reappear (as missed) if the code moves.
+# Mutants that cannot change behaviour. Only brentq's are line-anchored (its operators repeat);
+# they reappear (as missed) if that code moves.
 exclude_re = [
     # get_fee: at a tier boundary the part charged is zero either way, so `<` and `<=` agree.
     'replace < with <= in RateType::get_fee',
-    # due_flags fast path: one extra loop step writes nothing (the flag lookup is bounds-checked).
-    'replace < with <= in Schedule::due_flags',
-    # brentq (a port of scipy's algorithm, pinned on 11 functions in solver_tests):
+    # brentq (Brent's method in scipy's brentq.c form, pinned on 11 functions in solver_tests):
     # exact float ties in the convergence and step-size tests...
-    'solver\.rs:326:.*replace < with <= in brentq',
-    'solver\.rs:329:.*replace (&& with \|\||> with >=|< with <=) in brentq',
-    'solver\.rs:350:.*replace > with >= in brentq',
+    'solver\.rs:351:.*replace < with <= in brentq',
+    'solver\.rs:354:.*replace (&& with \|\||> with >=|< with <=) in brentq',
+    'solver\.rs:375:.*replace > with >= in brentq',
     # ...the interpolation safeguard: a rejected step falls back to bisection, same root...
-    'solver\.rs:337:.*replace (< with <=|- with \+|- with /) in brentq',
+    'solver\.rs:362:.*(replace (< with <=|- with \+|- with /)|delete -) in brentq',
     # ...and `sbis > 0` is never reached with sbis == 0 (that returns at the convergence test).
-    'solver\.rs:352:.*replace > with >= in brentq',
+    'solver\.rs:377:.*replace > with >= in brentq',
     # ExceptOne(p) is a no-alloc specialisation of Except(vec![p]); Activity::on agrees on every date.
-    "plan\\.rs:376:.*delete match arm \\[only\\] in RuleSlots<'a>::posting_entries",
+    "delete match arm \\[only\\] in RuleSlots<'a>::posting_entries",
     # covered_by early-exit on sorted periods: continuing past a match or gap cannot change the result.
-    'rules\.rs:763:.*replace \|\| with && in covered_by',
+    'replace \|\| with && in covered_by',
     # resize(len, None) when slots.len() == len is a no-op, so `<` and `<=` agree on every length.
-    'account\.rs:(318|326):.*replace < with <= in AccountCore::dated_(properties|dates)_mut',
-    # due_flags_with window_end upper bound `add_offset(origin, days - 1)`: `flags.get_mut(off)` bounds-checks
-    # `off < days`, so enlarging `window_end` via `days + 1` or `days / 1` writes identical flags.
-    'schedule\.rs:557:.*replace - with (\+|/) in Schedule::due_flags_with',
-    # Infinite-loop mutations on monotonic recurrence steppers (`k += 1` with `*=` at k == 0)
-    # and `nominal_at` constant / `index == 0` mutations that prevent `d` from advancing past `eff_upper`.
-    'schedule\.rs:168:.*replace Schedule::nominal_at -> Option<Date>',
-    'schedule\.rs:171:.*replace == with != in Schedule::nominal_at',
-    'schedule\.rs:(451|505):.*replace \+= with \*= in Schedule::get_all_dates_with',
-    'schedule\.rs:(592|650):.*replace \+= with \*= in Schedule::due_flags_with',
+    'replace < with <= in AccountCore::dated_(properties|dates)_mut',
     # A constant day offset makes the day loops never reach their end date: a hang, not a survivor.
     'replace AccountCore::offset -> usize with 1',
     # Not equivalent, but unreached by tests: forecast_through_eod's guard for a live projection

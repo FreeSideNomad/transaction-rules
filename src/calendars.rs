@@ -1,10 +1,11 @@
 //! Runtime calendar registry, canonical selector resolution, binding cache, and fingerprints.
 use crate::account::AccountCore;
 use crate::error::Error;
-use crate::model::{AccountType, BusinessDayAdjustment};
+use crate::model::{AccountType, ScheduleType};
 use crate::rules::{RuleAction, RuleBody};
-use crate::schedule::Schedule;
 use crate::state::Fnv;
+use business_calendar::BusinessDayCalculation;
+use business_calendar::Schedule;
 use business_calendar::{BusinessDayCalculator, Calendar, CalendarIndex};
 use safe_expr::{Arity, ObjectNamespace, Value};
 use std::collections::{BTreeMap, HashMap, VecDeque};
@@ -13,7 +14,7 @@ use std::sync::{Arc, Mutex, Weak};
 const AGGREGATE_CACHE_CAPACITY: usize = 64;
 
 /// A calendar or custom calculator registered on [`RuntimeBuilder`](crate::RuntimeBuilder).
-pub(crate) enum CalendarRegistration {
+pub enum CalendarRegistration {
     Concrete(Calendar),
     Custom {
         name: String,
@@ -23,7 +24,7 @@ pub(crate) enum CalendarRegistration {
 
 /// A resolved, immutable calendar selector and its compiled index.
 #[derive(Debug, Clone)]
-pub(crate) struct CalendarBinding {
+pub struct CalendarBinding {
     pub(crate) names: Arc<[String]>,
     pub(crate) index: CalendarIndex,
     pub(crate) fingerprint: u64,
@@ -64,7 +65,7 @@ impl AggregateCache {
 }
 
 /// Immutable runtime registry of compiled calendars and bounded joint-calendar cache.
-pub(crate) struct CalendarRegistry {
+pub struct CalendarRegistry {
     named: BTreeMap<String, Arc<CalendarBinding>>,
     defaults: Vec<String>,
     default_binding: Option<Arc<CalendarBinding>>,
@@ -76,83 +77,18 @@ impl std::fmt::Debug for CalendarRegistry {
         f.debug_struct("CalendarRegistry")
             .field("calendars", &self.named.keys().collect::<Vec<_>>())
             .field("defaults", &self.defaults)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
 impl CalendarRegistry {
-    #[expect(
-        clippy::too_many_lines,
-        reason = "baseline when the complexity limits were set in 0.3.2; split it up to remove this"
-    )]
     pub(crate) fn build(
         registrations: Vec<CalendarRegistration>,
         explicit_defaults: Option<Vec<String>>,
         product: &AccountType,
     ) -> Result<Self, Error> {
-        let mut named: BTreeMap<String, Arc<CalendarBinding>> = BTreeMap::new();
-        let mut implicit_default: Option<String> = None;
-
-        for reg in registrations {
-            match reg {
-                CalendarRegistration::Concrete(cal) => {
-                    validate_calendar_name(&cal.name, "calendar registration")
-                        .map_err(Error::InvalidProduct)?;
-                    if named.contains_key(&cal.name) {
-                        return Err(Error::InvalidProduct(format!(
-                            "duplicate calendar registration '{}'",
-                            cal.name
-                        )));
-                    }
-                    if cal.is_default {
-                        if let Some(prev) = &implicit_default {
-                            return Err(Error::InvalidProduct(format!(
-                                "multiple default calendars declared: '{prev}' and '{}'",
-                                cal.name
-                            )));
-                        }
-                        implicit_default = Some(cal.name.clone());
-                    }
-                    let index = cal.to_index();
-                    let binding = single_binding(&cal.name, index);
-                    named.insert(cal.name, binding);
-                }
-                CalendarRegistration::Custom { name, calculator } => {
-                    validate_calendar_name(&name, "calendar registration")
-                        .map_err(Error::InvalidProduct)?;
-                    if named.contains_key(&name) {
-                        return Err(Error::InvalidProduct(format!(
-                            "duplicate calendar registration '{name}'"
-                        )));
-                    }
-                    let index = CalendarIndex::from_calculator(calculator);
-                    let binding = single_binding(&name, index);
-                    named.insert(name, binding);
-                }
-            }
-        }
-
-        let defaults = match explicit_defaults {
-            Some(raw) => {
-                if raw.is_empty() {
-                    return Err(Error::InvalidProduct(
-                        "explicit default calendar list cannot be empty".into(),
-                    ));
-                }
-                let canonical =
-                    canonicalize_names(&raw, "default calendars").map_err(Error::InvalidProduct)?;
-                if let Some(impl_def) = &implicit_default {
-                    if canonical.as_slice() != [impl_def.as_str()] {
-                        return Err(Error::InvalidProduct(format!(
-                            "conflicting default calendar declarations: is_default on '{impl_def}' and default_calendars {canonical:?}"
-                        )));
-                    }
-                }
-                canonical
-            }
-            None => implicit_default.into_iter().collect(),
-        };
-
+        let (named, implicit_default) = register(registrations)?;
+        let defaults = default_names(explicit_defaults, implicit_default)?;
         for name in &defaults {
             if !named.contains_key(name) {
                 return Err(Error::InvalidProduct(format!(
@@ -167,41 +103,45 @@ impl CalendarRegistry {
             default_binding: None,
             aggregates: Mutex::new(AggregateCache::default()),
         };
-
         if !registry.defaults.is_empty() {
             let binding = registry
                 .resolve_canonical(&registry.defaults, "default calendars")
                 .map_err(Error::InvalidProduct)?;
             registry.default_binding = Some(binding);
         }
-
         for st in &product.schedule_types {
-            if !st.calendar_names.is_empty() {
-                let canonical =
-                    canonicalize_names(&st.calendar_names, &format!("schedule '{}'", st.name))
-                        .map_err(Error::InvalidProduct)?;
-                for name in &canonical {
-                    if !registry.named.contains_key(name) {
-                        return Err(Error::InvalidProduct(format!(
-                            "schedule '{}' references unregistered calendar '{name}'",
-                            st.name
-                        )));
-                    }
-                }
-                if st.business_day_adjustment.requires_calendar() {
-                    registry
-                        .resolve_canonical(&canonical, &format!("schedule '{}'", st.name))
-                        .map_err(Error::InvalidProduct)?;
-                }
-            } else if st.business_day_adjustment.requires_calendar() && registry.named.is_empty() {
+            registry.check_schedule_type(st)?;
+        }
+        Ok(registry)
+    }
+
+    /// A product schedule's calendars are registered and, if it adjusts dates, resolve.
+    fn check_schedule_type(&self, st: &ScheduleType) -> Result<(), Error> {
+        if st.calendar_names.is_empty() {
+            if st.business_day_adjustment.requires_calendar() && self.named.is_empty() {
                 return Err(Error::InvalidProduct(format!(
                     "schedule '{}' uses {:?} but no calendars are registered on the runtime",
                     st.name, st.business_day_adjustment
                 )));
             }
+            return Ok(());
         }
-
-        Ok(registry)
+        let context = format!("schedule '{}'", st.name);
+        let canonical =
+            canonicalize_names(&st.calendar_names, &context).map_err(Error::InvalidProduct)?;
+        for name in &canonical {
+            if !self.named.contains_key(name) {
+                return Err(Error::InvalidProduct(format!(
+                    "schedule '{}' references unregistered calendar '{name}'",
+                    st.name
+                )));
+            }
+        }
+        if st.business_day_adjustment.requires_calendar() {
+            self.resolve_canonical(&canonical, &context)
+                .map_err(Error::InvalidProduct)?;
+        }
+        Ok(())
     }
 
     pub(crate) fn get(&self, name: &str) -> Option<&CalendarIndex> {
@@ -229,18 +169,6 @@ impl CalendarRegistry {
             }
         }
         Ok(canonical)
-    }
-
-    pub(crate) fn validate_schedule_names(
-        &self,
-        names: &[String],
-        schedule_name: &str,
-    ) -> Result<(), String> {
-        if names.is_empty() {
-            return Ok(());
-        }
-        self.validate_and_canonicalize(names, &format!("schedule '{schedule_name}'"))?;
-        Ok(())
     }
 
     pub(crate) fn resolve_canonical(
@@ -297,18 +225,90 @@ impl CalendarRegistry {
     }
 }
 
-pub(crate) fn bind_schedule(
+/// Compiled calendars by name.
+type NamedCalendars = BTreeMap<String, Arc<CalendarBinding>>;
+
+/// Compile the registered calendars by name, and the name of the one marked as the default.
+fn register(
+    registrations: Vec<CalendarRegistration>,
+) -> Result<(NamedCalendars, Option<String>), Error> {
+    let mut named = NamedCalendars::new();
+    let mut implicit_default: Option<String> = None;
+    for reg in registrations {
+        let name = match &reg {
+            CalendarRegistration::Concrete(cal) => &cal.name,
+            CalendarRegistration::Custom { name, .. } => name,
+        };
+        validate_calendar_name(name, "calendar registration").map_err(Error::InvalidProduct)?;
+        if named.contains_key(name) {
+            return Err(Error::InvalidProduct(format!(
+                "duplicate calendar registration '{name}'"
+            )));
+        }
+        let (name, index) = match reg {
+            CalendarRegistration::Concrete(cal) => {
+                if cal.is_default {
+                    if let Some(prev) = &implicit_default {
+                        return Err(Error::InvalidProduct(format!(
+                            "multiple default calendars declared: '{prev}' and '{}'",
+                            cal.name
+                        )));
+                    }
+                    implicit_default = Some(cal.name.clone());
+                }
+                let index = cal.to_index();
+                (cal.name, index)
+            }
+            CalendarRegistration::Custom { name, calculator } => {
+                (name, CalendarIndex::from_calculator(calculator))
+            }
+        };
+        let binding = single_binding(&name, index);
+        named.insert(name, binding);
+    }
+    Ok((named, implicit_default))
+}
+
+/// The runtime's default calendars: the explicit list if given (which must agree with any
+/// calendar marked as the default), else the one marked as the default.
+fn default_names(
+    explicit_defaults: Option<Vec<String>>,
+    implicit_default: Option<String>,
+) -> Result<Vec<String>, Error> {
+    let Some(raw) = explicit_defaults else {
+        return Ok(implicit_default.into_iter().collect());
+    };
+    if raw.is_empty() {
+        return Err(Error::InvalidProduct(
+            "explicit default calendar list cannot be empty".into(),
+        ));
+    }
+    let canonical = canonicalize_names(&raw, "default calendars").map_err(Error::InvalidProduct)?;
+    if let Some(impl_def) = &implicit_default {
+        if canonical.as_slice() != [impl_def.as_str()] {
+            return Err(Error::InvalidProduct(format!(
+                "conflicting default calendar declarations: is_default on '{impl_def}' and default_calendars {canonical:?}"
+            )));
+        }
+    }
+    Ok(canonical)
+}
+
+/// The calendar `schedule` adjusts its dates by: its definition's calendars, else the account's,
+/// else the runtime's default. `None` if it does not adjust dates.
+pub fn bind_schedule(
     registry: &CalendarRegistry,
     account_names: &[String],
-    schedule_name: &str,
+    definition: &ScheduleType,
     schedule: &Schedule,
 ) -> Result<Option<Arc<CalendarBinding>>, String> {
     if !schedule.adjustment.requires_calendar() {
         return Ok(None);
     }
+    let schedule_name = &definition.name;
     let context = format!("schedule '{schedule_name}'");
-    if !schedule.calendar_names.is_empty() {
-        let canonical = registry.validate_and_canonicalize(&schedule.calendar_names, &context)?;
+    if !definition.calendar_names.is_empty() {
+        let canonical = registry.validate_and_canonicalize(&definition.calendar_names, &context)?;
         return registry.resolve_canonical(&canonical, &context).map(Some);
     }
     if !account_names.is_empty() {
@@ -325,7 +325,7 @@ pub(crate) fn bind_schedule(
     ))
 }
 
-pub(crate) fn validate_calendar_name(name: &str, context: &str) -> Result<(), String> {
+pub fn validate_calendar_name(name: &str, context: &str) -> Result<(), String> {
     if name.is_empty() {
         return Err(format!("empty calendar name in {context}"));
     }
@@ -337,7 +337,7 @@ pub(crate) fn validate_calendar_name(name: &str, context: &str) -> Result<(), St
     Ok(())
 }
 
-pub(crate) fn canonicalize_names(names: &[String], context: &str) -> Result<Vec<String>, String> {
+pub fn canonicalize_names(names: &[String], context: &str) -> Result<Vec<String>, String> {
     for name in names {
         validate_calendar_name(name, context)?;
     }
@@ -393,11 +393,11 @@ fn binding_fingerprint(names: &[String], member_fps: &[u64], joint_fp: u64) -> u
     h.0.max(1)
 }
 
-pub(crate) fn compute_calendar_hash(acc: &AccountCore) -> Option<u64> {
+pub fn compute_calendar_hash(acc: &AccountCore) -> Option<u64> {
     let has_base_cal = acc
         .schedules
         .iter()
-        .any(|s| s.adjustment.requires_calendar() || !s.calendar_names.is_empty());
+        .any(|s| s.adjustment.requires_calendar());
     let has_rule_cal = acc.rules_slice().iter().any(|r| {
         matches!(
             r.body(),
@@ -406,9 +406,7 @@ pub(crate) fn compute_calendar_hash(acc: &AccountCore) -> Option<u64> {
                 evaluated,
             }) if definition.business_day_adjustment.requires_calendar()
                 || !definition.calendar_names.is_empty()
-                || evaluated.as_ref().is_some_and(|s| {
-                    s.adjustment.requires_calendar() || !s.calendar_names.is_empty()
-                })
+                || evaluated.as_ref().is_some_and(|s| s.adjustment.requires_calendar())
         )
     });
     if acc.calendar_names.is_empty() && !has_base_cal && !has_rule_cal {
@@ -416,7 +414,7 @@ pub(crate) fn compute_calendar_hash(acc: &AccountCore) -> Option<u64> {
     }
 
     let mut h = Fnv::new();
-    h.str("tx-rules.calendar-binding.v1");
+    h.str("tx-rules.calendar-binding.v2");
 
     // Canonical account selector
     h.sorted_names(&acc.calendar_names);
@@ -425,7 +423,6 @@ pub(crate) fn compute_calendar_hash(acc: &AccountCore) -> Option<u64> {
     h.len(acc.schedules.len());
     for (i, sched) in acc.schedules.iter().enumerate() {
         h.byte(adjustment_tag(sched.adjustment));
-        h.sorted_names(&sched.calendar_names);
         encode_binding(&mut h, acc.calendar_binding(i));
     }
 
@@ -447,7 +444,6 @@ pub(crate) fn compute_calendar_hash(acc: &AccountCore) -> Option<u64> {
             if let Some(eval) = evaluated {
                 h.byte(1);
                 h.byte(adjustment_tag(eval.adjustment));
-                h.sorted_names(&eval.calendar_names);
                 let binding =
                     find_rule_binding(acc, rule.action.is_add(), &definition.name, &rule.id);
                 encode_binding(&mut h, binding);
@@ -469,7 +465,6 @@ pub(crate) fn compute_calendar_hash(acc: &AccountCore) -> Option<u64> {
             h.byte(boundary.month().unsigned_abs());
             h.byte(boundary.day().unsigned_abs());
             h.byte(adjustment_tag(bound.schedule.adjustment));
-            h.sorted_names(&bound.schedule.calendar_names);
             encode_binding(&mut h, bound.calendar.as_deref());
         }
     }
@@ -507,17 +502,19 @@ trait RuleActionExt {
 
 impl RuleActionExt for RuleAction {
     fn is_add(&self) -> bool {
-        matches!(self, RuleAction::Add(_))
+        matches!(self, Self::Add(_))
     }
 }
 
-fn adjustment_tag(adj: BusinessDayAdjustment) -> u8 {
+/// A stable byte for each adjustment, for hashes.
+pub const fn adjustment_tag(adj: BusinessDayCalculation) -> u8 {
     match adj {
-        BusinessDayAdjustment::NoAdjustment => 0,
-        BusinessDayAdjustment::NextWorkingDay => 1,
-        BusinessDayAdjustment::PreviousWorkingDay => 2,
-        BusinessDayAdjustment::ClosestWorkingDay => 3,
-        BusinessDayAdjustment::NextWorkingDayThisMonthOrPrevious => 4,
+        BusinessDayCalculation::AnyDay => 0,
+        BusinessDayCalculation::NextBusinessDay => 1,
+        BusinessDayCalculation::PreviousBusinessDay => 2,
+        BusinessDayCalculation::ClosestBusinessDayOrNext => 3,
+        BusinessDayCalculation::NextBusinessDayThisMonthOrPrevious => 4,
+        _ => u8::MAX,
     }
 }
 
@@ -562,6 +559,20 @@ pub fn calendar_namespace(
 mod tests {
     use super::*;
     use std::collections::HashSet;
+
+    /// The tags are part of saved hashes (`terms_hash`, `calendar_hash`): they must never change.
+    #[test]
+    fn adjustment_tags_are_stable() {
+        let tags = [
+            BusinessDayCalculation::AnyDay,
+            BusinessDayCalculation::NextBusinessDay,
+            BusinessDayCalculation::PreviousBusinessDay,
+            BusinessDayCalculation::ClosestBusinessDayOrNext,
+            BusinessDayCalculation::NextBusinessDayThisMonthOrPrevious,
+        ]
+        .map(adjustment_tag);
+        assert_eq!(tags, [0, 1, 2, 3, 4]);
+    }
 
     fn dummy_binding(name: &str) -> Arc<CalendarBinding> {
         let index = Calendar::new(name, false).to_index();
@@ -641,11 +652,11 @@ mod tests {
         assert!(dbg.contains("US"));
 
         let tags: HashSet<u8> = [
-            BusinessDayAdjustment::NoAdjustment,
-            BusinessDayAdjustment::NextWorkingDay,
-            BusinessDayAdjustment::PreviousWorkingDay,
-            BusinessDayAdjustment::ClosestWorkingDay,
-            BusinessDayAdjustment::NextWorkingDayThisMonthOrPrevious,
+            BusinessDayCalculation::AnyDay,
+            BusinessDayCalculation::NextBusinessDay,
+            BusinessDayCalculation::PreviousBusinessDay,
+            BusinessDayCalculation::ClosestBusinessDayOrNext,
+            BusinessDayCalculation::NextBusinessDayThisMonthOrPrevious,
         ]
         .into_iter()
         .map(adjustment_tag)

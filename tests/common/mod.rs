@@ -211,3 +211,29 @@ pub fn get_euro_calendar() -> Calendar {
     c
 }
 pub mod deposit;
+
+/// A projection of a live account, forecast to `to` (what 0.3.2's `forecast_live` returned).
+#[allow(dead_code)]
+pub fn project(
+    rt: &transaction_rules::AccountTypeRuntime,
+    acc: &transaction_rules::LiveAccount,
+    to: jiff::civil::Date,
+) -> Result<transaction_rules::ForecastAccount, transaction_rules::Error> {
+    project_with(rt, acc, to, &std::collections::BTreeMap::new())
+}
+
+/// [`project`] with external transactions.
+#[allow(dead_code)]
+pub fn project_with(
+    rt: &transaction_rules::AccountTypeRuntime,
+    acc: &transaction_rules::LiveAccount,
+    to: jiff::civil::Date,
+    external: &std::collections::BTreeMap<
+        jiff::civil::Date,
+        Vec<transaction_rules::ExternalTransaction>,
+    >,
+) -> Result<transaction_rules::ForecastAccount, transaction_rules::Error> {
+    let mut p = rt.projection(acc)?;
+    rt.forecast_with_external(&mut p, to, external)?;
+    Ok(p)
+}

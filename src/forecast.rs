@@ -9,6 +9,7 @@ use rust_decimal::{Decimal, RoundingStrategy};
 use std::collections::BTreeMap;
 
 /// Group external transactions by value date, as `forecast_with_external` expects.
+#[must_use]
 pub fn group_by_date(v: Vec<ExternalTransaction>) -> BTreeMap<Date, Vec<ExternalTransaction>> {
     let mut m: BTreeMap<Date, Vec<ExternalTransaction>> = BTreeMap::new();
     for t in v {
@@ -22,7 +23,7 @@ fn round2(x: Decimal) -> Decimal {
 }
 
 /// `amount` rounded as transaction type `tt` says.
-pub(crate) fn round_for(plan: &Plan, tt: usize, amount: Decimal) -> Decimal {
+pub fn round_for(plan: &Plan, tt: usize, amount: Decimal) -> Decimal {
     if plan.tx_max_precision[tt] {
         amount
     } else {
@@ -31,7 +32,7 @@ pub(crate) fn round_for(plan: &Plan, tt: usize, amount: Decimal) -> Decimal {
 }
 
 /// Apply transaction type `tt`'s rules to the positions, with checked arithmetic.
-pub(crate) fn apply_rules(
+pub fn apply_rules(
     acc: &mut AccountCore,
     tt: usize,
     value_date: Date,
@@ -145,7 +146,7 @@ fn run_external(
 }
 
 /// The daily forecast loop: see the guide for the order of a day.
-pub(crate) fn forecast_with_external(
+pub fn forecast_with_external(
     p: &AccountType,
     b: &Expressions,
     acc: &mut ForecastAccount,
@@ -153,6 +154,11 @@ pub(crate) fn forecast_with_external(
     external: &BTreeMap<Date, Vec<ExternalTransaction>>,
 ) -> Result<(), Error> {
     let (mut d, resumed) = acc.first_day();
+    if resumed && to < d {
+        return Err(Error::InvalidParams(format!(
+            "cannot forecast to {to}: the open day is already {d}"
+        )));
+    }
     if let Some(early) = external.range(..d).next().map(|(d, _)| *d) {
         return Err(Error::InvalidParams(if resumed {
             format!("external transaction value date {early} is before the open day {d}")
@@ -178,7 +184,7 @@ pub(crate) fn forecast_with_external(
 }
 
 /// Forecast with no external transactions.
-pub(crate) fn forecast(
+pub fn forecast(
     p: &AccountType,
     b: &Expressions,
     acc: &mut ForecastAccount,
@@ -189,7 +195,7 @@ pub(crate) fn forecast(
 
 /// Forecast through end-of-day processing on `to`, used when solving end-of-day instalments so
 /// instalments due on `to` itself are included in the maturity balance.
-pub(crate) fn forecast_through_eod(
+pub fn forecast_through_eod(
     p: &AccountType,
     b: &Expressions,
     acc: &mut ForecastAccount,

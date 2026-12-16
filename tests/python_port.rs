@@ -431,14 +431,14 @@ mod test_schedule {
     #[test]
     fn test_daily_schedule_no_end_tests() {
         let s = daily(EndType::NoEnd);
-        let dates = s.get_all_dates(end()).unwrap();
+        let dates = s.get_all_dates(end(), None).unwrap();
         assert_eq!(start(), dates[0]);
         assert_eq!(end(), *dates.last().unwrap());
         assert_eq!((end() - start()).get_days() as usize + 1, dates.len());
-        assert!(s.is_due(start()).unwrap());
-        assert!(s.is_due(end()).unwrap());
-        assert!(!s.is_due(start() - 1.day()).unwrap());
-        assert!(s.is_due(end() + 1.day()).unwrap());
+        assert!(s.is_due(start(), None).unwrap());
+        assert!(s.is_due(end(), None).unwrap());
+        assert!(!s.is_due(start() - 1.day(), None).unwrap());
+        assert!(s.is_due(end() + 1.day(), None).unwrap());
     }
 
     #[test]
@@ -448,9 +448,9 @@ mod test_schedule {
         s.end_date = Some(end());
         s.exclude_dates.push(d(2013, 12, 31));
         s.include_dates.push(end());
-        let dates = s.get_all_dates(end()).unwrap();
+        let dates = s.get_all_dates(end(), None).unwrap();
 
-        assert_eq!(s.adjustment, BusinessDayAdjustment::NoAdjustment);
+        assert_eq!(s.adjustment, BusinessDayCalculation::AnyDay);
         assert_eq!(s.frequency, Frequency::Monthly);
         assert_eq!(s.end_type, EndType::EndDate);
         assert_eq!(s.interval, 1);
@@ -462,27 +462,27 @@ mod test_schedule {
         assert_eq!(d(2013, 5, 31), dates[2]);
         assert_eq!(d(2014, 2, 28), dates[10]);
         assert_eq!(end(), *dates.last().unwrap());
-        assert!(!s.is_due(d(2013, 12, 31)).unwrap());
+        assert!(!s.is_due(d(2013, 12, 31), None).unwrap());
     }
 
     #[test]
     fn test_daily_schedule_with_end_date() {
         let s = daily(EndType::EndDate);
-        let dates = s.get_all_dates(end()).unwrap();
+        let dates = s.get_all_dates(end(), None).unwrap();
         assert_eq!(start(), dates[0]);
         assert_eq!(end(), *dates.last().unwrap());
         assert_eq!((end() - start()).get_days() as usize + 1, dates.len());
-        assert!(s.is_due(start()).unwrap());
-        assert!(s.is_due(end()).unwrap());
-        assert!(!s.is_due(start() - 1.day()).unwrap());
-        assert!(!s.is_due(end() + 1.day()).unwrap());
+        assert!(s.is_due(start(), None).unwrap());
+        assert!(s.is_due(end(), None).unwrap());
+        assert!(!s.is_due(start() - 1.day(), None).unwrap());
+        assert!(!s.is_due(end() + 1.day(), None).unwrap());
     }
 
     #[test]
     fn test_monthly_repeats_schedule() {
         let mut s = Schedule::new(d(2019, 12, 1), EndType::EndRepeats, Frequency::Monthly, 1);
         s.number_of_repeats = 3;
-        let dates = s.get_all_dates(end()).unwrap();
+        let dates = s.get_all_dates(end(), None).unwrap();
         assert_eq!(3, dates.len());
         assert_eq!(d(2020, 2, 1), dates[2]);
     }

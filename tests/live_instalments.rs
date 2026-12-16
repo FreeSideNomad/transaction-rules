@@ -140,7 +140,7 @@ fn forecast_twin(
     live: &LiveAccount,
 ) -> ForecastAccount {
     let mut f = rt.open(params).unwrap();
-    for (date, amount) in rt.instalments_live(live) {
+    for (date, amount) in rt.instalments(live) {
         rt.fix_instalment(&mut f, date, amount).unwrap();
     }
     f
@@ -150,11 +150,11 @@ fn forecast_twin(
 fn open_live_accepts_an_instalment_product_and_stores_its_slots() {
     let rt = mortgage_rt();
     let live = rt.open_live(mortgage_params()).unwrap();
-    let slots = rt.instalments_live(&live);
+    let slots = rt.instalments(&live);
     assert_eq!(slots.len(), 360);
     assert_eq!(slots[0], (d(2025, 2, 15), dec!(0)));
     assert_eq!(slots.last().unwrap().0, mortgage::END);
-    assert_eq!(rt.payment_cutoff_live(&live).unwrap(), Some(mortgage::END));
+    assert_eq!(rt.payment_cutoff(&live).unwrap(), Some(mortgage::END));
     assert_eq!(rt.position(&live, "principal").unwrap(), dec!(500_000));
 
     // The forecast account opened with the same terms has the same slots.
@@ -171,11 +171,11 @@ fn solving_on_the_open_day_matches_the_forecast_solve() {
         let mut f = rt.open(params.clone()).unwrap();
         let expected = rt.calculate_payment(&mut f, true).unwrap();
         let mut live = rt.open_live(params).unwrap();
-        let solved = rt.calculate_payment_live(&mut live, true).unwrap();
+        let solved = rt.calculate_payment(&mut live, true).unwrap();
         assert_eq!(solved.payment, expected.payment);
         assert_eq!(solved.last_payment, expected.last_payment);
         assert_eq!(solved.balance, dec!(0));
-        assert_eq!(rt.instalments_live(&live), rt.instalments(&f));
+        assert_eq!(rt.instalments(&live), rt.instalments(&f));
         // Solving changes no position and posts nothing.
         assert!(
             live.transactions()
@@ -190,7 +190,7 @@ fn solving_on_the_open_day_matches_the_forecast_solve() {
 fn advance_posts_start_of_day_instalments_on_their_dates() {
     let rt = mortgage_rt();
     let mut live = rt.open_live(mortgage_params()).unwrap();
-    let payment = rt.calculate_payment_live(&mut live, false).unwrap().payment;
+    let payment = rt.calculate_payment(&mut live, false).unwrap().payment;
     rt.take_postings(&mut live).unwrap();
 
     rt.advance(&mut live, d(2025, 2, 15)).unwrap();
@@ -215,7 +215,7 @@ fn advance_posts_start_of_day_instalments_on_their_dates() {
 fn advance_posts_end_of_day_instalments_at_day_end() {
     let rt = personal_loan_rt();
     let mut live = rt.open_live(loan_params()).unwrap();
-    let payment = rt.calculate_payment_live(&mut live, true).unwrap().payment;
+    let payment = rt.calculate_payment(&mut live, true).unwrap().payment;
     rt.take_postings(&mut live).unwrap();
 
     rt.advance(&mut live, d(2027, 2, 15)).unwrap();
@@ -227,7 +227,7 @@ fn advance_posts_end_of_day_instalments_at_day_end() {
     );
     // On the open day, an end-of-day instalment not yet posted is history all the same.
     assert!(matches!(
-        rt.fix_instalment_live(&mut live, d(2027, 2, 15), dec!(1)),
+        rt.fix_instalment(&mut live, d(2027, 2, 15), dec!(1)),
         Err(Error::InvalidParams(_))
     ));
 
@@ -244,51 +244,50 @@ fn advance_posts_end_of_day_instalments_at_day_end() {
 fn past_instalments_are_frozen_and_future_ones_can_change() {
     let rt = mortgage_rt();
     let mut live = rt.open_live(mortgage_params()).unwrap();
-    let first = rt.calculate_payment_live(&mut live, false).unwrap().payment;
+    let first = rt.calculate_payment(&mut live, false).unwrap().payment;
     rt.advance(&mut live, d(2025, 3, 20)).unwrap();
     rt.take_postings(&mut live).unwrap();
 
     let past = d(2025, 2, 15);
     for e in [
-        rt.fix_instalment_live(&mut live, past, dec!(100))
+        rt.fix_instalment(&mut live, past, dec!(100)).unwrap_err(),
+        rt.unfix_instalment(&mut live, past).unwrap_err(),
+        rt.calculate_payment_from(&mut live, d(2025, 3, 1), false)
             .unwrap_err(),
-        rt.unfix_instalment_live(&mut live, past).unwrap_err(),
-        rt.calculate_payment_from_live(&mut live, d(2025, 3, 1), false)
-            .unwrap_err(),
-        rt.calculate_payment_from_live(&mut live, d(2025, 3, 20), false)
+        rt.calculate_payment_from(&mut live, d(2025, 3, 20), false)
             .unwrap_err(),
     ] {
         assert!(matches!(e, Error::InvalidParams(_)), "{e:?}");
     }
     assert!(
-        rt.fix_instalment_live(&mut live, past, dec!(100))
+        rt.fix_instalment(&mut live, past, dec!(100))
             .unwrap_err()
             .message()
             .contains("on or before the open day 2025-03-20")
     );
 
     // Future slots can be fixed, unfixed and re-solved; past slots keep their amounts.
-    rt.fix_instalment_live(&mut live, d(2025, 4, 15), dec!(10_000))
+    rt.fix_instalment(&mut live, d(2025, 4, 15), dec!(10_000))
         .unwrap();
-    let resolved = rt.calculate_payment_live(&mut live, false).unwrap();
+    let resolved = rt.calculate_payment(&mut live, false).unwrap();
     assert!(resolved.payment < first);
-    let slots = rt.instalments_live(&live);
+    let slots = rt.instalments(&live);
     assert_eq!(slots[0], (d(2025, 2, 15), first));
     assert_eq!(slots[1], (d(2025, 3, 15), first));
     assert_eq!(slots[2], (d(2025, 4, 15), dec!(10_000)));
     assert_eq!(slots[3], (d(2025, 5, 15), resolved.payment));
-    rt.unfix_instalment_live(&mut live, d(2025, 4, 15)).unwrap();
+    rt.unfix_instalment(&mut live, d(2025, 4, 15)).unwrap();
     let level = rt
-        .calculate_payment_from_live(&mut live, d(2025, 3, 21), false)
+        .calculate_payment_from(&mut live, d(2025, 3, 21), false)
         .unwrap();
-    let slots = rt.instalments_live(&live);
+    let slots = rt.instalments(&live);
     assert_eq!(slots[1].1, first);
     assert_eq!(slots[2].1, level.payment);
 
     // A known payment applies to calculated future slots only.
-    rt.apply_calculated_instalment_live(&mut live, dec!(2_900))
+    rt.apply_calculated_instalment(&mut live, dec!(2_900))
         .unwrap();
-    let slots = rt.instalments_live(&live);
+    let slots = rt.instalments(&live);
     assert_eq!(slots[1].1, first);
     assert!(slots[2..].iter().all(|(_, a)| *a == dec!(2_900)));
 }
@@ -297,7 +296,7 @@ fn past_instalments_are_frozen_and_future_ones_can_change() {
 fn solving_starts_from_the_live_positions() {
     let rt = mortgage_rt();
     let mut live = rt.open_live(mortgage_params()).unwrap();
-    let first = rt.calculate_payment_live(&mut live, true).unwrap().payment;
+    let first = rt.calculate_payment(&mut live, true).unwrap().payment;
     rt.advance(&mut live, d(2025, 3, 20)).unwrap();
     rt.take_postings(&mut live).unwrap();
     assert_eq!(
@@ -308,7 +307,7 @@ fn solving_starts_from_the_live_positions() {
     rt.take_postings(&mut live).unwrap();
     let positions = live.positions().to_vec();
 
-    let solved = rt.calculate_payment_live(&mut live, true).unwrap();
+    let solved = rt.calculate_payment(&mut live, true).unwrap();
     assert!(solved.payment < first);
     assert_eq!(solved.balance, dec!(0));
     // Solving leaves the live positions and open day alone.
@@ -316,12 +315,12 @@ fn solving_starts_from_the_live_positions() {
     assert_eq!(live.open_day(), d(2025, 3, 20));
 
     // The forecast from today's positions repays exactly on the maturity.
-    let end = rt.forecast_live(&live, mortgage::END).unwrap();
+    let end = common::project(&rt, &live, mortgage::END).unwrap();
     assert_eq!(rt.position(&end, "principal").unwrap(), dec!(0));
 
     // The same answer as a forecast account given the prepayment as an external posting.
     let mut f = rt.open(mortgage_params()).unwrap();
-    for (date, amount) in rt.instalments_live(&live).into_iter().take(2) {
+    for (date, amount) in rt.instalments(&live).into_iter().take(2) {
         rt.fix_instalment(&mut f, date, amount).unwrap();
     }
     let external = group_by_date(vec![ext("redemption", dec!(50_000), d(2025, 3, 20))]);
@@ -331,15 +330,15 @@ fn solving_starts_from_the_live_positions() {
 }
 
 #[test]
-fn forecast_live_projects_a_copy_and_leaves_the_account_alone() {
+fn a_projection_is_a_copy_and_leaves_the_account_alone() {
     let rt = mortgage_rt();
     let mut live = rt.open_live(mortgage_params()).unwrap();
-    rt.calculate_payment_live(&mut live, true).unwrap();
+    rt.calculate_payment(&mut live, true).unwrap();
     rt.advance(&mut live, d(2025, 3, 20)).unwrap();
     let untaken = live.transactions().len();
     let before = serde_json::to_value(&live).unwrap();
 
-    let projected = rt.forecast_live(&live, d(2026, 1, 1)).unwrap();
+    let projected = common::project(&rt, &live, d(2026, 1, 1)).unwrap();
     assert_eq!(serde_json::to_value(&live).unwrap(), before);
     assert_eq!(live.transactions().len(), untaken);
     assert_eq!(projected.forecast_from(), Some(d(2025, 3, 20)));
@@ -366,14 +365,12 @@ fn forecast_live_projects_a_copy_and_leaves_the_account_alone() {
 
     // A projection with external postings; one before today is refused.
     let external = group_by_date(vec![ext("redemption", dec!(1_000), d(2026, 2, 1))]);
-    let with = rt
-        .forecast_live_with_external(&live, d(2026, 2, 2), &external)
-        .unwrap();
-    let without = rt.forecast_live(&live, d(2026, 2, 2)).unwrap();
+    let with = common::project_with(&rt, &live, d(2026, 2, 2), &external).unwrap();
+    let without = common::project(&rt, &live, d(2026, 2, 2)).unwrap();
     assert!(rt.position(&with, "principal").unwrap() < rt.position(&without, "principal").unwrap());
     let early = group_by_date(vec![ext("redemption", dec!(1), d(2025, 12, 1))]);
     assert!(matches!(
-        rt.forecast_live_with_external(&live, d(2026, 2, 2), &early),
+        common::project_with(&rt, &live, d(2026, 2, 2), &early),
         Err(Error::InvalidParams(_))
     ));
 
@@ -387,7 +384,7 @@ fn forecast_live_projects_a_copy_and_leaves_the_account_alone() {
 fn back_valued_posting_replays_instalments_and_resolve_changes_only_future_slots() {
     let rt = mortgage_rt();
     let mut live = rt.open_live(mortgage_params()).unwrap();
-    let first = rt.calculate_payment_live(&mut live, false).unwrap().payment;
+    let first = rt.calculate_payment(&mut live, false).unwrap().payment;
     rt.take_postings(&mut live).unwrap();
     rt.advance(&mut live, d(2025, 3, 1)).unwrap();
     rt.take_postings(&mut live).unwrap();
@@ -424,9 +421,9 @@ fn back_valued_posting_replays_instalments_and_resolve_changes_only_future_slots
     assert_eq!(live.positions(), f.positions());
 
     // Re-solving now lowers the future payments only.
-    let solved = rt.calculate_payment_live(&mut live, false).unwrap();
+    let solved = rt.calculate_payment(&mut live, false).unwrap();
     assert!(solved.payment < first);
-    let slots = rt.instalments_live(&live);
+    let slots = rt.instalments(&live);
     assert_eq!(slots[0].1, first);
     assert_eq!(slots[1].1, first);
     assert_eq!(slots[2].1, solved.payment);
@@ -436,7 +433,7 @@ fn back_valued_posting_replays_instalments_and_resolve_changes_only_future_slots
 fn apply_changes_resolves_future_instalments_only() {
     let rt = mortgage_rt();
     let mut live = rt.open_live(mortgage_params()).unwrap();
-    let first = rt.calculate_payment_live(&mut live, false).unwrap().payment;
+    let first = rt.calculate_payment(&mut live, false).unwrap().payment;
     rt.take_postings(&mut live).unwrap();
     rt.advance(&mut live, d(2025, 3, 1)).unwrap();
     rt.take_postings(&mut live).unwrap();
@@ -462,7 +459,7 @@ fn apply_changes_resolves_future_instalments_only() {
         .unwrap();
     let shorter = applied.solved.unwrap().payment;
     assert!(shorter > first);
-    let slots = rt.instalments_live(&live);
+    let slots = rt.instalments(&live);
     assert_eq!(
         &slots[..2],
         &[(d(2025, 2, 15), first), (d(2025, 3, 15), first)]
@@ -476,7 +473,7 @@ fn apply_changes_resolves_future_instalments_only() {
             .iter()
             .all(|t| rt.product().transaction_type_name(t.transaction_type) != Some("redemption"))
     );
-    let end = rt.forecast_live(&live, d(2045, 1, 15)).unwrap();
+    let end = common::project(&rt, &live, d(2045, 1, 15)).unwrap();
     assert!(rt.position(&end, "principal").unwrap() <= dec!(0));
 
     // A forward change: the maturity moves out; future payments fall.
@@ -493,17 +490,17 @@ fn apply_changes_resolves_future_instalments_only() {
         .unwrap();
     let longer = applied.solved.unwrap().payment;
     assert!(longer < first);
-    let slots = rt.instalments_live(&live);
+    let slots = rt.instalments(&live);
     assert_eq!(slots.last().unwrap().0, d(2060, 1, 15));
     assert_eq!(
         &slots[..2],
         &[(d(2025, 2, 15), first), (d(2025, 3, 15), first)]
     );
     assert_eq!(slots[2].1, longer);
-    assert_eq!(rt.payment_cutoff_live(&live).unwrap(), Some(d(2060, 1, 15)));
+    assert_eq!(rt.payment_cutoff(&live).unwrap(), Some(d(2060, 1, 15)));
 
     // A change before the back-value window is refused, leaving the account as it was.
-    let before = rt.instalments_live(&live);
+    let before = rt.instalments(&live);
     assert!(matches!(
         rt.apply_changes(
             &mut live,
@@ -516,18 +513,18 @@ fn apply_changes_resolves_future_instalments_only() {
         ),
         Err(Error::OutsideBackValueWindow { .. })
     ));
-    assert_eq!(rt.instalments_live(&live), before);
+    assert_eq!(rt.instalments(&live), before);
 }
 
 #[test]
 fn state_round_trips_with_instalments() {
     let rt = personal_loan_rt();
     let mut live = rt.open_live(loan_params()).unwrap();
-    rt.calculate_payment_live(&mut live, true).unwrap();
+    rt.calculate_payment(&mut live, true).unwrap();
     rt.advance(&mut live, d(2027, 4, 1)).unwrap();
-    rt.fix_instalment_live(&mut live, d(2027, 6, 15), dec!(2_000))
+    rt.fix_instalment(&mut live, d(2027, 6, 15), dec!(2_000))
         .unwrap();
-    rt.calculate_payment_live(&mut live, true).unwrap();
+    rt.calculate_payment(&mut live, true).unwrap();
     rt.take_postings(&mut live).unwrap();
 
     // save_state / load_state
@@ -536,19 +533,19 @@ fn state_round_trips_with_instalments() {
     let mut loaded = rt
         .load_state(serde_json::from_str::<AccountState>(&json).unwrap())
         .unwrap();
-    assert_eq!(rt.instalments_live(&loaded), rt.instalments_live(&live));
+    assert_eq!(rt.instalments(&loaded), rt.instalments(&live));
     // The fixed slot is still fixed: a re-solve keeps it.
-    rt.calculate_payment_live(&mut loaded, true).unwrap();
+    rt.calculate_payment(&mut loaded, true).unwrap();
     assert!(
-        rt.instalments_live(&loaded)
+        rt.instalments(&loaded)
             .contains(&(d(2027, 6, 15), dec!(2_000)))
     );
-    assert_eq!(rt.instalments_live(&loaded), rt.instalments_live(&live));
+    assert_eq!(rt.instalments(&loaded), rt.instalments(&live));
 
     // serde LiveAccount / reopen_live
     let raw: LiveAccount = serde_json::from_str(&serde_json::to_string(&live).unwrap()).unwrap();
     let mut reopened = rt.reopen_live(raw).unwrap();
-    assert_eq!(rt.instalments_live(&reopened), rt.instalments_live(&live));
+    assert_eq!(rt.instalments(&reopened), rt.instalments(&live));
 
     // All three run on to the same closing positions.
     for acc in [&mut live, &mut loaded, &mut reopened] {
@@ -582,7 +579,7 @@ fn state_round_trips_with_instalments() {
 fn pending_and_roll_post_the_instalment_and_go_stale_on_a_resolve() {
     let rt = mortgage_rt();
     let mut live = rt.open_live(mortgage_params()).unwrap();
-    let payment = rt.calculate_payment_live(&mut live, false).unwrap().payment;
+    let payment = rt.calculate_payment(&mut live, false).unwrap().payment;
     rt.advance(&mut live, d(2025, 2, 14)).unwrap();
     rt.take_postings(&mut live).unwrap();
 
@@ -596,7 +593,7 @@ fn pending_and_roll_post_the_instalment_and_go_stale_on_a_resolve() {
 
     // Re-solving changes tomorrow's instalment: the pending day-end is stale.
     let pending = rt.pending(&live).unwrap();
-    rt.fix_instalment_live(&mut live, d(2025, 2, 15), dec!(5_000))
+    rt.fix_instalment(&mut live, d(2025, 2, 15), dec!(5_000))
         .unwrap();
     assert!(matches!(
         rt.roll(&mut live, &pending),
@@ -611,16 +608,16 @@ fn pending_and_roll_post_the_instalment_and_go_stale_on_a_resolve() {
 fn live_instalment_calls_refuse_a_product_without_an_instalment() {
     let rt = common::deposit::runtime();
     let mut acc = rt.open_live(OpenParams::new(d(2027, 1, 1))).unwrap();
-    assert!(rt.instalments_live(&acc).is_empty());
-    assert_eq!(rt.payment_cutoff_live(&acc).unwrap(), None);
+    assert!(rt.instalments(&acc).is_empty());
+    assert_eq!(rt.payment_cutoff(&acc).unwrap(), None);
     assert!(matches!(
-        rt.calculate_payment_live(&mut acc, false),
+        rt.calculate_payment(&mut acc, false),
         Err(Error::UnsolvablePayment(_))
     ));
     // Forecasting a live account works without an instalment too.
     let mut f = rt.open(OpenParams::new(d(2027, 1, 1))).unwrap();
     rt.advance(&mut acc, d(2027, 2, 1)).unwrap();
-    let projected = rt.forecast_live(&acc, d(2027, 6, 1)).unwrap();
+    let projected = common::project(&rt, &acc, d(2027, 6, 1)).unwrap();
     rt.forecast(&mut f, d(2027, 6, 1)).unwrap();
     assert_eq!(projected.positions(), f.positions());
 }
@@ -637,7 +634,7 @@ fn a_frozen_instalment_type_is_reposted_as_stored_on_a_replay() {
     p.add_transaction_type("prepay", false).debit("principal");
     let rt = AccountTypeRuntime::new(p).unwrap();
     let mut live = rt.open_live(mortgage_params()).unwrap();
-    let first = rt.calculate_payment_live(&mut live, false).unwrap().payment;
+    let first = rt.calculate_payment(&mut live, false).unwrap().payment;
     rt.advance(&mut live, d(2025, 3, 10)).unwrap();
     rt.take_postings(&mut live).unwrap();
     rt.advance(&mut live, d(2025, 3, 20)).unwrap();
@@ -660,7 +657,7 @@ fn a_frozen_instalment_type_is_reposted_as_stored_on_a_replay() {
     rt.forecast_with_external(&mut f, d(2025, 3, 20), &group_by_date(vec![prepayment]))
         .unwrap();
     assert_eq!(live.positions(), f.positions());
-    assert_eq!(rt.instalments_live(&live)[1].1, first);
+    assert_eq!(rt.instalments(&live)[1].1, first);
 }
 
 /// A payment holiday attached back-dated over an instalment already paid: the paid instalment
@@ -669,7 +666,7 @@ fn a_frozen_instalment_type_is_reposted_as_stored_on_a_replay() {
 fn a_backdated_holiday_over_a_paid_instalment_keeps_it_as_history() {
     let rt = mortgage_rt();
     let mut live = rt.open_live(mortgage_params()).unwrap();
-    let first = rt.calculate_payment_live(&mut live, false).unwrap().payment;
+    let first = rt.calculate_payment(&mut live, false).unwrap().payment;
     rt.advance(&mut live, d(2025, 3, 1)).unwrap();
     rt.take_postings(&mut live).unwrap();
     // The open day is an instalment date: its start-of-day instalment has posted.
@@ -693,7 +690,7 @@ fn a_backdated_holiday_over_a_paid_instalment_keeps_it_as_history() {
         .solved
         .unwrap();
     assert!(solved.payment > first);
-    let slots = rt.instalments_live(&live);
+    let slots = rt.instalments(&live);
     assert_eq!(
         &slots[..2],
         &[(d(2025, 2, 15), first), (d(2025, 3, 15), first)]
@@ -710,16 +707,16 @@ fn a_backdated_holiday_over_a_paid_instalment_keeps_it_as_history() {
     let state = rt.save_state(&live).unwrap();
     assert!(state.instalments.contains(&(d(2025, 3, 15), first, false)));
     let loaded = rt.load_state(state).unwrap();
-    assert_eq!(rt.instalments_live(&loaded), slots);
+    assert_eq!(rt.instalments(&loaded), slots);
     let raw: LiveAccount = serde_json::from_str(&serde_json::to_string(&live).unwrap()).unwrap();
-    assert_eq!(rt.instalments_live(&rt.reopen_live(raw).unwrap()), slots);
+    assert_eq!(rt.instalments(&rt.reopen_live(raw).unwrap()), slots);
 }
 
 #[test]
 fn stored_instalments_are_checked_on_load() {
     let rt = mortgage_rt();
     let mut live = rt.open_live(mortgage_params()).unwrap();
-    rt.calculate_payment_live(&mut live, true).unwrap();
+    rt.calculate_payment(&mut live, true).unwrap();
     rt.advance(&mut live, d(2025, 3, 20)).unwrap();
     rt.take_postings(&mut live).unwrap();
     let state = rt.save_state(&live).unwrap();
@@ -730,7 +727,7 @@ fn stored_instalments_are_checked_on_load() {
     past.instalments
         .insert(0, (mortgage::START, dec!(7), false));
     let loaded = rt.load_state(past).unwrap();
-    assert_eq!(rt.instalments_live(&loaded)[0], (mortgage::START, dec!(7)));
+    assert_eq!(rt.instalments(&loaded)[0], (mortgage::START, dec!(7)));
 
     // A future slot off the product's dates, a missing one, or a duplicate is refused.
     let mut moved = state.clone();
@@ -792,25 +789,25 @@ fn stored_instalments_are_checked_on_load() {
 fn open_day_boundaries_for_projections_and_known_payments() {
     let rt = mortgage_rt();
     let mut live = rt.open_live(mortgage_params()).unwrap();
-    let solved = rt.calculate_payment_live(&mut live, true).unwrap();
+    let solved = rt.calculate_payment(&mut live, true).unwrap();
     rt.advance(&mut live, d(2025, 3, 15)).unwrap();
     rt.take_postings(&mut live).unwrap();
 
     // A projection to the open day itself is today's positions; one before it is refused.
-    let today = rt.forecast_live(&live, d(2025, 3, 15)).unwrap();
+    let today = common::project(&rt, &live, d(2025, 3, 15)).unwrap();
     assert_eq!(today.positions(), live.positions());
     assert!(today.transactions().is_empty());
     assert!(matches!(
-        rt.forecast_live(&live, d(2025, 3, 14)),
+        common::project(&rt, &live, d(2025, 3, 14)),
         Err(Error::InvalidParams(_))
     ));
 
     // A known payment leaves the open day's slot, fixed slots and the adjusted last slot alone.
-    rt.fix_instalment_live(&mut live, d(2025, 5, 15), dec!(9_000))
+    rt.fix_instalment(&mut live, d(2025, 5, 15), dec!(9_000))
         .unwrap();
-    rt.apply_calculated_instalment_live(&mut live, dec!(2_500))
+    rt.apply_calculated_instalment(&mut live, dec!(2_500))
         .unwrap();
-    let slots = rt.instalments_live(&live);
+    let slots = rt.instalments(&live);
     assert_eq!(slots[1], (d(2025, 3, 15), solved.payment));
     assert_eq!(slots[2], (d(2025, 4, 15), dec!(2_500)));
     assert_eq!(slots[3], (d(2025, 5, 15), dec!(9_000)));
@@ -824,27 +821,24 @@ fn open_day_boundaries_for_projections_and_known_payments() {
 fn solving_a_projection_leaves_its_history_alone() {
     let rt = mortgage_rt();
     let mut live = rt.open_live(mortgage_params()).unwrap();
-    rt.calculate_payment_live(&mut live, false).unwrap();
+    rt.calculate_payment(&mut live, false).unwrap();
     rt.advance(&mut live, d(2025, 3, 20)).unwrap();
     rt.take_postings(&mut live).unwrap();
     rt.post(&mut live, &ext("redemption", dec!(30_000), d(2025, 3, 20)))
         .unwrap();
     rt.take_postings(&mut live).unwrap();
-    let before = rt.instalments_live(&live);
+    let before = rt.instalments(&live);
 
-    let mut projected = rt.forecast_live(&live, d(2025, 3, 20)).unwrap();
+    let mut projected = common::project(&rt, &live, d(2025, 3, 20)).unwrap();
     let from_projection = rt.calculate_payment(&mut projected, false).unwrap();
     let mut solved_live = live.clone();
-    let expected = rt.calculate_payment_live(&mut solved_live, false).unwrap();
+    let expected = rt.calculate_payment(&mut solved_live, false).unwrap();
     assert_eq!(from_projection, expected);
-    assert_eq!(
-        rt.instalments(&projected),
-        rt.instalments_live(&solved_live)
-    );
+    assert_eq!(rt.instalments(&projected), rt.instalments(&solved_live));
     assert_eq!(&rt.instalments(&projected)[..2], &before[..2]);
 
     // A `from` after the open day is honoured: the slots before it keep their amounts.
-    let mut later = rt.forecast_live(&live, d(2025, 3, 20)).unwrap();
+    let mut later = common::project(&rt, &live, d(2025, 3, 20)).unwrap();
     let from_june = rt
         .calculate_payment_from(&mut later, d(2025, 6, 1), false)
         .unwrap();

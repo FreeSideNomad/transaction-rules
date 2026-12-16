@@ -1,12 +1,12 @@
 //! Live accounts: kept open on one day (the open day), posted to one transaction at a time and
 //! advanced one day-end at a time. See the guide, "Live accounts".
 use crate::account::{AccountCore, Instalment, LiveAccount};
+use crate::dates::{add_days, days_from};
 use crate::error::{Error, PendingStaleReason};
 use crate::expressions::Expressions;
 use crate::forecast::{apply_rules, round_for};
 use crate::model::{AccountType, ExternalTransaction, Timing, Transaction};
 use crate::plan::eval_expr;
-use crate::schedule::{add_days, days_from};
 use jiff::civil::Date;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
@@ -29,14 +29,14 @@ pub enum PostOutcome {
 }
 
 /// The product and its compiled expressions.
-pub(crate) struct Ctx<'a> {
+pub struct Ctx<'a> {
     pub(crate) p: &'a AccountType,
     pub(crate) b: &'a Expressions,
     pub(crate) shape_hash: u64,
 }
 
 /// The stored postings of a back-valuation, indexed for the re-run.
-pub(crate) struct History {
+pub struct History {
     /// External postings by value date, in sequence order.
     pub(crate) external: BTreeMap<Date, Vec<Transaction>>,
     /// Frozen postings that no posting triggered, by (value date, type), in sequence order.
@@ -46,7 +46,7 @@ pub(crate) struct History {
 }
 
 /// Where postings go.
-pub(crate) struct Mode {
+pub struct Mode {
     /// `None`: live; postings go to the account's untaken list, each with a sequence.
     /// `Some`: a back-valuation re-run; postings go to `log`.
     pub(crate) history: Option<History>,
@@ -59,15 +59,15 @@ pub(crate) struct Mode {
 }
 
 impl Mode {
-    pub(crate) fn live() -> Mode {
-        Mode {
+    pub(crate) fn live() -> Self {
+        Self {
             history: None,
             log: Vec::new(),
             in_tx: false,
             consumed_frozen: HashSet::new(),
         }
     }
-    fn takes_sequence(&self) -> bool {
+    const fn takes_sequence(&self) -> bool {
         self.history.is_none() || self.in_tx
     }
     fn record(&mut self, acc: &mut LiveAccount, t: Transaction) {
@@ -80,7 +80,7 @@ impl Mode {
 }
 
 /// What a call may change, put back on rejection or error (E8).
-pub(crate) struct Undo {
+pub struct Undo {
     positions: Vec<Decimal>,
     snapshots: Option<Vec<(Date, Vec<Decimal>)>>,
     untaken: usize,
@@ -89,8 +89,8 @@ pub(crate) struct Undo {
 }
 
 impl Undo {
-    pub(crate) fn take(acc: &LiveAccount, with_snapshots: bool) -> Undo {
-        Undo {
+    pub(crate) fn take(acc: &LiveAccount, with_snapshots: bool) -> Self {
+        Self {
             positions: acc.core.positions.clone(),
             snapshots: with_snapshots.then(|| acc.snapshots.clone()),
             untaken: acc.core.transactions.len(),
@@ -109,7 +109,7 @@ impl Undo {
     }
 }
 
-pub(crate) fn next_day(d: Date) -> Result<Date, Error> {
+pub fn next_day(d: Date) -> Result<Date, Error> {
     d.tomorrow()
         .map_err(|_| Error::Arithmetic("date out of range".into()))
 }
@@ -129,7 +129,7 @@ fn next_sequence(acc: &mut LiveAccount) -> Result<u64, Error> {
     Ok(s)
 }
 
-pub(crate) fn positions_after(acc: &LiveAccount, tt: usize) -> Vec<(u16, Decimal)> {
+pub fn positions_after(acc: &LiveAccount, tt: usize) -> Vec<(u16, Decimal)> {
     acc.core.plan.tx_positions[tt]
         .iter()
         .map(|&i| (crate::model::type_index(i), acc.core.positions[i]))
@@ -138,7 +138,7 @@ pub(crate) fn positions_after(acc: &LiveAccount, tt: usize) -> Vec<(u16, Decimal
 
 /// Post one transaction and, depth-first, what it triggers.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn post_one(
+pub fn post_one(
     c: &Ctx,
     acc: &mut LiveAccount,
     mode: &mut Mode,
@@ -221,7 +221,7 @@ fn repost_frozen(acc: &mut LiveAccount, mode: &mut Mode, d: Date, tt: usize) -> 
     Ok(())
 }
 
-pub(crate) fn run_scheduled(
+pub fn run_scheduled(
     c: &Ctx,
     acc: &mut LiveAccount,
     mode: &mut Mode,
@@ -293,24 +293,19 @@ fn run_instalment(
 }
 
 /// Record `d`'s snapshot (positions before start-of-day) and run its start-of-day processing.
-pub(crate) fn start_day(
-    c: &Ctx,
-    acc: &mut LiveAccount,
-    mode: &mut Mode,
-    d: Date,
-) -> Result<(), Error> {
+pub fn start_day(c: &Ctx, acc: &mut LiveAccount, mode: &mut Mode, d: Date) -> Result<(), Error> {
     acc.snapshots.push((d, acc.core.positions.clone()));
     run_scheduled(c, acc, mode, d, Timing::StartOfDay)
 }
 
 /// Keep the snapshots of the open day and the `n` days before it.
-pub(crate) fn trim_snapshots(acc: &mut LiveAccount, open: Date, n: u32) {
+pub fn trim_snapshots(acc: &mut LiveAccount, open: Date, n: u32) {
     acc.snapshots
         .retain(|(d, _)| days_from(*d, open) <= i64::from(n));
 }
 
 /// A rejection if a validation of type `tt` is false for `tx` (E5).
-pub(crate) fn validate(
+pub fn validate(
     c: &Ctx,
     acc: &LiveAccount,
     tt: usize,
@@ -338,7 +333,7 @@ pub(crate) fn validate(
 }
 
 /// A rejection if a product constraint is false on the account (E6).
-pub(crate) fn check_constraints(
+pub fn check_constraints(
     c: &Ctx,
     acc: &LiveAccount,
     d: Date,
@@ -363,7 +358,7 @@ pub(crate) fn check_constraints(
     Ok(None)
 }
 
-pub(crate) fn open_live(
+pub fn open_live(
     c: &Ctx,
     core: AccountCore,
     instalments: Vec<Option<Instalment>>,
@@ -383,7 +378,7 @@ pub(crate) fn open_live(
     Ok(acc)
 }
 
-pub(crate) fn advance(c: &Ctx, acc: &mut LiveAccount, to: Date) -> Result<(), Error> {
+pub fn advance(c: &Ctx, acc: &mut LiveAccount, to: Date) -> Result<(), Error> {
     let open = acc.open_day;
     if to < open {
         return Err(Error::InvalidParams(format!(
@@ -413,7 +408,7 @@ fn advance_days(c: &Ctx, acc: &mut LiveAccount, open: Date, to: Date) -> Result<
     Ok(())
 }
 
-pub(crate) fn post(
+pub fn post(
     c: &Ctx,
     acc: &mut LiveAccount,
     tx: &ExternalTransaction,
@@ -447,13 +442,8 @@ pub(crate) fn post(
 
 impl History {
     /// Index `history` for a re-run from `v` to `open` (E10.2).
-    fn new(
-        p: &AccountType,
-        history: &[Transaction],
-        v: Date,
-        open: Date,
-    ) -> Result<History, Error> {
-        let mut h = History {
+    fn new(p: &AccountType, history: &[Transaction], v: Date, open: Date) -> Result<Self, Error> {
+        let mut h = Self {
             external: BTreeMap::new(),
             frozen: HashMap::new(),
             children: HashMap::new(),
@@ -508,7 +498,7 @@ impl History {
     }
 }
 
-pub(crate) fn post_back_valued(
+pub fn post_back_valued(
     c: &Ctx,
     acc: &mut LiveAccount,
     tx: &ExternalTransaction,
@@ -577,7 +567,7 @@ fn replay_snapshot(acc: &LiveAccount, v: Date) -> Result<Vec<Decimal>, Error> {
 }
 
 /// Recompute the changed clone when its effective date precedes the open day.
-pub(crate) fn apply_changes_live(
+pub fn apply_changes_live(
     c: &Ctx,
     next: &mut LiveAccount,
     from: Date,
@@ -598,11 +588,7 @@ pub(crate) fn apply_changes_live(
 /// Re-run the days from `from`. Return adjustments and any new transaction and its triggers
 /// through the account's untaken postings.
 #[allow(clippy::too_many_arguments)]
-#[expect(
-    clippy::too_many_lines,
-    reason = "baseline when the complexity limits were set in 0.3.2; split it up to remove this"
-)]
-pub(crate) fn rerun(
+pub fn rerun(
     c: &Ctx,
     acc: &mut LiveAccount,
     from: Date,
@@ -621,9 +607,34 @@ pub(crate) fn rerun(
         in_tx: false,
         consumed_frozen: HashSet::new(),
     };
+    if let Some(rejected) = replay_days(c, acc, &mut mode, from, new_tx, open)? {
+        return Ok(Some(rejected));
+    }
+    check_frozen_consumed(c, &mode)?;
+    if check {
+        let rejected = check_constraints(c, acc, open)?;
+        if rejected.is_some() {
+            return Ok(rejected);
+        }
+    }
+    acc.core.transactions = adjustments(c, acc, mode.log, history)?;
+    Ok(None)
+}
+
+/// Replay each day from `from` through the open day: history's external postings, the new
+/// transaction on `from`, and the scheduled day-ends before the open day. Returns the new
+/// transaction's rejection, if it is rejected.
+fn replay_days(
+    c: &Ctx,
+    acc: &mut LiveAccount,
+    mode: &mut Mode,
+    from: Date,
+    new_tx: Option<(&ExternalTransaction, usize)>,
+    open: Date,
+) -> Result<Option<PostOutcome>, Error> {
     let mut d = from;
     loop {
-        start_day(c, acc, &mut mode, d)?;
+        start_day(c, acc, mode, d)?;
         let externals = mode
             .history
             .as_ref()
@@ -633,9 +644,9 @@ pub(crate) fn rerun(
         for t in &externals {
             let tt = usize::from(t.transaction_type);
             if c.p.transaction_types[tt].frozen {
-                repost(acc, &mode, t)?;
+                repost(acc, mode, t)?;
             } else {
-                post_one(c, acc, &mut mode, tt, d, t.amount, false, None)?;
+                post_one(c, acc, mode, tt, d, t.amount, false, None)?;
             }
         }
         if let Some((tx, tt)) = new_tx.filter(|_| d == from) {
@@ -643,35 +654,46 @@ pub(crate) fn rerun(
                 return Ok(Some(rejected));
             }
             mode.in_tx = true;
-            post_one(c, acc, &mut mode, tt, d, tx.amount, false, None)?;
+            post_one(c, acc, mode, tt, d, tx.amount, false, None)?;
             mode.in_tx = false;
         }
         if d == open {
-            break;
+            return Ok(None);
         }
-        run_scheduled(c, acc, &mut mode, d, Timing::EndOfDay)?;
+        run_scheduled(c, acc, mode, d, Timing::EndOfDay)?;
         d = next_day(d)?;
     }
-    if let Some(h) = &mode.history {
-        if let Some(&(fd, ft)) = h
-            .frozen
-            .keys()
-            .filter(|k| !mode.consumed_frozen.contains(*k))
-            .min()
-        {
-            return Err(Error::AccountMismatch(format!(
-                "cannot replay frozen postings of '{}' on {fd}: product '{}' has no scheduled slot for it",
-                c.p.transaction_types[usize::from(ft)].name,
-                c.p.name
-            )));
-        }
+}
+
+/// Every frozen posting in the replayed history was replayed by a scheduled slot.
+fn check_frozen_consumed(c: &Ctx, mode: &Mode) -> Result<(), Error> {
+    let Some(h) = &mode.history else {
+        return Ok(());
+    };
+    if let Some(&(fd, ft)) = h
+        .frozen
+        .keys()
+        .filter(|k| !mode.consumed_frozen.contains(*k))
+        .min()
+    {
+        return Err(Error::AccountMismatch(format!(
+            "cannot replay frozen postings of '{}' on {fd}: product '{}' has no scheduled slot for it",
+            c.p.transaction_types[usize::from(ft)].name,
+            c.p.name
+        )));
     }
-    if check {
-        let rejected = check_constraints(c, acc, open)?;
-        if rejected.is_some() {
-            return Ok(rejected);
-        }
-    }
+    Ok(())
+}
+
+/// The postings to return from a re-run: the back-dated transaction and its triggers, then one
+/// adjustment per day and transaction type where the re-run differs from `history`. Frozen
+/// types are never adjusted; internal types are not in `history`.
+fn adjustments(
+    c: &Ctx,
+    acc: &mut LiveAccount,
+    log: Vec<(Transaction, bool)>,
+    history: &[Transaction],
+) -> Result<Vec<Transaction>, Error> {
     let kind = |ty: u16| &c.p.transaction_types[usize::from(ty)];
     let mut totals: BTreeMap<(Date, u16), Decimal> = BTreeMap::new();
     let mut add = |key: (Date, u16), amount: Decimal| -> Result<(), Error> {
@@ -682,7 +704,7 @@ pub(crate) fn rerun(
         Ok(())
     };
     let mut returned: Vec<Transaction> = Vec::new();
-    for (t, from_tx) in mode.log {
+    for (t, from_tx) in log {
         if from_tx {
             returned.push(t);
         } else if !kind(t.transaction_type).frozen {
@@ -712,8 +734,7 @@ pub(crate) fn rerun(
             positions_after: positions_after(acc, usize::from(ty)),
         });
     }
-    acc.core.transactions = returned;
-    Ok(None)
+    Ok(returned)
 }
 
 /// The open day's day-end, computed in advance by
@@ -747,7 +768,7 @@ pub struct Pending {
     pub next_sequence: u64,
 }
 
-pub(crate) fn pending(c: &Ctx, acc: &LiveAccount) -> Result<Pending, Error> {
+pub fn pending(c: &Ctx, acc: &LiveAccount) -> Result<Pending, Error> {
     let day = acc.open_day;
     let next = next_day(day)?;
     let mut probe = acc.clone_for_pending();
@@ -776,7 +797,7 @@ pub(crate) fn pending(c: &Ctx, acc: &LiveAccount) -> Result<Pending, Error> {
     })
 }
 
-pub(crate) fn roll(c: &Ctx, acc: &mut LiveAccount, p: &Pending) -> Result<(), Error> {
+pub fn roll(c: &Ctx, acc: &mut LiveAccount, p: &Pending) -> Result<(), Error> {
     let day = acc.open_day;
     if p.day != day {
         return Err(Error::StalePending {
@@ -816,7 +837,7 @@ pub(crate) fn roll(c: &Ctx, acc: &mut LiveAccount, p: &Pending) -> Result<(), Er
     }
     let next = next_day(day)?;
     acc.snapshots.push((next, p.snapshot.clone()));
-    acc.core.positions = p.positions.clone();
+    acc.core.positions.clone_from(&p.positions);
     acc.next_sequence = p.next_sequence;
     acc.core.transactions.extend(p.postings.iter().cloned());
     acc.open_day = next;

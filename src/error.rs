@@ -67,17 +67,18 @@ pub enum Error {
 
 impl Error {
     /// Human-readable error message, matching [`fmt::Display`].
+    #[must_use]
     pub fn message(&self) -> Cow<'_, str> {
         match self {
-            Error::Formula(e) => Cow::Borrowed(e.message()),
-            Error::InvalidProduct(msg)
-            | Error::InvalidParams(msg)
-            | Error::InvalidRule(msg)
-            | Error::AccountMismatch(msg)
-            | Error::UnsolvablePayment(msg)
-            | Error::Arithmetic(msg) => Cow::Borrowed(msg.as_str()),
-            Error::UntakenPostings => Cow::Borrowed("take the postings of earlier calls first"),
-            Error::StalePending { .. } | Error::OutsideBackValueWindow { .. } => {
+            Self::Formula(e) => Cow::Borrowed(e.message()),
+            Self::InvalidProduct(msg)
+            | Self::InvalidParams(msg)
+            | Self::InvalidRule(msg)
+            | Self::AccountMismatch(msg)
+            | Self::UnsolvablePayment(msg)
+            | Self::Arithmetic(msg) => Cow::Borrowed(msg.as_str()),
+            Self::UntakenPostings => Cow::Borrowed("take the postings of earlier calls first"),
+            Self::StalePending { .. } | Self::OutsideBackValueWindow { .. } => {
                 Cow::Owned(self.to_string())
             }
         }
@@ -85,7 +86,7 @@ impl Error {
 
     pub(crate) fn into_safe_expr(self) -> safe_expr::Error {
         match self {
-            Error::Formula(e) => e,
+            Self::Formula(e) => e,
             other => safe_expr::Error::new(other.to_string()),
         }
     }
@@ -94,14 +95,14 @@ impl Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Error::Formula(e) => fmt::Display::fmt(e, f),
-            Error::InvalidProduct(msg)
-            | Error::InvalidParams(msg)
-            | Error::InvalidRule(msg)
-            | Error::AccountMismatch(msg)
-            | Error::UnsolvablePayment(msg)
-            | Error::Arithmetic(msg) => f.write_str(msg),
-            Error::StalePending { day, reason } => match reason {
+            Self::Formula(e) => fmt::Display::fmt(e, f),
+            Self::InvalidProduct(msg)
+            | Self::InvalidParams(msg)
+            | Self::InvalidRule(msg)
+            | Self::AccountMismatch(msg)
+            | Self::UnsolvablePayment(msg)
+            | Self::Arithmetic(msg) => f.write_str(msg),
+            Self::StalePending { day, reason } => match reason {
                 PendingStaleReason::DayMismatch(pending_day) => {
                     write!(
                         f,
@@ -133,8 +134,8 @@ impl fmt::Display for Error {
                     )
                 }
             },
-            Error::UntakenPostings => f.write_str("take the postings of earlier calls first"),
-            Error::OutsideBackValueWindow {
+            Self::UntakenPostings => f.write_str("take the postings of earlier calls first"),
+            Self::OutsideBackValueWindow {
                 value_date,
                 earliest,
             } => write!(
@@ -148,7 +149,7 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Error::Formula(e) => Some(e),
+            Self::Formula(e) => Some(e),
             _ => None,
         }
     }
@@ -156,6 +157,15 @@ impl std::error::Error for Error {
 
 impl From<safe_expr::Error> for Error {
     fn from(e: safe_expr::Error) -> Self {
-        Error::Formula(e)
+        Self::Formula(e)
+    }
+}
+
+/// A schedule's calendar error as an [`Error`]: a missing calendar is a parameter error, a date
+/// that cannot be adjusted is an arithmetic error.
+pub fn schedule_error(e: business_calendar::CalendarError) -> Error {
+    match e {
+        business_calendar::CalendarError::MissingCalendar(_) => Error::InvalidParams(e.to_string()),
+        e => Error::Arithmetic(format!("cannot adjust a schedule date: {e}")),
     }
 }

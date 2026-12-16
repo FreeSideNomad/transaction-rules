@@ -37,11 +37,11 @@ fn is_due_on_agrees_with_get_all_dates() {
     let to = d(2028, 12, 31);
     for s in schedules() {
         let all: std::collections::HashSet<Date> =
-            s.get_all_dates(to).unwrap().into_iter().collect();
+            s.get_all_dates(to, None).unwrap().into_iter().collect();
         let mut day = d(2024, 11, 1);
         while day <= to {
             assert_eq!(
-                s.is_due_on(day).unwrap(),
+                s.is_due(day, None).unwrap(),
                 all.contains(&day),
                 "{s:?} on {day}"
             );
@@ -53,14 +53,14 @@ fn is_due_on_agrees_with_get_all_dates() {
 #[test]
 fn month_end_is_due_on_the_last_day_of_every_month_from_the_first_month_end() {
     let s = Schedule::new(d(2027, 2, 10), EndType::NoEnd, Frequency::MonthEnd, 1);
-    assert!(!s.is_due_on(d(2027, 2, 10)).unwrap());
-    assert!(s.is_due_on(d(2027, 2, 28)).unwrap());
-    assert!(s.is_due_on(d(2027, 3, 31)).unwrap());
-    assert!(s.is_due_on(d(2027, 4, 30)).unwrap());
-    assert!(!s.is_due_on(d(2027, 4, 29)).unwrap());
+    assert!(!s.is_due(d(2027, 2, 10), None).unwrap());
+    assert!(s.is_due(d(2027, 2, 28), None).unwrap());
+    assert!(s.is_due(d(2027, 3, 31), None).unwrap());
+    assert!(s.is_due(d(2027, 4, 30), None).unwrap());
+    assert!(!s.is_due(d(2027, 4, 29), None).unwrap());
     let nov = Schedule::new(d(2026, 11, 30), EndType::NoEnd, Frequency::MonthEnd, 1);
-    assert!(nov.is_due_on(d(2026, 11, 30)).unwrap());
-    assert!(nov.is_due_on(d(2027, 1, 31)).unwrap());
+    assert!(nov.is_due(d(2026, 11, 30), None).unwrap());
+    assert!(nov.is_due(d(2027, 1, 31), None).unwrap());
 }
 
 #[test]
@@ -113,13 +113,13 @@ fn zero_interval_schedules_are_due_only_on_their_first_date() {
     ];
     for (freq, start, first, later) in cases {
         let s = Schedule::new(start, EndType::NoEnd, freq, 0);
-        assert_eq!(s.get_all_dates(d(2027, 12, 31)).unwrap(), vec![first]);
+        assert_eq!(s.get_all_dates(d(2027, 12, 31), None).unwrap(), vec![first]);
         assert!(
-            s.is_due_on(first).unwrap(),
+            s.is_due(first, None).unwrap(),
             "{freq:?} should be due on {first}"
         );
         assert!(
-            !s.is_due_on(later).unwrap(),
+            !s.is_due(later, None).unwrap(),
             "{freq:?} should not be due on {later}"
         );
     }

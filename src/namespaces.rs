@@ -18,10 +18,10 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 /// Methods callable on rate tables: `accountType.<rate>.<method>(..)`.
-pub(crate) type RateMethods = MethodRegistry<RateType>;
+pub type RateMethods = MethodRegistry<RateType>;
 
 /// The built-in rate-table methods: `get_rate`, `get_fee`, `get_daily_fee`.
-pub(crate) fn standard_rate_methods() -> RateMethods {
+pub fn standard_rate_methods() -> RateMethods {
     let mut m = RateMethods::new();
     m.register("get_rate", Arity::Exact(2), |r, a| {
         let rate = r
@@ -45,7 +45,7 @@ pub(crate) fn standard_rate_methods() -> RateMethods {
 }
 
 /// Standard functions plus the built-in namespaces for `product`.
-pub(crate) fn standard_environment(
+pub fn standard_environment(
     product: &AccountType,
     rate_methods: RateMethods,
 ) -> Environment<AccountCore> {
@@ -59,11 +59,12 @@ pub(crate) fn standard_environment(
     env
 }
 
-/// Expose a per-account application object `T`, attached with
-/// [`LiveAccount::insert_extension`](crate::LiveAccount::insert_extension) or
-/// [`ForecastAccount::insert_extension`](crate::ForecastAccount::insert_extension), under `root`.
-/// Add fields and methods with [`ObjectNamespace::field`] and [`ObjectNamespace::method`];
+/// Expose a per-account application object `T` under `root`.
+///
+/// Attach the object with [`LiveAccount::insert_extension`](crate::LiveAccount::insert_extension)
+/// or [`ForecastAccount::insert_extension`](crate::ForecastAccount::insert_extension). Add fields and methods with [`ObjectNamespace::field`] and [`ObjectNamespace::method`];
 /// evaluating against an account without a `T` is an error.
+#[must_use]
 pub fn per_account<T: Send + Sync + 'static>(root: &str) -> ObjectNamespace<AccountCore, T> {
     ObjectNamespace::from_context(root, |a: &AccountCore| a.extension::<T>())
 }
@@ -73,16 +74,17 @@ pub fn per_account<T: Send + Sync + 'static>(root: &str) -> ObjectNamespace<Acco
 struct TransactionNamespace;
 
 impl Namespace<AccountCore> for TransactionNamespace {
-    fn root(&self) -> &str {
+    fn root(&self) -> &'static str {
         "transaction"
     }
     fn field(&self, rest: &[&str]) -> Option<Reader<AccountCore>> {
         match rest {
-            ["amount"] => Some(Arc::new(|a: &AccountCore| match a.transaction_amount() {
-                Some(x) => Ok(Value::Num(x)),
-                None => Err(safe_expr::Error::new(
-                    "transaction.amount is only available in triggered transactions",
-                )),
+            ["amount"] => Some(Arc::new(|a: &AccountCore| {
+                a.transaction_amount().map(Value::Num).ok_or_else(|| {
+                    safe_expr::Error::new(
+                        "transaction.amount is only available in triggered transactions",
+                    )
+                })
             })),
             _ => None,
         }
@@ -117,12 +119,12 @@ impl AccountNamespace {
         for (i, n) in p.positions.iter().enumerate() {
             fields.insert(n.clone(), Field::Position(i));
         }
-        AccountNamespace { fields }
+        Self { fields }
     }
 }
 
 impl Namespace<AccountCore> for AccountNamespace {
-    fn root(&self) -> &str {
+    fn root(&self) -> &'static str {
         "account"
     }
 
@@ -164,7 +166,7 @@ struct AccountTypeNamespace {
 
 impl AccountTypeNamespace {
     fn new(p: &AccountType, methods: RateMethods) -> Self {
-        AccountTypeNamespace {
+        Self {
             rates: p.rates.iter().cloned().map(Arc::new).collect(),
             index: p
                 .rates
@@ -178,7 +180,7 @@ impl AccountTypeNamespace {
 }
 
 impl Namespace<AccountCore> for AccountTypeNamespace {
-    fn root(&self) -> &str {
+    fn root(&self) -> &'static str {
         "accountType"
     }
 
@@ -198,15 +200,15 @@ impl Namespace<AccountCore> for AccountTypeNamespace {
 
 // ---- accountRate -----------------------------------------------------------------------
 
-pub(crate) const ACCOUNT_RATE_ROOT: &str = "accountRate";
+pub const ACCOUNT_RATE_ROOT: &str = "accountRate";
 
-pub(crate) struct AccountRateNamespace {
+pub struct AccountRateNamespace {
     methods: RateMethods,
     strict: Option<StrictRateNames>,
 }
 
 #[derive(Clone, Default)]
-pub(crate) struct RateReferences(Arc<Mutex<Vec<String>>>);
+pub struct RateReferences(Arc<Mutex<Vec<String>>>);
 
 impl RateReferences {
     pub(crate) fn take(&self) -> Vec<String> {
@@ -220,7 +222,7 @@ struct StrictRateNames {
 }
 
 impl AccountRateNamespace {
-    pub(crate) fn permissive(methods: RateMethods) -> Self {
+    pub(crate) const fn permissive(methods: RateMethods) -> Self {
         Self {
             methods,
             strict: None,
@@ -268,7 +270,7 @@ impl Namespace<AccountCore> for AccountRateNamespace {
     }
 }
 
-pub(crate) fn reserved_rate_root_error() -> Error {
+pub fn reserved_rate_root_error() -> Error {
     Error::InvalidProduct(
         "the namespace root 'accountRate' is reserved for account rate tables".into(),
     )

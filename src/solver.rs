@@ -34,21 +34,10 @@ pub struct Solved {
 /// cent that repays in full (position `<= 0`). With `adjust_last_payment` the final instalment is
 /// reduced by the overpayment so the position ends at exactly zero.
 ///
-/// The account is left with the solved instalments applied (and positions reset).
-pub(crate) fn calculate_payment(
-    p: &AccountType,
-    b: &Expressions,
-    acc: &mut ForecastAccount,
-    adjust_last_payment: bool,
-) -> Result<Solved, Error> {
-    let from = acc.core.start_date;
-    calculate_payment_from(p, b, acc, from, adjust_last_payment)
-}
-
-/// [`calculate_payment`] for the instalment slots on or after `from` only; earlier slots keep
+/// Only the instalment slots on or after `from` are solved; earlier slots keep
 /// their amounts (R7.2). The target date is the maturity: the latest value of the solve date
 /// (R7.1). The solve runs on a clone: on failure `acc` is unchanged.
-pub(crate) fn calculate_payment_from(
+pub fn calculate_payment_from(
     p: &AccountType,
     b: &Expressions,
     acc: &mut ForecastAccount,
@@ -68,10 +57,6 @@ pub(crate) fn calculate_payment_from(
     Ok(solved)
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "baseline when the complexity limits were set in 0.3.2; split it up to remove this"
-)]
 fn solve_from(
     p: &AccountType,
     b: &Expressions,
@@ -96,20 +81,7 @@ fn solve_from(
             acc.adjusted_last = None;
         }
     }
-    let mut first_slot = None;
-    let mut last_slot = None;
-    let mut has_unfixed = false;
-    if let Some(to_off) = to_off {
-        for o in from_off..=to_off {
-            if let Some(Some(inst)) = acc.instalments.get(o) {
-                first_slot.get_or_insert(inst.amount);
-                last_slot = Some(inst.amount);
-                if !inst.is_fixed {
-                    has_unfixed = true;
-                }
-            }
-        }
-    }
+    let (first_slot, last_slot, has_unfixed) = slots_in(acc, from_off, to_off);
     let Some(payment) = first_slot else {
         return if to == maturity {
             unsolvable(format!(
@@ -147,6 +119,43 @@ fn solve_from(
         ));
     }
 
+    let rounded = brent_root(acc, from_off, to_off, &mut run)?;
+    let (payment, mut balance) = smallest_repaying_cent(rounded, &mut |payment| {
+        acc.apply_calculated_instalment_range(from_off, to_off, payment, false);
+        run(acc)
+    })?;
+    acc.apply_calculated_instalment_range(from_off, to_off, payment, false);
+
+    let mut last_payment = payment;
+    if adjust_last_payment && !balance.is_zero() {
+        (last_payment, balance) = adjust_last(acc, from_off..=to_off, payment, balance, &mut run)?;
+        if !balance.is_zero() {
+            return unsolvable(format!(
+                "last-payment adjustment did not reach zero on {to}: balance {balance}"
+            ));
+        }
+    }
+    let last_payment = (from_off..=to_off)
+        .rev()
+        .find_map(|o| acc.instalments.get(o).copied().flatten().map(|i| i.amount))
+        .unwrap_or(last_payment);
+    acc.reset();
+    Ok(Solved {
+        payment,
+        last_payment,
+        balance,
+        rounded,
+        forecasts,
+    })
+}
+
+/// Brent's root for the instalment amount in `from_off..=to_off`, rounded to the cent.
+fn brent_root(
+    acc: &mut ForecastAccount,
+    from_off: usize,
+    to_off: usize,
+    run: &mut dyn FnMut(&mut ForecastAccount) -> Result<Decimal, Error>,
+) -> Result<Decimal, Error> {
     let mut failure = None;
     let root = brentq(
         &mut |x: f64| {
@@ -176,60 +185,71 @@ fn solve_from(
 
     let rounded = Decimal::from_str(&format!("{root:.2}"))
         .map_err(|e| Error::UnsolvablePayment(e.to_string()))?;
-    let (payment, mut balance) = smallest_repaying_cent(rounded, &mut |payment| {
-        acc.apply_calculated_instalment_range(from_off, to_off, payment, false);
-        run(acc)
-    })?;
-    acc.apply_calculated_instalment_range(from_off, to_off, payment, false);
+    Ok(rounded)
+}
 
-    let mut last_payment = payment;
-    if adjust_last_payment && !balance.is_zero() {
-        let off = (from_off..=to_off)
-            .rev()
-            .find(|&o| matches!(acc.instalments.get(o).copied().flatten(), Some(i) if !i.is_fixed))
-            .ok_or_else(|| {
-                Error::UnsolvablePayment(
-                    "no instalment on or before the solve date to adjust".into(),
-                )
-            })?;
-        acc.adjusted_last = Some(off);
-        // the overpayment is taken off the last instalment; interest on it between that instalment
-        // and the solve date can leave a cent, so repeat until the balance is zero
-        for _ in 0..5 {
-            last_payment = last_payment
-                .checked_add(balance)
-                .ok_or_else(|| Error::Arithmetic("payment arithmetic overflow".into()))?; // balance < 0: overpaid
-            acc.instalments[off] = Some(Instalment {
-                amount: last_payment,
-                is_fixed: false,
-            });
-            balance = run(acc)?;
-            if balance.is_zero() {
-                break;
+/// The first and last instalment amounts in `from_off..=to_off`, and whether any of those
+/// instalments is not fixed.
+fn slots_in(
+    acc: &ForecastAccount,
+    from_off: usize,
+    to_off: Option<usize>,
+) -> (Option<Decimal>, Option<Decimal>, bool) {
+    let mut first_slot = None;
+    let mut last_slot = None;
+    let mut has_unfixed = false;
+    if let Some(to_off) = to_off {
+        for o in from_off..=to_off {
+            if let Some(Some(inst)) = acc.instalments.get(o) {
+                first_slot.get_or_insert(inst.amount);
+                last_slot = Some(inst.amount);
+                if !inst.is_fixed {
+                    has_unfixed = true;
+                }
             }
         }
-        if !balance.is_zero() {
-            return unsolvable(format!(
-                "last-payment adjustment did not reach zero on {to}: balance {balance}"
-            ));
+    }
+    (first_slot, last_slot, has_unfixed)
+}
+
+/// Take an overpayment `balance` (negative) off the last unfixed instalment in `range`, and
+/// return that instalment's amount and the balance it leaves.
+///
+/// Interest on the overpayment between that instalment and the solve date can leave a cent, so
+/// this repeats, up to five times, until the balance is zero.
+fn adjust_last(
+    acc: &mut ForecastAccount,
+    range: std::ops::RangeInclusive<usize>,
+    payment: Decimal,
+    mut balance: Decimal,
+    run: &mut dyn FnMut(&mut ForecastAccount) -> Result<Decimal, Error>,
+) -> Result<(Decimal, Decimal), Error> {
+    let off = range
+        .rev()
+        .find(|&o| matches!(acc.instalments.get(o).copied().flatten(), Some(i) if !i.is_fixed))
+        .ok_or_else(|| {
+            Error::UnsolvablePayment("no instalment on or before the solve date to adjust".into())
+        })?;
+    acc.adjusted_last = Some(off);
+    let mut last_payment = payment;
+    for _ in 0..5 {
+        last_payment = last_payment
+            .checked_add(balance)
+            .ok_or_else(|| Error::Arithmetic("payment arithmetic overflow".into()))?; // balance < 0: overpaid
+        acc.instalments[off] = Some(Instalment {
+            amount: last_payment,
+            is_fixed: false,
+        });
+        balance = run(acc)?;
+        if balance.is_zero() {
+            break;
         }
     }
-    let last_payment = (from_off..=to_off)
-        .rev()
-        .find_map(|o| acc.instalments.get(o).copied().flatten().map(|i| i.amount))
-        .unwrap_or(last_payment);
-    acc.reset();
-    Ok(Solved {
-        payment,
-        last_payment,
-        balance,
-        rounded,
-        forecasts,
-    })
+    Ok((last_payment, balance))
 }
 
 /// Forecast to `to` (including end-of-day on `to` when instalments post at end-of-day) and return `pos`.
-pub(crate) fn closing_balance(
+pub fn closing_balance(
     p: &AccountType,
     b: &Expressions,
     acc: &mut ForecastAccount,
@@ -289,12 +309,11 @@ fn smallest_repaying_cent(
 }
 
 /// Port of scipy's `brentq` (scipy/optimize/Zeros/brentq.c), rtol = 4*eps, maxiter = 100.
-pub(crate) fn brentq(
-    f: &mut dyn FnMut(f64) -> f64,
-    xa: f64,
-    xb: f64,
-    xtol: f64,
-) -> Result<f64, Error> {
+#[expect(
+    clippy::float_cmp,
+    reason = "exact zero and same-point tests are part of Brent's method, not approximate equality"
+)]
+pub fn brentq(f: &mut dyn FnMut(f64) -> f64, xa: f64, xb: f64, xtol: f64) -> Result<f64, Error> {
     let rtol = 4.0 * f64::EPSILON;
     let (mut xpre, mut xcur) = (xa, xb);
     let (mut xblk, mut fblk, mut spre, mut scur) = (0.0, 0.0, 0.0, 0.0);
@@ -327,7 +346,7 @@ pub(crate) fn brentq(
             fcur = fblk;
             fblk = fpre;
         }
-        let delta = (xtol + rtol * xcur.abs()) / 2.0;
+        let delta = f64::midpoint(xtol, rtol * xcur.abs());
         let sbis = (xblk - xcur) / 2.0;
         if fcur == 0.0 || sbis.abs() < delta {
             return Ok(xcur);
@@ -338,9 +357,9 @@ pub(crate) fn brentq(
             } else {
                 let dpre = (fpre - fcur) / (xpre - xcur);
                 let dblk = (fblk - fcur) / (xblk - xcur);
-                -fcur * (fblk * dblk - fpre * dpre) / (dblk * dpre * (fblk - fpre))
+                -fcur * fpre.mul_add(-dpre, fblk * dblk) / (dblk * dpre * (fblk - fpre))
             };
-            if 2.0 * stry.abs() < spre.abs().min(3.0 * sbis.abs() - delta) {
+            if 2.0 * stry.abs() < spre.abs().min(3.0f64.mul_add(sbis.abs(), -delta)) {
                 spre = scur;
                 scur = stry;
             } else {
@@ -398,15 +417,15 @@ mod solver_tests {
     fn brent_finds_roots_in_few_steps() {
         assert_eq!(
             root(|x| x * x * x - 2.0 * x - 5.0, 2.0, 3.0, 1e-12),
-            (2.094551481542327, 8)
+            (2.094_551_481_542_327, 8)
         );
         assert_eq!(
             root(|x| x.cos() - x, 0.0, 1.0, 1e-12),
-            (0.7390851332151559, 8)
+            (0.739_085_133_215_155_9, 8)
         );
         assert_eq!(
             root(|x| x.exp() - 10.0, 0.0, 5.0, 0.01),
-            (2.301215091833089, 8)
+            (2.301_215_091_833_089, 8)
         );
         assert_eq!(root(|x| 1000.0 - 2.0 * x, -1e8, 1e8, 0.01), (500.0, 3));
     }
@@ -416,7 +435,7 @@ mod solver_tests {
         assert_eq!(root(|x| (x - 0.3).atan(), -1e3, 1e3, 1e-10), (0.3, 11));
         assert_eq!(
             root(|x| x.powi(9) - 0.5, 0.0, 2.0, 1e-12),
-            (0.9258747122872903, 14)
+            (0.925_874_712_287_290_3, 14)
         );
         assert_eq!(
             root(|x| x.ln() - 1.0, 0.1, 100.0, 1e-12),
@@ -424,12 +443,12 @@ mod solver_tests {
         );
         assert_eq!(
             root(|x| x + (10.0 * x).sin(), -1.0, 2.0, 1e-12),
-            (0.5679207796313859, 14)
+            (0.567_920_779_631_385_9, 14)
         );
         let g = 1.003f64.powi(300);
         assert_eq!(
-            root(|x| 624000.0 * g - x * (g - 1.0) / 0.003, -1e8, 1e8, 0.01),
-            (3157.4569256305695, 4)
+            root(|x| 624_000.0 * g - x * (g - 1.0) / 0.003, -1e8, 1e8, 0.01),
+            (3_157.456_925_630_569_5, 4)
         );
         // a triple root at 1/3 is too flat to resolve to 1e-12 in 100 iterations
         let third = 1.0 / 3.0;
@@ -445,9 +464,9 @@ mod solver_tests {
     #[test]
     fn brent_handles_step_functions_like_rounded_payments() {
         let steps = |x: f64| 500.0 - (x * 100.0).round() / 100.0 * 3.0;
-        assert_eq!(root(steps, -1e8, 1e8, 0.01), (166.66666667163372, 4));
+        assert_eq!(root(steps, -1e8, 1e8, 0.01), (166.666_666_671_633_72, 4));
         let jump = |x: f64| if x < 0.3 { -1.0 } else { 1.0 };
-        assert_eq!(root(jump, 0.0, 1.0, 1e-9), (0.2999999998137355, 32));
+        assert_eq!(root(jump, 0.0, 1.0, 1e-9), (0.299_999_999_813_735_5, 32));
     }
 
     #[test]
