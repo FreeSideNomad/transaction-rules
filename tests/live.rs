@@ -180,7 +180,7 @@ fn an_error_during_advance_leaves_the_account_unchanged() {
 }
 
 #[test]
-fn live_accounts_do_not_support_instalments() {
+fn live_accounts_support_instalments() {
     let mut p = deposit_product();
     p.add_instalment_type(InstalmentType {
         timing: Timing::StartOfDay,
@@ -191,12 +191,13 @@ fn live_accounts_do_not_support_instalments() {
     });
     p.add_date_type("end");
     let rt = AccountTypeRuntime::new(p).unwrap();
-    let e = rt
+    let acc = rt
         .open_live(OpenParams {
             start_date: Some(d(2027, 1, 1)),
+            dates: vec![("end".into(), d(2027, 12, 31).into())],
             ..Default::default()
         })
-        .unwrap_err();
-    assert!(matches!(e, Error::InvalidProduct(_)));
-    assert_eq!(e.message(), "live accounts do not support instalments");
+        .unwrap();
+    assert_eq!(rt.payment_cutoff_live(&acc).unwrap(), Some(d(2027, 12, 31)));
+    assert!(!rt.instalments_live(&acc).is_empty());
 }

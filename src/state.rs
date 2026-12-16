@@ -1,5 +1,5 @@
 //! Compact account state for storage (E16).
-use crate::account::{AccountCore, LiveAccount};
+use crate::account::{AccountCore, Instalment, LiveAccount};
 use crate::error::Error;
 use crate::model::{AccountType, BusinessDayAdjustment, EndType, Frequency, Timing};
 use crate::plan::Plan;
@@ -50,6 +50,13 @@ pub struct AccountState {
     pub calendar_hash: Option<u64>,
     /// Positions before start-of-day, for the open day and up to `max_back_value_days` before it.
     pub snapshots: Vec<(Date, Vec<Decimal>)>,
+    /// Instalment slots in date order: date, amount and whether the amount is fixed. Empty for a
+    /// product without an instalment.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub instalments: Vec<(Date, Decimal, bool)>,
+    /// The instalment last adjusted by a solve with `adjust_last_payment`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adjusted_last: Option<Date>,
 }
 
 /// FNV-1a, 64 bit: stable across Rust releases, unlike `DefaultHasher`.
@@ -284,6 +291,30 @@ pub(crate) fn terms_hash(acc: &AccountCore) -> u64 {
     h.0.max(1)
 }
 
+/// [`terms_hash`] and, with an instalment, its slots, so a pending day-end goes stale when an
+/// instalment is solved, fixed or unfixed. Without one it is `terms_hash` unchanged.
+pub(crate) fn live_terms_hash(
+    acc: &AccountCore,
+    instalments: &[Option<Instalment>],
+    adjusted_last: Option<usize>,
+) -> u64 {
+    let base = terms_hash(acc);
+    if instalments.is_empty() {
+        return base;
+    }
+    let mut h = Fnv(base);
+    h.str("inst-v1");
+    for (off, i) in instalments.iter().enumerate() {
+        if let Some(i) = i {
+            h.u64(off as u64);
+            h.decimal(i.amount);
+            h.byte(u8::from(i.is_fixed));
+        }
+    }
+    h.option(adjusted_last, |h, o| h.u64(o as u64));
+    h.0.max(1)
+}
+
 impl AccountType {
     /// A hash of the product's shape: the names and order of positions, properties, dates,
     /// schedules and transaction types, and which types are frozen or internal. A saved
@@ -346,6 +377,22 @@ pub(crate) fn save(
         calendar_names: acc.core.calendar_names.clone(),
         calendar_hash: acc.core.calendar_hash,
         snapshots: acc.snapshots.clone(),
+        instalments: acc
+            .instalments
+            .iter()
+            .enumerate()
+            .filter_map(|(off, i)| {
+                let i = i.as_ref()?;
+                Some((
+                    crate::schedule::add_days(acc.core.start_date, off as i64)?,
+                    i.amount,
+                    i.is_fixed,
+                ))
+            })
+            .collect(),
+        adjusted_last: acc
+            .adjusted_last
+            .and_then(|off| crate::schedule::add_days(acc.core.start_date, off as i64)),
     })
 }
 
@@ -355,11 +402,6 @@ pub(crate) fn load(
     plan: Arc<Plan>,
     s: AccountState,
 ) -> Result<LiveAccount, Error> {
-    if p.instalment.is_some() {
-        return Err(Error::InvalidProduct(
-            "live accounts do not support instalments".into(),
-        ));
-    }
     if s.product != p.name {
         return Err(Error::AccountMismatch(format!(
             "state belongs to product '{}', not '{}'",
@@ -407,7 +449,45 @@ pub(crate) fn load(
         )));
     }
     check_snapshots(&s.snapshots, p.positions.len(), s.open_day, "state")?;
-    Ok(LiveAccount::from_state(p, shape_hash, plan, s))
+    let (instalments, adjusted_last) = instalment_slots(&s)?;
+    Ok(LiveAccount::from_state(
+        p,
+        shape_hash,
+        plan,
+        s,
+        instalments,
+        adjusted_last,
+    ))
+}
+
+/// The stored instalments by day offset from the start date.
+fn instalment_slots(s: &AccountState) -> Result<(Vec<Option<Instalment>>, Option<usize>), Error> {
+    let offset = |date: Date| -> Result<usize, Error> {
+        let off = crate::schedule::days_from(s.start_date, date);
+        let max = crate::schedule::HORIZON_YEARS as i64 * 366 + 2;
+        if off < 0 || off > max {
+            return Err(Error::AccountMismatch(format!(
+                "state's instalment on {date} is outside the account's dates from {}",
+                s.start_date
+            )));
+        }
+        Ok(off as usize)
+    };
+    let mut slots: Vec<Option<Instalment>> = Vec::new();
+    for &(date, amount, is_fixed) in &s.instalments {
+        let off = offset(date)?;
+        if slots.len() <= off {
+            slots.resize(off + 1, None);
+        }
+        if slots[off].is_some() {
+            return Err(Error::AccountMismatch(format!(
+                "state has two instalments on {date}"
+            )));
+        }
+        slots[off] = Some(Instalment { amount, is_fixed });
+    }
+    let adjusted_last = s.adjusted_last.map(offset).transpose()?;
+    Ok((slots, adjusted_last))
 }
 
 pub(crate) fn check_snapshots(

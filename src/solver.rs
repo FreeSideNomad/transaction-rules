@@ -55,6 +55,13 @@ pub(crate) fn calculate_payment_from(
     from: Date,
     adjust_last_payment: bool,
 ) -> Result<Solved, Error> {
+    // On a projection of a live account, the open day and earlier are history.
+    let from = match acc.forecast_from() {
+        Some(open) if from <= open => open
+            .tomorrow()
+            .map_err(|_| Error::Arithmetic("date out of range".into()))?,
+        _ => from,
+    };
     let mut work = acc.clone();
     let solved = solve_from(p, b, &mut work, from, adjust_last_payment)?;
     *acc = work;

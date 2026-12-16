@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.3.2 (2026-12-15)
+
+Live accounts support products with an instalment. No existing method signature changes; the only
+source-level change is two new public fields on `AccountState` (code that builds one with a struct
+literal must set them).
+
+- `open_live`, `load_state` and `reopen_live` accept a product with an instalment (0.3.1 refused
+  it with `Error::InvalidProduct`). A live account stores its instalment slots; `advance`, `roll`
+  and `pending` post each instalment on its adjusted date at its stored amount, as a forecast does.
+- Instalments on or before the open day are history: they cannot be solved, fixed or unfixed
+  (`Error::InvalidParams`). New calls for the slots after it, starting from the live positions on
+  the open day: `AccountTypeRuntime::{calculate_payment_live, calculate_payment_from_live,
+  fix_instalment_live, unfix_instalment_live, apply_calculated_instalment_live, instalments_live,
+  payment_cutoff_live}`.
+- Forecasting a live account on a copy: `AccountTypeRuntime::{forecast_live,
+  forecast_live_with_external}` return a `ForecastAccount` projected from the open day's
+  positions, holding only the projected postings; `ForecastAccount::forecast_from` names that open
+  day. Solving such a projection leaves its slots on or before the open day alone.
+- `apply_changes` on a live account with an instalment re-derives the slots after the open day and
+  re-solves them from the later of the batch's affected date and the day after the open day
+  (`Applied::solved`). Back-dated batches and `post_back_valued` re-run past instalments at their
+  stored amounts (frozen instalment types are reposted from `history`), so they never adjust them.
+- `AccountState` gains `instalments: Vec<(Date, Decimal, bool)>` (date, amount, fixed) and
+  `adjusted_last: Option<Date>`, both omitted from JSON when empty, so states of products without an
+  instalment serialise as in 0.3.1. `LiveAccount` serialises `instalments` and `adjusted_last` the
+  same way. `load_state` / `reopen_live` refuse slots after the open day that are not the product's
+  instalment dates (`Error::AccountMismatch`).
+- A live account's `terms_hash` also covers its instalment slots when it has any, so solving,
+  fixing or unfixing a slot makes an earlier `Pending` stale (`PendingStaleReason::TermsChanged`).
+  Without an instalment it is unchanged.
+
 ## 0.3.1 (2026-12-13)
 
 - Add the explicit crates.io documentation link to docs.rs.

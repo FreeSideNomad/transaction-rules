@@ -32,6 +32,14 @@ pub(crate) struct Instalment {
     pub(crate) is_fixed: bool,
 }
 
+/// Where a forecast of a live account starts: the live open day and its positions. The forecast
+/// runs that day's end-of-day processing first; its start of day has already run.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Resume {
+    pub(crate) day: Date,
+    pub(crate) positions: Vec<Decimal>,
+}
+
 /// A property value: a plain value, or value-dated (latest value on or before a date).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
@@ -197,6 +205,9 @@ pub struct ForecastAccount {
     /// Offset of the instalment last adjusted by `calculate_payment(.., adjust_last_payment = true)`.
     #[serde(default)]
     pub(crate) adjusted_last: Option<usize>,
+    /// Set on a projection of a live account: forecasts start from the live positions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) resume: Option<Resume>,
     // ---- derived at open (not serialised; reopen an account to rebuild) ----
     #[serde(skip)]
     pub(crate) opened: bool,
@@ -225,6 +236,16 @@ pub struct LiveAccount {
     pub(crate) next_sequence: u64,
     /// Positions before start-of-day processing, by day, oldest first.
     pub(crate) snapshots: Vec<(Date, Vec<Decimal>)>,
+    /// Instalment amounts, by day offset from the start date (empty without an instalment).
+    #[serde(
+        default,
+        with = "sparse_instalments",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub(crate) instalments: Vec<Option<Instalment>>,
+    /// Offset of the instalment last adjusted by a solve with `adjust_last_payment`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) adjusted_last: Option<usize>,
     #[serde(skip)]
     pub(crate) terms_hash: u64,
 }
@@ -802,6 +823,7 @@ impl ForecastAccount {
             core,
             instalments: Vec::new(),
             adjusted_last: None,
+            resume: None,
             opened: false,
             due: Vec::new(),
             solve_window: None,
@@ -988,16 +1010,27 @@ impl ForecastAccount {
 
     /// Every instalment slot: its date and amount (R7.7).
     pub(crate) fn instalment_list(&self) -> Vec<(Date, Decimal)> {
-        self.instalments
-            .iter()
-            .enumerate()
-            .filter_map(|(off, i)| {
-                Some((
-                    add_days(self.core.start_date, off as i64)?,
-                    i.as_ref()?.amount,
-                ))
-            })
-            .collect()
+        instalment_list(self.core.start_date, &self.instalments)
+    }
+
+    /// Put back the slots on or before `open` exactly as stored: they are history.
+    pub(crate) fn keep_past_instalments(&mut self, stored: &[Option<Instalment>], open: Date) {
+        let Some(open_off) = self.core.checked_offset(open) else {
+            return;
+        };
+        let keep = open_off.saturating_add(1);
+        if self.instalments.len() < keep {
+            self.instalments.resize(keep, None);
+        }
+        for (off, slot) in self.instalments.iter_mut().enumerate().take(keep) {
+            *slot = stored.get(off).copied().flatten();
+        }
+        if self
+            .adjusted_last
+            .is_some_and(|o| self.instalments.get(o).copied().flatten().is_none())
+        {
+            self.adjusted_last = None;
+        }
     }
 
     /// The instalment's contractual maturity: the latest value of its solve date, or `None` if
@@ -1035,11 +1068,30 @@ impl ForecastAccount {
     }
 
     pub(crate) fn reset(&mut self) {
-        self.core
-            .positions
-            .iter_mut()
-            .for_each(|p| *p = Decimal::ZERO);
+        match &self.resume {
+            Some(r) => self.core.positions.clone_from(&r.positions),
+            None => self
+                .core
+                .positions
+                .iter_mut()
+                .for_each(|p| *p = Decimal::ZERO),
+        }
         self.core.transactions.clear();
+    }
+
+    /// For a projection of a live account ([`forecast_live`](crate::AccountTypeRuntime::forecast_live)):
+    /// the live open day its forecasts start from, with the positions the live account had then.
+    /// `None` for an account opened with [`open`](crate::AccountTypeRuntime::open).
+    pub fn forecast_from(&self) -> Option<Date> {
+        self.resume.as_ref().map(|r| r.day)
+    }
+
+    /// The first day a forecast processes and whether its start of day has already run.
+    pub(crate) fn first_day(&self) -> (Date, bool) {
+        match &self.resume {
+            Some(r) => (r.day, true),
+            None => (self.core.start_date, false),
+        }
     }
 }
 
@@ -1063,6 +1115,8 @@ impl LiveAccount {
             open_day: self.open_day,
             next_sequence: self.next_sequence,
             snapshots: Vec::new(),
+            instalments: self.instalments.clone(),
+            adjusted_last: self.adjusted_last,
             terms_hash: self.terms_hash,
         }
     }
@@ -1073,6 +1127,8 @@ impl LiveAccount {
         shape_hash: u64,
         plan: Arc<Plan>,
         s: crate::state::AccountState,
+        instalments: Vec<Option<Instalment>>,
+        adjusted_last: Option<usize>,
     ) -> LiveAccount {
         LiveAccount {
             core: AccountCore {
@@ -1103,6 +1159,8 @@ impl LiveAccount {
             open_day: s.open_day,
             next_sequence: s.next_sequence,
             snapshots: s.snapshots,
+            instalments,
+            adjusted_last,
             terms_hash: 0,
         }
     }
@@ -1113,11 +1171,6 @@ impl LiveAccount {
         mut acc: LiveAccount,
     ) -> Result<LiveAccount, Error> {
         let p = rt.product();
-        if p.instalment.is_some() {
-            return Err(Error::InvalidProduct(
-                "live accounts do not support instalments".into(),
-            ));
-        }
         acc.core.check_reopen_shape(p, rt.shape_hash)?;
         if acc.open_day < acc.core.start_date {
             return Err(Error::AccountMismatch(format!(
@@ -1127,9 +1180,104 @@ impl LiveAccount {
         }
         crate::state::check_snapshots(&acc.snapshots, p.positions.len(), acc.open_day, "account")?;
         rt.restore_plan(&mut acc.core)?;
+        acc.check_instalments(p)?;
         acc.core.set_frame(acc.open_day, None);
-        acc.terms_hash = crate::state::terms_hash(&acc.core);
+        acc.terms_hash = acc.live_terms_hash();
         Ok(acc)
+    }
+
+    /// The terms hash a pending day-end is checked against: the account's terms and, with an
+    /// instalment, its slots.
+    pub(crate) fn live_terms_hash(&self) -> u64 {
+        crate::state::live_terms_hash(&self.core, &self.instalments, self.adjusted_last)
+    }
+
+    /// A forecast account for this live account: its terms, its instalment slots (re-derived
+    /// after the open day, kept as stored on or before it) and a forecast start at the open day's
+    /// positions.
+    pub(crate) fn forecast_view(&self, p: &AccountType) -> Result<ForecastAccount, Error> {
+        let mut core = self.core.clone();
+        core.transactions = Vec::new();
+        core.transactions_read = Cell::new(false);
+        let mut view = ForecastAccount {
+            core,
+            instalments: self.instalments.clone(),
+            adjusted_last: self.adjusted_last,
+            resume: Some(Resume {
+                day: self.open_day,
+                positions: self.core.positions.clone(),
+            }),
+            opened: false,
+            due: Vec::new(),
+            solve_window: None,
+        };
+        view.derive(p)?;
+        view.keep_past_instalments(&self.instalments, self.open_day);
+        Ok(view)
+    }
+
+    /// Take the instalment slots of a [`forecast_view`](Self::forecast_view) back.
+    pub(crate) fn take_instalments(&mut self, view: ForecastAccount) {
+        self.instalments = view.instalments;
+        self.adjusted_last = view.adjusted_last;
+        self.terms_hash = self.live_terms_hash();
+    }
+
+    /// Stored slots after the open day must be the product's instalment dates (R: a stored state
+    /// or account matches its terms); slots on or before it are history and kept as stored.
+    pub(crate) fn check_instalments(&mut self, p: &AccountType) -> Result<(), Error> {
+        if p.instalment.is_none() {
+            if self.instalments.iter().any(Option::is_some) || self.adjusted_last.is_some() {
+                return Err(Error::AccountMismatch(format!(
+                    "account has instalments but product '{}' has none",
+                    p.name
+                )));
+            }
+            self.instalments = Vec::new();
+            return Ok(());
+        }
+        let view = self.forecast_view(p)?;
+        let open = self.core.offset(self.open_day);
+        let after = |v: &[Option<Instalment>]| -> Vec<usize> {
+            v.iter()
+                .enumerate()
+                .skip(open + 1)
+                .filter(|(_, i)| i.is_some())
+                .map(|(o, _)| o)
+                .collect()
+        };
+        if after(&self.instalments) != after(&view.instalments) {
+            return Err(Error::AccountMismatch(format!(
+                "account's instalment dates after its open day {} differ from product '{}' and the account's terms",
+                self.open_day, p.name
+            )));
+        }
+        if self
+            .adjusted_last
+            .is_some_and(|o| self.instalments.get(o).copied().flatten().is_none())
+        {
+            return Err(Error::AccountMismatch(
+                "account's adjusted instalment has no slot".into(),
+            ));
+        }
+        self.instalments = view.instalments;
+        Ok(())
+    }
+
+    /// Refuse a change to an instalment on or before the open day.
+    pub(crate) fn check_future(&self, date: Date) -> Result<(), Error> {
+        if date <= self.open_day {
+            return Err(Error::InvalidParams(format!(
+                "instalment on {date} is on or before the open day {}: past instalments cannot be changed",
+                self.open_day
+            )));
+        }
+        Ok(())
+    }
+
+    /// Every instalment slot: its date and amount.
+    pub(crate) fn instalment_list(&self) -> Vec<(Date, Decimal)> {
+        instalment_list(self.core.start_date, &self.instalments)
     }
 
     /// Exposed for the live-processing benchmark example; hashes terms without mutation.
@@ -1137,6 +1285,14 @@ impl LiveAccount {
     pub fn bench_terms_hash(&self) -> u64 {
         crate::state::terms_hash(&self.core)
     }
+}
+
+fn instalment_list(start: Date, instalments: &[Option<Instalment>]) -> Vec<(Date, Decimal)> {
+    instalments
+        .iter()
+        .enumerate()
+        .filter_map(|(off, i)| Some((add_days(start, off as i64)?, i.as_ref()?.amount)))
+        .collect()
 }
 
 /// Days processed for an account opened on `start`: up to and including its horizon.

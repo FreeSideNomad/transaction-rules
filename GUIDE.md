@@ -789,6 +789,76 @@ assert_eq!(diff[&d(2027, 1, 1)][0].amount, dec!(1.00));
 # Ok::<(), transaction_rules::Error>(())
 ```
 
+### Live accounts with an instalment
+
+A live account can hold a loan or mortgage. [`open_live`](crate::AccountTypeRuntime::open_live)
+stores the instalment slots that [`open`](crate::AccountTypeRuntime::open) would derive, and
+day-end processing posts each one on its (adjusted) date at its stored amount, as a forecast does.
+
+* **Past instalments are history.** Slots on or before the open day, including an end-of-day slot
+  on the open day itself that has not posted yet, cannot be solved, fixed or unfixed: the calls
+  return `Error::InvalidParams`. Slots after the open day can.
+* **Solving starts from today.**
+  [`calculate_payment_live`](crate::AccountTypeRuntime::calculate_payment_live) and
+  [`calculate_payment_from_live`](crate::AccountTypeRuntime::calculate_payment_from_live) solve the
+  future slots from the live positions on the open day (after today's postings), not from the
+  opening. Solved on the start date, a live account gets the payment a forecast account gets.
+  [`fix_instalment_live`](crate::AccountTypeRuntime::fix_instalment_live),
+  [`unfix_instalment_live`](crate::AccountTypeRuntime::unfix_instalment_live),
+  [`apply_calculated_instalment_live`](crate::AccountTypeRuntime::apply_calculated_instalment_live),
+  [`instalments_live`](crate::AccountTypeRuntime::instalments_live) and
+  [`payment_cutoff_live`](crate::AccountTypeRuntime::payment_cutoff_live) mirror the forecast calls.
+* **Forecasting from today.** [`forecast_live`](crate::AccountTypeRuntime::forecast_live) and
+  [`forecast_live_with_external`](crate::AccountTypeRuntime::forecast_live_with_external) project a
+  copy from the open day's positions through `to` and return it as a
+  [`ForecastAccount`](crate::ForecastAccount) holding only the projected postings; the live account
+  is not changed. [`ForecastAccount::forecast_from`](crate::ForecastAccount::forecast_from) names
+  the open day the projection starts from.
+* **Changes.** `apply_changes` on a live account with an instalment re-derives the slots after the
+  open day under the new terms and re-solves them from the batch's earliest affected date or the
+  day after the open day, whichever is later, returning the result in
+  [`Applied::solved`](crate::Applied::solved). A back-dated batch, like a back-valued posting,
+  first re-runs the days within the back-valuation window; the re-run posts each past instalment
+  at its stored amount (a frozen instalment type is reposted from `history`), so it never produces
+  an instalment adjustment.
+* **State.** [`AccountState::instalments`](crate::AccountState::instalments) holds the slots as
+  `(date, amount, fixed)`; `load_state` and `reopen_live` refuse slots after the open day that are
+  not the product's instalment dates under the account's terms. Solving, fixing or unfixing a slot
+  makes an earlier [`Pending`](crate::Pending) stale (`PendingStaleReason::TermsChanged`).
+
+```rust
+use transaction_rules::*;
+use rust_decimal_macros::dec;
+
+let json = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/products/mortgage.json")).unwrap();
+let rt = AccountTypeRuntime::new(serde_json::from_str(&json).unwrap())?;
+let d = |y, m, day| Date::new(y, m, day).unwrap();
+let params = OpenParams::new(d(2025, 1, 15))
+    .with_property("advance", dec!(500_000))
+    .with_property("payment", dec!(0))
+    .with_date("end_date", d(2055, 1, 15));
+
+let mut live = rt.open_live(params)?;
+let first = rt.calculate_payment_live(&mut live, true)?.payment;
+rt.advance(&mut live, d(2025, 3, 20))?; // posts the 2025-02-15 and 2025-03-15 instalments
+rt.take_postings(&mut live)?;
+
+// Past instalments are history; a prepayment today lowers the future ones.
+assert!(rt.fix_instalment_live(&mut live, d(2025, 3, 15), dec!(1)).is_err());
+let prepay = ExternalTransaction { transaction_type: "redemption".into(), amount: dec!(50_000), value_date: d(2025, 3, 20) };
+rt.post(&mut live, &prepay)?;
+rt.take_postings(&mut live)?;
+let solved = rt.calculate_payment_live(&mut live, true)?;
+assert!(solved.payment < first);
+assert_eq!(rt.instalments_live(&live)[1], (d(2025, 3, 15), first));
+
+// A projection from today's positions leaves the live account alone.
+let end = rt.forecast_live(&live, d(2055, 1, 15))?;
+assert_eq!(rt.position(&end, "principal")?, dec!(0));
+assert_eq!(live.open_day(), d(2025, 3, 20));
+# Ok::<(), transaction_rules::Error>(())
+```
+
 ## Account rules
 
 An account can hold its own effective-dated rules and dated terms without changing the product.
@@ -909,9 +979,9 @@ assert!(rt.resolved_on(&acc, date(2027, 3, 31))?.scheduled_transactions.is_empty
   `apply_changes` never rejects on constraints. Write debiting account rules (such as standing
   orders) with a balance cap — e.g. `min(250, max(0, account.balance))` — so a scheduled debit
   cannot push an account below a `balance >= 0` constraint and cause later deposits to be rejected.
-* **Instalment re-solving (forecast only).** Instalments remain forecast-only (`open_live`,
-  `load_state` and `reopen_live` refuse products with an instalment). On a forecast account with an
-  instalment, `apply_changes` re-derives the instalment slots from the resolved schedule and
+* **Instalment re-solving.** On a live account with an instalment, `apply_changes` re-solves only
+  the slots after the open day (see "Live accounts with an instalment"). On a forecast account with
+  an instalment, `apply_changes` re-derives the instalment slots from the resolved schedule and
   re-solves from `A` via
   [`calculate_payment_from`](crate::AccountTypeRuntime::calculate_payment_from), leaving earlier
   slots and user-fixed slots alone and targeting the latest value of the maturity date; the result is
@@ -1207,8 +1277,8 @@ such as [`Error::StalePending`](crate::Error::StalePending) (with
 | Stage                         | Variants | Examples                                                                  |
 |-------------------------------|----------|---------------------------------------------------------------------------|
 | building the runtime          | `Formula`, `InvalidProduct` | unknown names or wrong argument counts in a formula; duplicate rule names; invalid, duplicate or unregistered calendar names, conflicting defaults, or adjusted schedule with no calendars registered; reserved `accountRate` namespace; reserved `start_date` name; a trigger cycle |
-| opening an account            | `InvalidParams`, `InvalidRule`, `InvalidProduct`, `Formula` | missing `start_date` or property; unknown property or date; a schedule interval below 1; unknown account calendar, unresolved adjusted schedule, opening occurrence shifting before `start_date`, or shifted maturity cutoff exceeding horizon; invalid `OpenParams::rules`; live product with an instalment |
-| live accounts                 | `InvalidParams`, `UntakenPostings`, `OutsideBackValueWindow`, `StalePending`, `AccountMismatch`, `InvalidRule`, `Arithmetic` | a value date that isn't the open day (`post`) or is outside the back-valuation window; postings not taken before `post_back_valued`, `apply_changes` or `save_state`; a stale `Pending` in `roll` (`PendingStaleReason::DayMismatch(day)` etc.); a state whose `open_day` is before `start_date`, saved under another product, version, shape, mismatched `calendar_hash` or incompatible rules |
+| opening an account            | `InvalidParams`, `InvalidRule`, `InvalidProduct`, `Formula` | missing `start_date` or property; unknown property or date; a schedule interval below 1; unknown account calendar, unresolved adjusted schedule, opening occurrence shifting before `start_date`, or shifted maturity cutoff exceeding horizon; invalid `OpenParams::rules` |
+| live accounts                 | `InvalidParams`, `UntakenPostings`, `OutsideBackValueWindow`, `StalePending`, `AccountMismatch`, `InvalidRule`, `Arithmetic` | a value date that isn't the open day (`post`) or is outside the back-valuation window; postings not taken before `post_back_valued`, `apply_changes` or `save_state`; a stale `Pending` in `roll` (`PendingStaleReason::DayMismatch(day)` etc.); a state whose `open_day` is before `start_date`, saved under another product, version, shape, mismatched `calendar_hash` or incompatible rules; instalment slots after the open day that don't match the product; solving, fixing or unfixing an instalment on or before the open day (`InvalidParams`) |
 | account changes               | `InvalidRule`, `InvalidParams`, `UntakenPostings`, `OutsideBackValueWindow`, `UnsolvablePayment` | overlapping rule periods; unknown target rule, calendar or `accountRate` table; uncovered `accountRate` reader; trigger cycle or kind conflict; unsolvable loan batch |
 | forecasting & schedule queries| `Formula`, `InvalidParams`, `Arithmetic` | a formula fails on a date (`error calculating accrual on 2025-01-01: division by zero`), including a missing rate tier inside an expression (`Formula`; direct `RateType::get_rate`/`get_fee` returns `InvalidParams`); an external transaction of an unknown type; `Schedule::{is_due, is_due_on, get_all_dates}` called on an adjusted schedule without a calendar (`InvalidParams`); checked position/fee overflow or unadjustable calendar boundary / fully closed month (`Arithmetic`) |
 | solving                       | `UnsolvablePayment`, `Formula` | the product has no instalment; all remaining instalments are fixed with a non-zero projected balance; adjusted solve fails to reach exact zero; Brent's method finds no sign change |

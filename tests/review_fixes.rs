@@ -81,7 +81,7 @@ fn m1_external_postings_of_internal_types_are_errors() {
 }
 
 #[test]
-fn m4_load_state_refuses_a_product_with_an_instalment() {
+fn m4_load_state_refuses_a_state_that_does_not_fit_a_product_with_an_instalment() {
     let rt = AccountTypeRuntime::new(deposit_product()).unwrap();
     let start = d(2027, 1, 1);
     let mut acc = opened(&rt, start);
@@ -99,9 +99,9 @@ fn m4_load_state_refuses_a_product_with_an_instalment() {
     });
     p2.dates.push("end_date".into());
     let rt2 = AccountTypeRuntime::new(p2).unwrap();
+    // Live accounts support instalments, but this state has no slots and no `end_date`.
     let e = rt2.load_state(state).err().unwrap();
-    assert!(matches!(e, Error::InvalidProduct(_)));
-    assert!(e.message().contains("instalment"), "{}", e.message());
+    assert!(matches!(e, Error::AccountMismatch(_)), "{e:?}");
 }
 
 /// The stored ledger reconciles with every position no internal type and no `Set` rule touches,

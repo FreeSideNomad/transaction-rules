@@ -30,6 +30,12 @@ notes for production ledgers and loan origination systems.
 | 19 | [Brokerage Margin Account with Tiered Margin Interest & Custody Fee](#19-brokerage-margin-account-with-tiered-margin-interest--custody-fee) | Treasury Bonds, Escrow & Custody | `LiveAccount` | `cash` & `margin_loan` positions, daily margin interest, `RuleAction::Add` `Rate` (`accountRate.<name>`), tiered daily custody fee via `get_daily_fee`, back-dated `apply_changes`, `ClosestWorkingDay` monthly settlement on joint `["US", "JP"]` |
 | 20 | [Treasury Target-Balance Sweeping Account](#20-treasury-target-balance-sweeping-account) | Treasury Bonds, Escrow & Custody | `LiveAccount` | `operating` & `sweep_reserve` positions, EOD excess sweep & shortfall pull-back with `min`/`max` on joint `["US", "DE"]` (`NextWorkingDay`) via `default_calendars`, unadjusted daily yield accrual (`NoAdjustment`), `accountRate` negotiated bonus tier |
 
+The *Mode* column names the account type each example uses. Since `0.3.2` the instalment products
+(5–12) also run as a `LiveAccount`: `open_live` stores the instalment slots, `advance` posts them
+as they fall due, `calculate_payment_live` solves the slots after the open day from the live
+positions, and `forecast_live` projects a copy from today. The catalog tests run each of them both
+ways and check that the live account matches the forecast.
+
 ---
 
 ## Category A — Retail Deposits, Term Deposits & Everyday Banking

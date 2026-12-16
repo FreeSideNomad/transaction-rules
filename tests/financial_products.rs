@@ -42,6 +42,56 @@ fn by_type<'a>(
         .collect()
 }
 
+/// Run a catalog instalment product as a live account opened on its start date: solve it as the
+/// forecast account is solved, advance to `advance_to`, project past the payment cutoff on a copy,
+/// round-trip the state, and run on to the cutoff. Every step matches the forecast account.
+fn assert_runs_live(
+    rt: &AccountTypeRuntime,
+    params: OpenParams,
+    fixes: &[(Date, Decimal)],
+    solve_from: Option<Date>,
+    advance_to: Date,
+) {
+    let mut f = rt.open(params.clone()).unwrap();
+    let mut live = rt.open_live(params).unwrap();
+    assert_eq!(rt.instalments_live(&live), rt.instalments(&f));
+    for &(date, amount) in fixes {
+        rt.fix_instalment(&mut f, date, amount).unwrap();
+        rt.fix_instalment_live(&mut live, date, amount).unwrap();
+    }
+    let (expected, solved) = match solve_from {
+        Some(from) => (
+            rt.calculate_payment_from(&mut f, from, true).unwrap(),
+            rt.calculate_payment_from_live(&mut live, from, true)
+                .unwrap(),
+        ),
+        None => (
+            rt.calculate_payment(&mut f, true).unwrap(),
+            rt.calculate_payment_live(&mut live, true).unwrap(),
+        ),
+    };
+    assert_eq!(solved, expected);
+    assert_eq!(rt.instalments_live(&live), rt.instalments(&f));
+    let cutoff = rt.payment_cutoff(&f).unwrap().unwrap();
+    assert_eq!(rt.payment_cutoff_live(&live).unwrap(), Some(cutoff));
+
+    rt.advance(&mut live, advance_to).unwrap();
+    rt.forecast(&mut f, advance_to).unwrap();
+    assert_eq!(live.positions(), f.positions());
+
+    let after = cutoff.tomorrow().unwrap();
+    let projected = rt.forecast_live(&live, after).unwrap();
+    assert_eq!(live.open_day(), advance_to);
+    rt.forecast(&mut f, after).unwrap();
+    assert_eq!(projected.positions(), f.positions());
+
+    rt.take_postings(&mut live).unwrap();
+    let mut loaded = round_trip_live(rt, &live);
+    assert_eq!(rt.instalments_live(&loaded), rt.instalments(&f));
+    rt.advance(&mut loaded, after).unwrap();
+    assert_eq!(loaded.positions(), f.positions());
+}
+
 fn mortgage_json_product() -> AccountType {
     let json = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -840,6 +890,18 @@ fn product_05_30yr_fixed_rate_mortgage() {
     rt.unfix_instalment(&mut reopened, d(2025, 2, 18)).unwrap();
     let uniform = rt.calculate_payment(&mut reopened, true).unwrap();
     assert_eq!(rt.instalments(&reopened)[0].1, uniform.payment);
+
+    // The catalog example as a live account.
+    assert_runs_live(
+        &rt,
+        OpenParams::new(d(2025, 1, 15))
+            .with_property("advance", dec!(500_000))
+            .with_property("payment", dec!(0))
+            .with_date("end_date", d(2055, 1, 15)),
+        &[(d(2025, 2, 18), dec!(3000))],
+        None,
+        d(2026, 3, 1),
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -944,6 +1006,19 @@ fn product_06_adjustable_rate_tracker_mortgage() {
     assert_eq!(exact.balance, dec!(0));
     rt.forecast(&mut reopened, d(2055, 1, 31)).unwrap();
     assert_eq!(rt.position(&reopened, "principal").unwrap(), dec!(0));
+
+    assert_runs_live(
+        &rt,
+        OpenParams::new(d(2025, 1, 31))
+            .with_property("advance", dec!(400_000))
+            .with_property("payment", dec!(0))
+            .with_property("margin", PropertyValue::dated([(d(2025, 1, 31), dec!(0))]))
+            .with_date("end_date", d(2055, 1, 31))
+            .with_calendar("GB"),
+        &[],
+        None,
+        d(2027, 6, 1),
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -1085,7 +1160,7 @@ fn product_07_io_then_amortising_mortgage() {
                 .with_property("advance", dec!(300_000))
                 .with_date("io_end", d(2026, 1, 15))
                 .with_date("end_date", d(2035, 1, 15))
-                .with_rule(io_suppress),
+                .with_rule(io_suppress.clone()),
         )
         .unwrap();
     assert!(
@@ -1121,6 +1196,18 @@ fn product_07_io_then_amortising_mortgage() {
     rt.forecast(&mut reopened, d(2035, 1, 15)).unwrap();
     assert_eq!(rt.position(&reopened, "principal").unwrap(), dec!(0));
     assert!(rt.position(&reopened, "interest_capitalized").unwrap() > dec!(70_000));
+
+    assert_runs_live(
+        &rt,
+        OpenParams::new(d(2025, 1, 15))
+            .with_property("advance", dec!(300_000))
+            .with_date("io_end", d(2026, 1, 15))
+            .with_date("end_date", d(2035, 1, 15))
+            .with_rule(io_suppress),
+        &[],
+        Some(d(2026, 2, 17)),
+        d(2026, 4, 1),
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -1184,6 +1271,18 @@ fn product_08_commercial_balloon_mortgage() {
     let slots = rt.instalments(&reopened);
     assert_eq!(slots.last().unwrap(), &(d(2030, 6, 28), dec!(150_000)));
     assert_eq!(slots.len(), 65);
+
+    assert_runs_live(
+        &rt,
+        OpenParams::new(d(2025, 1, 31))
+            .with_property("advance", dec!(500_000))
+            .with_property("payment", dec!(0))
+            .with_date("end_date", d(2030, 6, 30))
+            .with_calendars(["US", "GB"]),
+        &[(d(2030, 6, 28), dec!(150_000))],
+        None,
+        d(2026, 2, 1),
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -1330,6 +1429,17 @@ fn product_09_personal_instalment_loan_with_origination_and_holiday() {
         rt.position(&reopened, "origination_fees").unwrap(),
         dec!(300.00)
     );
+
+    assert_runs_live(
+        &rt,
+        OpenParams::new(d(2027, 1, 15))
+            .with_property("advance", dec!(10_000))
+            .with_property("fee_rate", dec!(0.03))
+            .with_date("maturity", d(2028, 1, 15)),
+        &[],
+        None,
+        d(2027, 5, 1),
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -1462,6 +1572,18 @@ fn product_10_auto_equipment_lease_with_residual() {
     rt.forecast_with_external(&mut reopened, cutoff, &extra)
         .unwrap();
     assert!(rt.position(&reopened, "lease_receivable").unwrap() < dec!(-5000));
+
+    assert_runs_live(
+        &rt,
+        OpenParams::new(d(2027, 1, 1))
+            .with_property("capex", dec!(50_000))
+            .with_property("down_payment", dec!(5_000))
+            .with_property("monthly_admin_fee", dec!(15))
+            .with_date("maturity", d(2030, 1, 1)),
+        &[(d(2030, 1, 2), dec!(15_000))],
+        None,
+        d(2028, 1, 1),
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -1656,6 +1778,18 @@ fn product_11_deferred_interest_promo_financing() {
     assert_eq!(rt.position(&reopened, "principal").unwrap(), dec!(0));
     assert_eq!(rt.position(&reopened, "interest_waived").unwrap(), dec!(0));
     assert!(rt.position(&reopened, "interest_charged").unwrap() > dec!(100));
+
+    let fixes: Vec<(Date, Decimal)> = promo_dates.iter().map(|&dt| (dt, dec!(100))).collect();
+    assert_runs_live(
+        &rt,
+        OpenParams::new(d(2027, 1, 1))
+            .with_property("purchase_amount", dec!(1200))
+            .with_date("promo_end", d(2027, 7, 4))
+            .with_date("maturity", d(2028, 1, 1)),
+        &fixes,
+        Some(d(2027, 8, 2)),
+        d(2027, 9, 1),
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -1821,6 +1955,17 @@ fn product_12_student_loan_grace_and_capitalisation() {
     assert_eq!(cutoff, d(2029, 9, 4));
     rt.forecast(&mut reopened, cutoff).unwrap();
     assert_eq!(rt.position(&reopened, "principal").unwrap(), dec!(0));
+
+    assert_runs_live(
+        &rt,
+        OpenParams::new(d(2025, 9, 1))
+            .with_property("advance", dec!(20_000))
+            .with_date("repayment_start", d(2026, 3, 1))
+            .with_date("maturity", d(2029, 9, 1)),
+        &[],
+        None,
+        d(2026, 6, 1),
+    );
 }
 
 // ---------------------------------------------------------------------------

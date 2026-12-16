@@ -9,7 +9,9 @@
 //! let mut acc = product.open(params)?;
 //! let solved = product.calculate_payment(&mut acc, true)?;
 //! ```
-use crate::account::{AccountCore, ForecastAccount, LiveAccount, OpenParams, check_interval};
+use crate::account::{
+    AccountCore, ForecastAccount, LiveAccount, OpenParams, SolveWindow, check_interval,
+};
 use crate::calendars::{CalendarRegistration, CalendarRegistry, compute_calendar_hash};
 use crate::error::Error;
 use crate::expressions::{AccountExpressions, Expressions};
@@ -464,12 +466,26 @@ impl AccountTypeRuntime {
     /// Open a live account: its open day is its start date, and start-of-day processing for it
     /// has run.
     ///
+    /// With an instalment, the account stores its instalment slots, as [`open`](Self::open)
+    /// derives them, all at zero until solved with
+    /// [`calculate_payment_live`](Self::calculate_payment_live) or set with
+    /// [`fix_instalment_live`](Self::fix_instalment_live). Day-end processing posts each slot on
+    /// its date. A start-of-day slot on the start date itself posts as part of opening, so it is
+    /// history at once.
+    ///
     /// # Errors
     ///
-    /// As [`open`](Self::open); the product has an instalment (live accounts don't support them).
+    /// As [`open`](Self::open).
     pub fn open_live(&self, params: OpenParams) -> Result<LiveAccount, Error> {
         let core = self.open_base(params)?;
-        live::open_live(&self.ctx(), core)
+        let instalments = if self.product.instalment.is_some() {
+            let mut f = ForecastAccount::from_core(core.clone());
+            f.derive(&self.product)?;
+            f.instalments
+        } else {
+            Vec::new()
+        };
+        live::open_live(&self.ctx(), core, instalments)
     }
 
     /// Run end-of-day for the open day, then each following day, until `to` is the open day.
@@ -519,11 +535,13 @@ impl AccountTypeRuntime {
     /// Another product; another version that this one doesn't declare compatible; a different
     /// shape under the same version; lengths that don't match the product; a stored schedule uses
     /// an unsupported business-day adjustment; a stored rule is invalid under this product or a
-    /// schedule segment fails to evaluate.
+    /// schedule segment fails to evaluate; the stored instalment dates after the open day are not
+    /// the product's.
     pub fn load_state(&self, state: AccountState) -> Result<LiveAccount, Error> {
         let mut acc = state::load(&self.product, self.shape_hash, self.plan(), state)?;
         self.restore_plan(&mut acc.core)?;
-        acc.terms_hash = state::terms_hash(&acc.core);
+        acc.check_instalments(&self.product)?;
+        acc.terms_hash = acc.live_terms_hash();
         Ok(acc)
     }
 
@@ -532,8 +550,8 @@ impl AccountTypeRuntime {
     ///
     /// # Errors
     ///
-    /// The product has an instalment; the account belongs to another product or a version of this
-    /// product with a different shape; a snapshot has the wrong number of positions; the open day
+    /// The account belongs to another product or a version of this product with a different shape;
+    /// its instalment dates after the open day are not the product's; a snapshot has the wrong number of positions; the open day
     /// is before the start date; a stored schedule uses an unsupported business-day adjustment; a
     /// stored rule is invalid; a schedule segment fails to evaluate.
     pub fn reopen_live(&self, acc: LiveAccount) -> Result<LiveAccount, Error> {
@@ -664,14 +682,28 @@ impl AccountTypeRuntime {
         if !changes.is_empty() {
             let (next_core, from) = apply_to_clone(self, &acc.core, changes)?;
             let mut next = LiveAccount {
-                terms_hash: state::terms_hash(&next_core),
+                terms_hash: 0,
                 core: next_core,
                 open_day: acc.open_day,
                 next_sequence: acc.next_sequence,
                 snapshots: acc.snapshots.clone(),
+                instalments: acc.instalments.clone(),
+                adjusted_last: acc.adjusted_last,
             };
             live::apply_changes_live(&self.ctx(), &mut next, from, acc.open_day, history)?;
+            let mut solved = None;
+            if self.product.instalment.is_some() {
+                // Re-derive the slots after the open day under the new terms and re-solve them
+                // from the recomputed open-day positions; the slots before stay as they are.
+                let old_window = acc.forecast_view(&self.product)?.solve_window;
+                let mut view = next.forecast_view(&self.product)?;
+                let a = from.max(live::next_day(acc.open_day)?);
+                solved = self.resolve_after_change(&mut view, old_window, a)?;
+                next.take_instalments(view);
+            }
+            next.terms_hash = next.live_terms_hash();
             *acc = next;
+            return Ok(Applied { solved });
         }
         Ok(Applied { solved: None })
     }
@@ -693,11 +725,25 @@ impl AccountTypeRuntime {
             core: next_core,
             instalments: acc.instalments.clone(),
             adjusted_last: acc.adjusted_last,
+            resume: None,
             opened: acc.opened,
             due: Vec::new(),
             solve_window: None,
         };
         next.derive(&self.product)?;
+        let solved = self.resolve_after_change(&mut next, old_window, a)?;
+        *acc = next;
+        Ok(Applied { solved })
+    }
+
+    /// After a change batch whose earliest affected date is `a`: re-solve the instalments on or
+    /// after `a` (R7.3–R7.6), or check that the loan is still repaid when none is left to solve.
+    fn resolve_after_change(
+        &self,
+        next: &mut ForecastAccount,
+        old_window: Option<SolveWindow>,
+        a: Date,
+    ) -> Result<Option<Solved>, Error> {
         let mut solved = None;
         if let Some(new_window) = next.solve_window {
             let maturity = new_window.maturity;
@@ -731,7 +777,7 @@ impl AccountTypeRuntime {
                     let balance = solver::closing_balance(
                         &self.product,
                         &self.expressions,
-                        &mut next,
+                        next,
                         cutoff,
                         timing,
                         pos,
@@ -745,7 +791,7 @@ impl AccountTypeRuntime {
                 solved = Some(solver::calculate_payment_from(
                     &self.product,
                     &self.expressions,
-                    &mut next,
+                    next,
                     a,
                     false,
                 )?);
@@ -758,7 +804,7 @@ impl AccountTypeRuntime {
                 let balance = solver::closing_balance(
                     &self.product,
                     &self.expressions,
-                    &mut next,
+                    next,
                     cutoff,
                     timing,
                     pos,
@@ -769,8 +815,7 @@ impl AccountTypeRuntime {
                 next.reset();
             }
         }
-        *acc = next;
-        Ok(Applied { solved })
+        Ok(solved)
     }
 
     /// The open day's day-end, computed now as if nothing else is posted on the open day: its
@@ -1049,4 +1094,191 @@ impl AccountTypeRuntime {
         self.check_forecast(acc)?;
         Ok(acc.solve_window.map(|w| w.cutoff))
     }
+
+    /// A forecast of a live account on a copy: from its positions on the open day (after the
+    /// postings so far), the open day's end-of-day processing, then each following day up to
+    /// `to`, posting scheduled, triggered and instalment transactions. The live account is not
+    /// changed. The returned [`ForecastAccount`] holds only the projected postings, and its
+    /// [`forecast_from`](ForecastAccount::forecast_from) is the open day: forecasting it again
+    /// starts from the same live positions.
+    ///
+    /// # Errors
+    ///
+    /// Not a live account of this runtime; `to` is before the open day; a formula fails.
+    pub fn forecast_live(&self, acc: &LiveAccount, to: Date) -> Result<ForecastAccount, Error> {
+        self.forecast_live_with_external(acc, to, &BTreeMap::new())
+    }
+
+    /// Like [`forecast_live`](Self::forecast_live), also posting external transactions grouped by
+    /// date ([`group_by_date`](crate::group_by_date)) on or after the open day.
+    ///
+    /// # Errors
+    ///
+    /// As [`forecast_live`](Self::forecast_live), and an external transaction is dated before the
+    /// open day or names an unknown type.
+    pub fn forecast_live_with_external(
+        &self,
+        acc: &LiveAccount,
+        to: Date,
+        external: &BTreeMap<Date, Vec<ExternalTransaction>>,
+    ) -> Result<ForecastAccount, Error> {
+        self.check_live(acc)?;
+        if to < acc.open_day {
+            return Err(Error::InvalidParams(format!(
+                "cannot forecast to {to}: the open day is already {}",
+                acc.open_day
+            )));
+        }
+        let mut view = acc.forecast_view(&self.product)?;
+        forecast::forecast_with_external(
+            &self.product,
+            &self.expressions,
+            &mut view,
+            to,
+            external,
+        )?;
+        Ok(view)
+    }
+
+    /// [`calculate_payment`](Self::calculate_payment) for a live account: solve the calculated
+    /// instalments after the open day, starting from the live positions on the open day. The
+    /// instalments on or before the open day are history and keep their amounts. The positions
+    /// and postings of the account are unchanged; on failure, so are its instalments.
+    ///
+    /// # Errors
+    ///
+    /// Not a live account of this runtime; the product has no instalment; as
+    /// [`calculate_payment`](Self::calculate_payment).
+    pub fn calculate_payment_live(
+        &self,
+        acc: &mut LiveAccount,
+        adjust_last_payment: bool,
+    ) -> Result<Solved, Error> {
+        let from = live::next_day(acc.open_day)?;
+        self.calculate_payment_from_live(acc, from, adjust_last_payment)
+    }
+
+    /// [`calculate_payment_from`](Self::calculate_payment_from) for a live account: solve the
+    /// calculated instalments on or after `from`, which must be after the open day, starting from
+    /// the live positions on the open day.
+    ///
+    /// # Errors
+    ///
+    /// As [`calculate_payment_live`](Self::calculate_payment_live); `from` is on or before the
+    /// open day.
+    pub fn calculate_payment_from_live(
+        &self,
+        acc: &mut LiveAccount,
+        from: Date,
+        adjust_last_payment: bool,
+    ) -> Result<Solved, Error> {
+        self.check_live(acc)?;
+        acc.check_future(from)?;
+        let mut view = acc.forecast_view(&self.product)?;
+        let solved = solver::calculate_payment_from(
+            &self.product,
+            &self.expressions,
+            &mut view,
+            from,
+            adjust_last_payment,
+        )?;
+        acc.take_instalments(view);
+        Ok(solved)
+    }
+
+    /// Set the amount of every calculated (not fixed or adjusted-last) instalment after the open
+    /// day of a live account.
+    ///
+    /// # Errors
+    ///
+    /// Not a live account of this runtime.
+    pub fn apply_calculated_instalment_live(
+        &self,
+        acc: &mut LiveAccount,
+        amount: Decimal,
+    ) -> Result<(), Error> {
+        self.check_live(acc)?;
+        let from = acc.core.offset(acc.open_day) + 1;
+        let adjusted = acc.adjusted_last;
+        for (off, slot) in acc.instalments.iter_mut().enumerate().skip(from) {
+            if let Some(i) = slot {
+                if !i.is_fixed && adjusted != Some(off) {
+                    i.amount = amount;
+                }
+            }
+        }
+        acc.terms_hash = acc.live_terms_hash();
+        Ok(())
+    }
+
+    /// Fix the instalment on `date`, after the open day, at `amount` on a live account. Solves
+    /// and re-solves leave fixed slots unchanged.
+    ///
+    /// # Errors
+    ///
+    /// Not a live account of this runtime; `date` is on or before the open day; `date` has no
+    /// instalment slot.
+    pub fn fix_instalment_live(
+        &self,
+        acc: &mut LiveAccount,
+        date: Date,
+        amount: Decimal,
+    ) -> Result<(), Error> {
+        self.check_live(acc)?;
+        acc.check_future(date)?;
+        let off = acc.core.offset(date);
+        let slot = live_slot(acc, date)?;
+        slot.amount = amount;
+        slot.is_fixed = true;
+        if acc.adjusted_last == Some(off) {
+            acc.adjusted_last = None;
+        }
+        acc.terms_hash = acc.live_terms_hash();
+        Ok(())
+    }
+
+    /// Clear the fixed mark on the instalment on `date`, after the open day, of a live account,
+    /// keeping its amount until the next solve.
+    ///
+    /// # Errors
+    ///
+    /// Not a live account of this runtime; `date` is on or before the open day; `date` has no
+    /// instalment slot.
+    pub fn unfix_instalment_live(&self, acc: &mut LiveAccount, date: Date) -> Result<(), Error> {
+        self.check_live(acc)?;
+        acc.check_future(date)?;
+        live_slot(acc, date)?.is_fixed = false;
+        acc.terms_hash = acc.live_terms_hash();
+        Ok(())
+    }
+
+    /// A live account's instalment slots, posted and to come: each date and amount, in date
+    /// order. Empty for a product without an instalment.
+    pub fn instalments_live(&self, acc: &LiveAccount) -> Vec<(Date, Decimal)> {
+        acc.instalment_list()
+    }
+
+    /// [`payment_cutoff`](Self::payment_cutoff) for a live account under its current terms.
+    ///
+    /// # Errors
+    ///
+    /// Not a live account of this runtime; the account's schedules cannot be derived.
+    pub fn payment_cutoff_live(&self, acc: &LiveAccount) -> Result<Option<Date>, Error> {
+        self.check_live(acc)?;
+        if self.product.instalment.is_none() {
+            return Ok(None);
+        }
+        Ok(acc
+            .forecast_view(&self.product)?
+            .solve_window
+            .map(|w| w.cutoff))
+    }
+}
+
+fn live_slot(acc: &mut LiveAccount, date: Date) -> Result<&mut crate::account::Instalment, Error> {
+    acc.core
+        .checked_offset(date)
+        .and_then(|off| acc.instalments.get_mut(off))
+        .and_then(Option::as_mut)
+        .ok_or_else(|| Error::InvalidParams(format!("no instalment slot on {date}")))
 }

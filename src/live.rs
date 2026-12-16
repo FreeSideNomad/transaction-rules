@@ -1,6 +1,6 @@
 //! Live accounts: kept open on one day (the open day), posted to one transaction at a time and
 //! advanced one day-end at a time. See the guide, "Live accounts".
-use crate::account::{AccountCore, LiveAccount};
+use crate::account::{AccountCore, Instalment, LiveAccount};
 use crate::error::{Error, PendingStaleReason};
 use crate::expressions::Expressions;
 use crate::forecast::{apply_rules, round_for};
@@ -212,9 +212,6 @@ pub(crate) fn run_scheduled(
     timing: Timing,
 ) -> Result<(), Error> {
     let len = acc.core.plan.scheduled_for(timing).len();
-    if len == 0 {
-        return Ok(());
-    }
     let mut reposted = Vec::new();
     for k in 0..len {
         let (tt, sched) = {
@@ -254,7 +251,51 @@ pub(crate) fn run_scheduled(
             post_one(c, acc, mode, tt, d, amount, true, None)?;
         }
     }
-    Ok(())
+    run_instalment(c, acc, mode, d, timing, &reposted)
+}
+
+/// Post the instalment due on `d`, if any, at `timing`: its stored amount, as a forecast does.
+/// A re-run reposts a frozen instalment type from history instead.
+fn run_instalment(
+    c: &Ctx,
+    acc: &mut LiveAccount,
+    mode: &mut Mode,
+    d: Date,
+    timing: Timing,
+    reposted: &[usize],
+) -> Result<(), Error> {
+    let Some((it, tt, _, _)) = acc.core.plan.instalment else {
+        return Ok(());
+    };
+    if it != timing {
+        return Ok(());
+    }
+    let Some(inst) = acc
+        .core
+        .checked_offset(d)
+        .and_then(|off| acc.instalments.get(off).copied().flatten())
+    else {
+        return Ok(());
+    };
+    if mode.history.is_some() && c.p.transaction_types[tt].frozen {
+        if reposted.contains(&tt) {
+            return Ok(()); // the scheduled slot for this type reposted the day's originals
+        }
+        let key = (d, tt as u16);
+        let originals = mode
+            .history
+            .as_ref()
+            .and_then(|h| h.frozen.get(&key))
+            .cloned();
+        if let Some(originals) = originals {
+            mode.consumed_frozen.insert(key);
+            for o in &originals {
+                repost(acc, mode, o)?;
+            }
+        }
+        return Ok(());
+    }
+    post_one(c, acc, mode, tt, d, inst.amount, true, None)
 }
 
 /// Record `d`'s snapshot (positions before start-of-day) and run its start-of-day processing.
@@ -328,21 +369,22 @@ pub(crate) fn check_constraints(
     Ok(None)
 }
 
-pub(crate) fn open_live(c: &Ctx, core: AccountCore) -> Result<LiveAccount, Error> {
-    if c.p.instalment.is_some() {
-        return Err(Error::InvalidProduct(
-            "live accounts do not support instalments".into(),
-        ));
-    }
+pub(crate) fn open_live(
+    c: &Ctx,
+    core: AccountCore,
+    instalments: Vec<Option<Instalment>>,
+) -> Result<LiveAccount, Error> {
     let start = core.start_date;
-    let terms_hash = crate::state::terms_hash(&core);
     let mut acc = LiveAccount {
         core,
         open_day: start,
         next_sequence: 0,
         snapshots: Vec::new(),
-        terms_hash,
+        instalments,
+        adjusted_last: None,
+        terms_hash: 0,
     };
+    acc.terms_hash = acc.live_terms_hash();
     start_day(c, &mut acc, &mut Mode::live(), start)?;
     Ok(acc)
 }

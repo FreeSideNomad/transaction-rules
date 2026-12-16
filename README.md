@@ -65,8 +65,10 @@ credit, treasury bonds, escrow & brokerage margin).
 - **Live accounts:** keep a `LiveAccount` open on its current day, post one transaction at a
   time (with validations and constraints that reject), advance one day-end at a time, back-value a
   posting within a window (frozen types keep closed periods closed; differences come back as
-  adjustment postings), and store compact versioned state. See the
-  [guide](GUIDE.md#live-accounts).
+  adjustment postings), and store compact versioned state. Loans and mortgages run live too
+  (0.3.2): instalments post as they fall due, past ones are frozen, future ones are solved from
+  today's positions (`calculate_payment_live`), and `forecast_live` projects a copy from today.
+  See the [guide](GUIDE.md#live-accounts).
 - **Account rules (0.3):** attach effective-dated rules per account — add, replace or suppress
   schedules, scheduled transactions, triggers and rate tables (with `accountRate` for account-local
   tables) — plus value-dated account dates, atomic change batches (`apply_changes`) with back-dated

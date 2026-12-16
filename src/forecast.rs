@@ -152,19 +152,19 @@ pub(crate) fn forecast_with_external(
     to: Date,
     external: &BTreeMap<Date, Vec<ExternalTransaction>>,
 ) -> Result<(), Error> {
-    if let Some(early) = external
-        .range(..acc.core.start_date)
-        .next()
-        .map(|(d, _)| *d)
-    {
-        return Err(Error::InvalidParams(format!(
-            "external transaction value date {early} is before the start date {}",
-            acc.core.start_date
-        )));
+    let (mut d, resumed) = acc.first_day();
+    if let Some(early) = external.range(..d).next().map(|(d, _)| *d) {
+        return Err(Error::InvalidParams(if resumed {
+            format!("external transaction value date {early} is before the open day {d}")
+        } else {
+            format!("external transaction value date {early} is before the start date {d}")
+        }));
     }
     acc.reset();
-    let mut d = acc.core.start_date;
-    run_scheduled(p, b, acc, d, Timing::StartOfDay)?;
+    if !resumed {
+        // a live account's open day has had its start of day
+        run_scheduled(p, b, acc, d, Timing::StartOfDay)?;
+    }
     run_external(p, b, acc, d, external)?;
     while d < to {
         run_scheduled(p, b, acc, d, Timing::EndOfDay)?;
@@ -196,6 +196,9 @@ pub(crate) fn forecast_through_eod(
     to: Date,
 ) -> Result<(), Error> {
     forecast(p, b, acc, to)?;
+    if to < acc.first_day().0 {
+        return Ok(()); // a live account's positions on its open day, before `to`
+    }
     run_scheduled(p, b, acc, to, Timing::EndOfDay)
 }
 

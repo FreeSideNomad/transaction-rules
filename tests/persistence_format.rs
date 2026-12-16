@@ -18,19 +18,16 @@ fn rejects_transaction_rules_0_2_snapshots() {
 }
 
 #[test]
-fn reopen_live_checks_product_instalments_snapshots_and_open_day() {
+fn reopen_live_checks_product_snapshots_and_open_day() {
     let rt = runtime();
     let acc = rt.open_live(OpenParams::new(d(2027, 1, 1))).unwrap();
     let raw_json = serde_json::to_value(&acc).unwrap();
 
-    // Rejects a product with an instalment.
+    // Rejects an account of another product.
     let mortgage_rt = AccountTypeRuntime::new(common::mortgage::product()).unwrap();
-    let mut as_mortgage = raw_json.clone();
-    as_mortgage["product"] = serde_json::json!("mortgage");
-    let raw_mortgage: LiveAccount = serde_json::from_value(as_mortgage).unwrap();
-    let err = mortgage_rt.reopen_live(raw_mortgage).unwrap_err();
-    assert!(matches!(err, Error::InvalidProduct(_)));
-    assert_eq!(err.message(), "live accounts do not support instalments");
+    let raw: LiveAccount = serde_json::from_value(raw_json.clone()).unwrap();
+    let err = mortgage_rt.reopen_live(raw).unwrap_err();
+    assert!(matches!(err, Error::AccountMismatch(_)));
 
     // Rejects a snapshot with the wrong number of positions.
     let mut bad_snap = raw_json.clone();
