@@ -2,7 +2,7 @@
 
 **Status:** proposal for discussion · **Date:** 2026-12-21 · **Baseline:** transaction-rules 0.4.0 plus the TR-001 guard (`4d06424`)
 
-This note covers loan and lease servicing beyond the solved instalment: principal and interest splits, payment waterfalls, tax, arrears interest, age of debt, and expected versus actual schedules. It records what is needed, what the engine does today, and the options for each new primitive, with a recommendation and a proposed order. It builds on the [0.4.0 review](../../review-0.4.0/EXECUTIVE_SUMMARY.md), especially TR-001, TR-002, TR-003, TR-006, TR-104, TR-107 and TR-108 in its [findings register](../../review-0.4.0/FINDINGS.md).
+This note covers loan and lease servicing beyond the solved instalment: principal and interest splits, payment waterfalls, tax, arrears interest, age of debt, expected versus actual schedules, and how much state a live account keeps (checkpoints and period calculations). It records what is needed, what the engine does today, and the options for each new primitive, with a recommendation and a proposed order. It builds on the [0.4.0 review](../../review-0.4.0/EXECUTIVE_SUMMARY.md), especially TR-001, TR-002, TR-003, TR-006, TR-104, TR-107 and TR-108 in its [findings register](../../review-0.4.0/FINDINGS.md).
 
 ## 1. Problem
 
@@ -37,6 +37,8 @@ Correctness depends on getting each of these right in every product. Errors in o
 | R11 | **Contractual baseline.** The schedule at origination can be kept as a versioned, typed artefact, independent of later rule, rate or calendar changes | SHOULD | Reloading the baseline after a rate change returns the original figures |
 | R12 | **Expected versus actual.** Variance between expected and actual is available per due date and component | MUST | A short payment shows a capital shortfall and arrears-interest postings with no expected counterpart |
 | R13 | **Delinquency events.** Fees, rate changes or flags can trigger when a condition is first met, for example when 30 or 90 DPD is reached | MAY | The event fires once per delinquency episode. A back-valued cure that removes the crossing reverses it |
+| R14 | **Bounded live state.** A live account keeps only what back-dating within its configured window needs, for example 3 months. Earlier periods survive only as checkpoint summaries | MUST | State size does not grow with account age. A back-dated posting anywhere in the window gives the same postings as with daily snapshots |
+| R15 | **Period calculations.** Interest and similar charges can be calculated at period close from the period's day-end balances and posted as one capitalisation, without daily postings | SHOULD | A period calculation and a daily running total agree to the cent for a rule that can be built up day by day. A rule that needs the whole period (for example a tier chosen by the average balance) is expressible |
 
 ### Non-functional
 
@@ -50,6 +52,7 @@ Correctness depends on getting each of these right in every product. Errors in o
 | N6 | **Jurisdiction neutrality.** The engine provides mechanisms. Tax rules, allocation orders and compounding limits are product configuration | No jurisdiction-specific rule is hard-coded |
 | N7 | **Additive API.** Existing products, JSON and saved accounts behave identically | The 0.4.0 suite passes unchanged |
 | N8 | **Performance.** Primitives that compile down cost no more than the hand-written equivalent | `bench_live` and a lease benchmark stay within the noise of the hand-built product |
+| N9 | **Replay determinism for collections.** A formula evaluated on day *t* sees the same data in the original run and in any replay through *t*. Every collection a formula reads must therefore be derivable from the latest checkpoint at or before the replay start, plus the history after it | A formula over each collection kind gives identical results with daily snapshots and with monthly checkpoints |
 
 ## 3. Current capability
 
@@ -68,6 +71,8 @@ Correctness depends on getting each of these right in every product. Errors in o
 | R11 | The host stores a forecast | No typed snapshot (TR-104) |
 | R12 | `valuation_difference` compares transaction lists by date and type (`src/diff.rs:24–32`) | Internal postings must be filtered out (TR-006). There is no grouping by component |
 | R13 | Conditions checked on a schedule | No edge-triggered events. Replay semantics undefined |
+| R14 | One snapshot per day for the open day and the `max_back_value_days` before it (`src/live.rs:296–305`, `src/state.rs:53–54`). Back-dating restores the snapshot of exactly the value date (`src/live.rs:561–566`) | State grows with the window: about 92 snapshots for 3 months. No period checkpoints |
+| R15 | An internal, maximum-precision accrual type adds to a running-total position daily without producing stored postings. A month-end posting capitalises it | Works for rules that can be built up day by day. No access to the period's day-end balances for whole-period rules |
 
 ## 4. Solution options
 
@@ -114,6 +119,7 @@ Named expressions over positions, properties and dates. They can be read as `acc
 **Recommendation: A, then B.** B covers interest, arrears interest and fee accrual. C waits for a bond or stub-period product to need it.
 
 - **`settle`** is either `Bill { schedule, to, rounding }` or `Capitalise { schedule, to }`.
+- **`mode`** chooses how the amount is computed (F8): `Accumulate` keeps a daily running total in an internal, maximum-precision position and rounds once at settlement. `PeriodCalculation(expr)` evaluates one formula over `period.days` at settlement. `Accumulate` is the default.
 - **Accrual types are non-frozen by default.** Arrears interest must be re-derived by back-valuation (R7).
 - **Effort:** A takes about 2–3 days, and B about 5–7 more. **Compatibility:** additive.
 
@@ -159,6 +165,7 @@ For R11, the baseline is stored as a typed snapshot (TR-104) carrying the produc
 - **Lots are derived from postings and never stored independently.** That gives correct back-valuation for free.
 - **A lot is identified by its billing posting's origin.** That depends on the posting-origin work.
 - **Allocation policies** are `OldestFirst { then_component }`, `ComponentFirst { then_oldest }` and `ProRata`.
+- **Retention (F8).** Open lots are kept whatever their age, because a two-year-old unpaid lot is still owed. Closed lots are dropped once they are older than the back-value window, since only a back-dated posting within the window can reopen them. The open lots are part of every checkpoint.
 - **Effort:** A is covered by F1 and F2 plus about 2 days of documentation and tests, B about 3–5 days, and C about 3–5 weeks.
 
 ### F7 · Delinquency events (R13)
@@ -170,6 +177,80 @@ For R11, the baseline is stored as a typed snapshot (TR-104) carrying the produc
 
 **Recommendation:** defer B until after F6 C. Until then, document A with a flag-position pattern.
 
+### F8 · Retention, checkpoints and period calculations (R14, R15; N3, N9)
+
+**Today.** A live account keeps positions before start of day for the open day and each of the `max_back_value_days` before it (`src/live.rs:296–305`). Back-dating to day *v* restores the snapshot of exactly *v* (`src/live.rs:561–566`), then replays to the open day using the stored postings the host passes as `history` (`GUIDE.md:666–679`). Postings of internal types are never returned (`GUIDE.md:660–665`), so a daily accrual can already live in one position with no stored postings. What doesn't scale is the snapshots: one per day in the window.
+
+#### F8.1 Checkpoint policy
+
+| Option | Description | For | Against |
+|---|---|---|---|
+| **A. Daily snapshots** | As today | Replay starts exactly at *v* | State grows with the window: about 92 position vectors for 3 months |
+| **B. Period checkpoints** | Keep a checkpoint at the start of each period (for example each month start) within the window, plus the open day. Back-dating to *v* restores the latest checkpoint at or before *v* and replays from there, inserting the new posting at *v* | About 4 checkpoints for 3 months. Matches month-end close. Gives period calculations a natural start | Replay covers up to one extra period, about 123 days instead of 92 for 3 months, which is still microseconds per account. The host must pass history from the checkpoint, not from *v* |
+| **C. Hybrid** | Period checkpoints, plus daily snapshots in the open period only | Short replay for same-month corrections | Two retention rules to explain and test |
+
+**Recommendation: B**, with the period given by a schedule (calendar month, statement cycle or anniversary), so checkpoints line up with closes. Changes needed:
+- `replay_snapshot` must look for the latest checkpoint at or before *v* instead of an exact date.
+- `trim_snapshots` must keep period starts instead of every day.
+- `check_replay_window` stays as it is.
+- A missing checkpoint must be reported as a storage-integrity error (TR-008).
+
+While checkpoints hold only positions, this is **not a saved-format change**: `AccountState.snapshots` keeps its type and simply holds fewer entries. **Effort:** about 3–5 days, plus equivalence tests against daily snapshots.
+
+#### F8.2 What a checkpoint must contain
+
+A checkpoint must hold everything a replay needs to rebuild the state on later days (N9):
+
+| State | Today in the snapshot? | With F8 |
+|---|---|---|
+| Positions, including internal running totals such as `accrued` | Yes | Yes |
+| Rolling summaries (F8.3) | n/a | **Yes**, or replay would see today's summaries on past dates |
+| Open obligation lots (F6 C) | n/a | **Yes**, for the same reason |
+| Day-end balances of the current period (F8.4) | n/a | No. Rebuilt by replay from the period's checkpoint |
+
+Snapshotting summaries and lots turns a snapshot from `Vec<Decimal>` into a structured record. That **is** a saved-format change, so F8.3 and F6 C ship with the named-state work (TR-003), and F8.1 does not have to wait for it.
+
+#### F8.3 Rolling summaries
+
+Facts about past periods that rules still need, such as "payments missed in the last 24 months", "the lowest balance in each of the last 12 months" or "the average balance last quarter", can't be recomputed from postings the engine no longer holds. They are carried forward instead:
+
+```rust
+p.add_summary(Summary {
+    name: "months".into(),
+    period: "month_end".into(),          // schedule that closes a period
+    retain: 24,                           // ring length; oldest entry dropped at each close
+    fields: vec![
+        ("end_balance".into(),  "account.balance".into()),              // value at close
+        ("min_balance".into(),  "account.min_balance_this_period".into()),
+        ("missed".into(),       "account.due_capital > 0 ? 1 : 0".into()),
+    ],
+});
+// read with lambdas (8.2): summaries.months.where(m -> m.missed == 1).count()
+```
+
+- **Values at close** are evaluated once, when the period closes.
+- **Within-period aggregates** (minimum, maximum, sum) come from running-total positions, which already work with internal types and `.set(...)`.
+- **The ring** is bounded by `retain` and stored in each checkpoint.
+- **Effort:** about 1–2 weeks after named state.
+
+#### F8.4 Period calculations
+
+| Option | Description | For | Against |
+|---|---|---|---|
+| **A. Daily running total (works today)** | An internal, maximum-precision type adds `balance × rate / basis` to `accrued` each day. One real posting capitalises `round(accrued, 2)` at period close | One position of state. Rates and tiers can change on any day. Replay rebuilds it exactly | Can only express rules that can be built up day by day |
+| **B. Period formula over `period.days`** | At close, one formula iterates the day-end balances since the period's checkpoint: `period.days.sum(d -> d.balance('principal') * accountType.interest.get_rate(d.date, d.balance('principal')) / days_in_year(d.date))` | Expresses rules that need the whole period: a tier chosen by the average balance, percentile rules, conditions judged over the whole period | Needs the day-end rows: either up to 31 rows kept in live state, or rebuilt at close by replaying from the checkpoint with host history |
+| **C. Both** | A as the default, B only for rules that need it | Small state by default. Full expressiveness where justified | Two modes to document |
+
+**Recommendation: C.** Sums, minimums, maximums and counts can all be built up with A using a few running-total positions. B is needed only when a day's charge depends on something known only at period end. For B, prefer **rebuilding at close** over storing rows: it keeps state bounded and reuses the replay path from F8.1. Close then needs the period's history from the host, exactly as back-dating does.
+
+**Forecast and live must agree.** A forecast walks every day, so it could expose more days than live can. `period.days` must cover only the current period in both modes, or products would behave differently between them (the drift recorded as TR-006).
+
+**Rounding** happens once, at settlement, in both A and B. That differs from rounding every day's accrual. The choice is contractual, so the builder states it (F3).
+
+**Back-dating into a closed period** recomputes that period's charge. If the capitalisation type is recomputed (not frozen), replay emits an **interest adjustment posting** for the difference, which is the usual banking presentation. If it is frozen, the closed period stays as posted. Both work today. Each product must choose explicitly. Frozen types fall under the TR-001 rule.
+
+**Effort:** A is documentation and an F3 builder mode. B takes about 1 week after lambdas (8.2) and F8.1.
+
 ## 5. Cross-cutting decisions
 
 1. **Frozen or re-derived.** Billing of contractual items (rental, fees, tax on them) is typically frozen, because invoices are not reissued. Accrual-driven items (arrears interest, band rolls, allocation) are typically re-derived, so a back-valued payment corrects them (R7, N3). Builders should default accordingly and document the choice. Generated types must keep the TR-001 rule: a frozen type shared with the instalment must use the instalment's timing.
@@ -177,6 +258,7 @@ For R11, the baseline is stored as a typed snapshot (TR-104) carrying the produc
 3. **Solver domain (TR-002).** Waterfalls that pay interest before capital keep the balance monotone and unit-sensitive once the payment exceeds interest. Validation should warn when a product's solve target depends on a levy or rebate with a discontinuity.
 4. **JSON representation.** Each builder has a serde representation that expands deterministically. Saved products keep the declaration, not the expansion, so hand-edited JSON cannot drift from the generated triggers. The generated names are part of the stable output, because history refers to them by type.
 5. **Naming.** Generated names use a `:` separator. `check_names` (`src/model.rs:631–689`) enforces uniqueness only, not characters, so a hand-defined type named `collect:due_vat` would collide. Options: reserve `:` for generated names, which breaks products that already use it in names (unlikely, but this must be checked against the catalogue and known users); or detect collisions at compile time and report them. Prefer reservation, announced in the changelog.
+6. **Retention invariant (N9).** Every collection or summary a formula can read declares its extent (8.2). A new primitive that keeps derived state must also say where that state lives at a checkpoint (F8.2).
 
 ## 6. Proposed sequence
 
@@ -188,10 +270,12 @@ For R11, the baseline is stored as a typed snapshot (TR-104) carrying the produc
 | 4 | F3 B accrual builder | F3 A | 5–7 days | No |
 | 5 | F6 A documented aging pattern · F6 B FIFO DPD helper | F1, F2 | 5–7 days | No |
 | 6 | F5 expected schedule and variance API | F1, F2, TR-104 snapshot | 4–6 days | Snapshot type only |
-| 7 | F6 C obligation ledger | Posting origin (TR-001 phase 2), named state (TR-003) | 3–5 weeks | Yes |
-| 8 | F7 B edge-triggered events | F6 C | 1–2 weeks | Yes |
+| 7 | F8.1 period checkpoints, with replay from the latest checkpoint | | 3–5 days | No: fewer snapshots, same type |
+| 8 | F8.4 B period formulas over `period.days`, rebuilt at close | F8.1, safe-expr lambdas (8.2) | About 1 week | No |
+| 9 | F6 C obligation ledger · F8.2 structured checkpoints · F8.3 rolling summaries | Posting origin (TR-001 phase 2), named state (TR-003) | 4–7 weeks | Yes |
+| 10 | F7 B edge-triggered events | F6 C | 1–2 weeks | Yes |
 
-Steps 1–6 fit a 0.5 release with no change to `AccountState`. Steps 7–8 belong with the saved-format redesign.
+Steps 1–8 fit a 0.5 release with no change to `AccountState`, with step 8 waiting for safe-expr 0.3. Steps 9–10 belong with the saved-format redesign. Structured checkpoints, summaries and the obligation ledger are one design, because all three decide what a checkpoint holds.
 
 ## 7. Acceptance suite
 
@@ -205,6 +289,10 @@ One reference lease, built twice: by hand on 0.4.0 and with the primitives. Both
 6. A hardship plan from a date that changes the allocation order. A payment before the date uses the old order.
 7. A VAT rate change from a date. Invoiced tax before the date is unchanged.
 8. Conservation and band-sum property tests over random payment sequences.
+9. A back-dated payment 10 weeks before the open day, under 3-month retention. Period checkpoints produce exactly the postings that daily snapshots produce (N9).
+10. Month-end interest by daily running total and by a period formula. The two agree to the cent for a rule that can be built up day by day. A tier chosen by the average balance is computed only by the period formula, and matches an independent calculation.
+11. A back-dated posting into a closed month. A recomputed capitalisation type emits an interest adjustment posting. A frozen one leaves the month unchanged.
+12. Rolling summaries across a replay that starts in an earlier period. Summary-based rules give the same results as in the original run.
 
 The suite should be compile-checked as an example in `PRODUCTS.md` and should include independent cash-flow assertions, not only engine self-consistency.
 
@@ -235,6 +323,8 @@ Finance conventions such as day counts stay in transaction-rules. They are regis
 | Number of instalments in a window | `instalments.count(i -> i.date >= account.review_date && i.date <= value_date)` |
 | A custom blended rate over tiers | `accountType.interest.tiers(value_date).sum(t -> max(0, min(account.balance, t.to) - t.from) * t.rate)` |
 | Total due without a derived value, if positions carry tags | `positions.where(p -> p.tag == 'due').sum(p -> p.balance)` |
+| Interest at month end with the tier chosen by the average balance (F8.4) | `period.days.sum(d -> d.balance('principal') * accountType.interest.get_rate(d.date, period.days.sum(x -> x.balance('principal')) / period.days.count())) / 365` |
+| Missed payments in the last 12 months (F8.3) | `summaries.months.where(m -> m.end_date > value_date - months(12)).sum(m -> m.missed)` |
 
 Iteration answers "how much", "how many", "the earliest" and "is there any" over data the engine already holds. Fixed methods cover the same queries only one at a time, and each new question needs an engine release.
 
@@ -269,22 +359,26 @@ Iteration answers "how much", "how many", "the earliest" and "is there any" over
    - lambda nesting depth of at most 2, for example lots within components;
    - an **element-visit budget** per evaluation, configurable per environment (default 100,000) and counted across nested iterations, failing with `evaluation budget exceeded`;
    - existing source-length and tree-height limits apply to lambda bodies as well.
-6. **Determinism.** Iteration order is the host's documented order: due date then component for obligations, value date then sequence for postings. Decimal sums don't depend on order, except where overflow occurs, which is an error in either order. `first`, `last`, and ties in `min` and `max` depend on order, so the host must document it.
-7. **`fold` is optional.** It is what makes the language general, for example a running remainder for a custom waterfall. It is also the one operator whose body can grow a value at every step: a fold over dates or periods stays bounded, but a numeric accumulator can overflow. Ship without `fold` first. Add it if a concrete product needs it, together with compile-time typing so that `init` and the body have to agree.
+6. **Determinism.** Iteration order is the host's documented order: due date then component for obligations, date order for `period.days` and the summary rings. Decimal sums don't depend on order, except where overflow occurs, which is an error in either order. `first`, `last`, and ties in `min` and `max` depend on order, so the host must document it.
+7. **Declared extent.** Every collection declares where its data comes from: *terms*, *current period*, *retained ring of N* or *open items* (see the table below). A collection with no declared extent can't be registered. The compiler can then refuse a formula that couldn't be replayed correctly under the product's retention, for example a summary window longer than the ring retains (N9, F8).
+8. **`fold` is optional.** It is what makes the language general, for example a running remainder for a custom waterfall. It is also the one operator whose body can grow a value at every step: a fold over dates or periods stays bounded, but a numeric accumulator can overflow. Ship without `fold` first. Add it if a concrete product needs it, together with compile-time typing so that `init` and the body have to agree.
 
 #### Engine requirements for exposing collections
 
-| Collection | Element fields | Constraint |
-|---|---|---|
-| `instalments` | `date`, `amount`, `fixed` | Available in forecast and live |
-| `accountType.<rate>.tiers(date)` | `from`, `to`, `rate` | Pure and value-dated |
-| `obligations` | `due_date`, `component`, `amount`, `remaining` | Only after F6 C. Lots must be derived from postings so back-valuation rebuilds them |
-| `positions` | `name`, `tag`, `balance` | Needs a tag on each position definition. This changes the product, but not saved state |
-| `postings` | `value_date`, `type`, `amount` | **Use with care.** A live account holds only untaken postings, not full history. Reading them must mark the account as observed, as `AccountCore::transactions()` already does for pending freshness (`src/account.rs:183,376`; the 0.3.0 B5 fix). Expose only a bounded window, or leave it out |
+| Collection | Element fields | Extent | Size bound | Constraint |
+|---|---|---|---|---|
+| `instalments` | `date`, `amount`, `fixed` | Terms | Number of slots | Recomputed from terms, so retention doesn't affect it. Available in forecast and live |
+| `accountType.<rate>.tiers(date)` | `from`, `to`, `rate` | Terms | Number of tiers | Pure and value-dated |
+| `positions` | `name`, `tag`, `balance` | Current state | Number of positions | Needs a tag on each position definition. This changes the product, but not saved state |
+| `period.days` | `date`, `balance(name)` | Current period | 31 | Rebuilt from the period's checkpoint (F8.4). Same extent in forecast and live |
+| `summaries.<name>` | `end_date` plus the declared fields | Retained ring | `retain` | Stored in every checkpoint (F8.2, F8.3) |
+| `obligations` | `due_date`, `component`, `amount`, `remaining` | Open items, plus closed lots within the window | Open lots | Only after F6 C. Stored in every checkpoint |
+
+**Postings are deliberately not a collection.** A live account doesn't keep posting history: the host holds it, and the engine sees only untaken postings and whatever the host passes in for replay. A formula over postings would give different results in the original run and in a replay from a checkpoint (N9). Reading untaken postings would also interact with pending freshness, as the 0.3.0 B5 fix showed (`src/account.rs:183,376`). History-derived facts reach formulas only through structures that checkpoints carry: running-total positions, summaries and obligations.
 
 **What lambdas do not replace.** They make *queries* expressive. They don't change what a formula *produces*: still one value per posting. So the waterfall (F2) still needs one posting per bucket, and conservation still needs a mechanism that spans postings. Lambdas also don't remove the need for state: days past due inside a formula still needs the obligation ledger (F6 C) to iterate over. The main gains are composable F6 C and F7 conditions, payoff and arrears queries, and custom tier logic without new engine methods.
 
-**Cost model change.** Today a formula's cost is roughly constant. With lambdas it depends on the size of the data, and it is paid on every evaluation. A daily accrual over *n* obligations costs *n* element visits per day of the forecast, and back-valuation replays repeat it. The budget bounds the worst case, but product guidance should keep iteration out of daily accrual formulas where a running position would do. Benchmarks for F6 C should cover a 30-year daily run with a realistic number of lots.
+**Cost model change.** Today a formula's cost is roughly constant. With lambdas it depends on the size of the data, and it is paid on every evaluation. Declared extents keep every collection small: at most 31 days, a ring of `retain` entries, or the open lots. A daily accrual over *n* obligations still costs *n* element visits per day of the forecast, and back-valuation replays repeat it. The budget bounds the worst case, but product guidance should keep iteration out of daily formulas where a running-total position would do, and prefer period formulas (F8.4) that run once per close. Benchmarks for F6 C should cover a 30-year daily run with a realistic number of lots.
 
 **Effort.** In safe-expr: lexer and parser about 2 days, scopes and the element schema in the compiler about 4–6 days, evaluator and budget about 3 days, plus fuzz targets added to the existing `compile_eval` target and language reference examples. In total roughly 2–3 weeks, without `fold`. Each collection in transaction-rules takes another 2–4 days. This can ship as safe-expr 0.3, an additive minor release, ahead of transaction-rules 0.5.
 
@@ -295,8 +389,9 @@ Iteration answers "how much", "how many", "the earliest" and "is there any" over
 3. Named expressions.
 4. Compile-time typing.
 5. Lambdas without `fold`, first over `instalments` and rate tiers.
-6. `obligations` once F6 C lands.
-7. `fold` only on demand.
+6. `period.days` and `summaries` with F8.
+7. `obligations` once F6 C lands.
+8. `fold` only on demand.
 
 Compile-time typing comes before lambdas because element schemas give it more to check, and lambda bodies are where type errors would otherwise surface late.
 
@@ -310,5 +405,8 @@ Compile-time typing comes before lambdas because element schemas give it more to
 6. **Rejecting overpayments.** Is `Residual::Reject` needed in 0.5? If so, it forces a decision on forecast admission (TR-006), or moves F2 to option B.
 7. **Lambda syntax.** Method-chained operators (`c.where(...).sum(...)`), as proposed, or function form (`sum(c, x -> ..., x -> ...)`)? Chaining reads better and composes `where`. Function form fits the existing built-ins table.
 8. **`fold`.** Is there a concrete product that needs a running accumulator inside a formula, as opposed to the declarative waterfall (F2)? If not, leave it out.
-9. **Postings as a collection.** Should formulas iterate over postings at all, given live accounts hold only untaken postings and the pending-freshness interaction? Or should history-derived facts come only through derived structures such as obligations?
+9. **Checkpoint period.** Calendar month, statement cycle or anniversary? Statement cycles suit cards. Calendar months suit GL close. One schedule per product, or a runtime default?
 10. **Visit budget.** Is a single per-evaluation budget enough, or does replay need a per-day or per-account budget so one heavy product cannot dominate a portfolio run?
+11. **Closed-period default.** When a back-dated posting reaches a closed period, should builder-generated capitalisation be recomputed (emitting an adjustment) or frozen by default?
+12. **Rebuilding `period.days` at close.** Rebuilding needs the period's history from the host at every close, not only when back-dating. Is that acceptable for the batch close, or should live state keep up to 31 day-end rows instead?
+13. **Summary retention.** What `retain` do target products need (12, 24 or 36 months), and does any rule need a summary older than the longest ring, which would push it to the host?
