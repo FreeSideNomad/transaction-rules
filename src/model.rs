@@ -713,8 +713,11 @@ pub fn check_trigger_cycles(p: &AccountType) -> Result<(), Error> {
 }
 
 /// Frozen and internal types: a type can't be both; a frozen type is scheduled at most once (a
-/// re-run re-posts the stored postings of a day once per scheduled entry); a frozen type triggers
-/// and is triggered only by frozen types; an internal type triggers only internal types.
+/// re-run re-posts the stored postings of a day once per scheduled entry); a frozen type that the
+/// instalment posts is scheduled, if at all, only at the instalment's timing (a re-run re-posts a
+/// day's stored postings of the type in each phase that posts it, so two phases would post them
+/// twice); a frozen type triggers and is triggered only by frozen types; an internal type triggers
+/// only internal types.
 pub fn check_kinds(p: &AccountType) -> Result<(), Error> {
     for t in &p.transaction_types {
         if t.frozen && t.internal {
@@ -734,6 +737,26 @@ pub fn check_kinds(p: &AccountType) -> Result<(), Error> {
             return Err(Error::InvalidProduct(format!(
                 "frozen type '{}' is scheduled {n} times; a frozen type may be scheduled at most once",
                 t.name
+            )));
+        }
+        let Some(inst) = p
+            .instalment
+            .as_ref()
+            .filter(|i| i.transaction_type == t.name)
+        else {
+            continue;
+        };
+        if let Some(s) = p
+            .scheduled_transactions
+            .iter()
+            .filter(|s| s.transaction_type == t.name)
+            .find(|s| s.timing != inst.timing)
+        {
+            return Err(Error::InvalidProduct(format!(
+                "frozen type '{}' is posted by scheduled transaction '{}' at {:?} and by the \
+                 instalment at {:?}; a frozen type shared with the instalment must use the \
+                 instalment's timing",
+                t.name, s.name, s.timing, inst.timing
             )));
         }
     }

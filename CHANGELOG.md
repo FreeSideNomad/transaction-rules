@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+Behaviour changes:
+- A product is refused with `Error::InvalidProduct` when a frozen transaction type is posted by
+  both the instalment and a scheduled transaction at a different timing (one at start of day, the
+  other at end of day). A back-dated re-run reposted that day's stored postings in both phases,
+  so an unrelated back-valued posting could silently double the frozen debit while returning
+  `Posted`. Account rules that would add such a scheduled transaction are refused too. Products
+  that used this shape must give the scheduled transaction its own frozen type; same-timing
+  sharing is unaffected. Found by the 0.4.0 review (TR-001); tests in `tests/code_review_3.rs`.
+
 ## 0.4.0 (2026-12-15)
 
 Removes duplicate API added in the 0.3 line, and moves schedules to `business-calendar` 0.2.

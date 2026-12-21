@@ -947,6 +947,11 @@ assert!(rt.resolved_on(&acc, date(2027, 3, 31))?.scheduled_transactions.is_empty
   type always re-posts exactly what `history` holds for `(day, type)` at its scheduled slot,
   whether or not the rule is still active or due on that day under the new rules. A back-dated
   waiver of a frozen fee therefore leaves already-posted fees untouched (no adjustment).
+  Because the re-run re-posts a day's stored postings of a frozen type in each phase that posts
+  it, a frozen type may be scheduled at most once, and if the instalment also posts it, that
+  scheduled transaction must use the instalment's timing. A product, or the union of its account
+  rules, that breaks either rule is refused with `Error::InvalidProduct` (or `InvalidRule`). To
+  post a scheduled amount in another phase, give it its own frozen type.
 * **Account rate tables and `accountRate`.**
   * A `Replace` of kind `Rate` ([`RuleBody::Rate`](crate::RuleBody::Rate)) substitutes the
     account's own undated tier set for a product rate table during its period. On attach, its top
