@@ -1,0 +1,3 @@
+$ closed-form PMT (Decimal, prec 40), pv=500000, n=360, monthly rate = annual/12
+0.0525 annual -> 2761.018511
+engine (examples/products/mortgage.json, daily actual/365 accrual, monthly capitalisation): 2761.69 (api-consumer.log scenario 2)

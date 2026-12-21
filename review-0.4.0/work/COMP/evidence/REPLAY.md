@@ -1,0 +1,3 @@
+# Verify the strategic comparison
+
+Review the primary sources and the sections in [sources.csv](../sources.csv). Access date is 2026-12-21. Fineract uses the 1.15.0 reference manual and NumPy Financial's landing page identified the accessed docs as 1.1.0. Strata's live user guide and Javadocs are unversioned URLs. For the local comparisons, use commit `31fad1824c6033aa7c62bbf10bf4cf89acdb03b7`, inspect `GUIDE.md`, `PRODUCTS.md`, `src/model.rs`, `src/plan.rs` and `src/solver.rs`. The claims concern supported inputs, operations and output shapes, with no external executable, performance or certification claim.

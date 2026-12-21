@@ -1,0 +1,8 @@
+   Packaging transaction-rules v0.3.0 (/private/tmp/tr-audit.g0vPJshx/checks)
+    Packaged 67 files, 676.1KiB (146.7KiB compressed)
+   Verifying transaction-rules v0.3.0 (/private/tmp/tr-audit.g0vPJshx/checks)
+   Compiling serde v1.0.230
+   Compiling rust_decimal v1.43.0
+   Compiling safe-expr v0.1.0
+   Compiling transaction-rules v0.3.0 (/private/tmp/tr-audit.g0vPJshx/checks/target/package/transaction-rules-0.3.0)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 5.27s

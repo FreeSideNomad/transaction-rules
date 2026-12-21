@@ -1,0 +1,58 @@
+src/account.rs:754:31: replace == with != in ForecastAccount::fix_instalment
+src/forecast.rs:73:9: delete field transaction_type from struct Transaction expression in create_transaction
+src/forecast.rs:72:9: delete field value_date from struct Transaction expression in create_transaction
+src/forecast.rs:74:9: delete field amount from struct Transaction expression in create_transaction
+src/forecast.rs:100:12: delete ! in run_scheduled
+src/forecast.rs:103:12: delete ! in run_scheduled
+src/forecast.rs:117:12: delete ! in run_scheduled
+src/forecast.rs:122:15: replace == with != in run_scheduled
+src/forecast.rs:75:9: delete field system_generated from struct Transaction expression in create_transaction
+src/live.rs:212:12: replace == with != in run_scheduled
+src/live.rs:227:16: delete ! in run_scheduled
+src/live.rs:238:13: replace || with && in run_scheduled
+src/live.rs:237:12: delete ! in run_scheduled
+src/live.rs:238:16: delete ! in run_scheduled
+src/live.rs:247:12: delete ! in run_scheduled
+src/live.rs:571:38: replace < with == in rerun
+src/live.rs:571:38: replace < with > in rerun
+src/live.rs:571:38: replace < with <= in rerun
+src/live.rs:602:14: replace == with != in rerun
+src/live.rs:594:53: replace == with != in rerun
+src/live.rs:627:19: delete ! in rerun
+src/live.rs:633:23: replace && with || in rerun
+src/live.rs:633:12: delete ! in rerun
+src/live.rs:633:26: delete ! in rerun
+src/live.rs:634:53: delete - in rerun
+src/live.rs:697:27: replace == with != in pending
+src/live.rs:716:14: replace != with == in roll
+src/live.rs:722:21: replace != with == in roll
+src/live.rs:728:26: replace != with == in roll
+src/live.rs:728:60: replace != with == in roll
+src/live.rs:728:41: replace || with && in roll
+src/live.rs:734:24: replace != with == in roll
+src/live.rs:734:45: replace || with && in roll
+src/live.rs:734:65: replace != with == in roll
+src/live.rs:742:56: replace || with && in roll
+src/live.rs:742:30: replace || with && in roll
+src/live.rs:742:25: replace != with == in roll
+src/live.rs:742:51: replace != with == in roll
+src/live.rs:742:67: replace != with == in roll
+src/plan.rs:710:9: delete field runtime_id from struct Plan expression in build_product_plan
+src/plan.rs:712:9: delete field tx_rules from struct Plan expression in build_product_plan
+src/plan.rs:713:9: delete field tx_max_precision from struct Plan expression in build_product_plan
+src/plan.rs:718:9: delete field scheduled_sod from struct Plan expression in build_product_plan
+src/plan.rs:711:9: delete field tx_names from struct Plan expression in build_product_plan
+src/plan.rs:719:9: delete field scheduled_eod from struct Plan expression in build_product_plan
+src/plan.rs:720:9: delete field triggers from struct Plan expression in build_product_plan
+src/plan.rs:721:9: delete field instalment from struct Plan expression in build_product_plan
+src/plan.rs:736:9: delete field constraints from struct Plan expression in build_product_plan
+src/plan.rs:731:9: delete field validations from struct Plan expression in build_product_plan
+src/plan.rs:741:9: delete field instalment_sched from struct Plan expression in build_product_plan
+src/plan.rs:746:9: delete field schedule_overrides from struct Plan expression in build_product_plan
+src/plan.rs:747:9: delete field schedule_segments from struct Plan expression in build_product_plan
+src/plan.rs:748:9: delete field rate_overrides from struct Plan expression in build_product_plan
+src/runtime.rs:534:12: delete ! in AccountTypeRuntime::apply_changes_live
+src/state.rs:233:9: replace && with || in terms_hash
+src/runtime.rs:537:12: delete ! in AccountTypeRuntime::apply_changes_live
+src/state.rs:232:9: replace && with || in terms_hash
+src/state.rs:231:9: replace && with || in terms_hash

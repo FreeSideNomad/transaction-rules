@@ -1,0 +1,94 @@
+   Compiling transaction-rules v0.3.0 (/private/tmp/tr-audit.g0vPJshx/lead)
+    Finished `release` profile [optimized] target(s) in 2.56s
+     Running tests/migrate_review.rs (target/release/build/transaction-rules/a2456dbce8bfb83c/out/migrate_review-a2456dbce8bfb83c)
+
+running 1 test
+payment 40.00 slots [(2027-01-02, 40.00), (2027-01-03, 40.00), (2027-01-04, 40.00)], principal [0.00]
+payment 43.34 slots [(2027-01-02, 43.34), (2027-01-03, 43.34), (2027-01-04, 33.33)], principal [-0.01]
+
+thread 'legacy_adjustment_is_not_a_user_fix' (13739369) panicked at tests/migrate_review.rs:30:2:
+assertion `left == right` failed
+  left: [(2027-01-02, 43.34), (2027-01-03, 43.34), (2027-01-04, 33.33)]
+ right: [(2027-01-02, 40.00), (2027-01-03, 40.00), (2027-01-04, 40.00)]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test legacy_adjustment_is_not_a_user_fix ... FAILED
+
+failures:
+
+failures:
+    legacy_adjustment_is_not_a_user_fix
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `--test migrate_review`
+     Running tests/replay_review.rs (target/release/build/transaction-rules/a52bf566ddcdfe1e/out/replay_review-a52bf566ddcdfe1e)
+
+running 5 tests
+
+thread 'positive_deposit_preserves_a_stored_fee_after_compatible_upgrade' (13740922) panicked at tests/replay_review.rs:419:5:
+assertion `left == right` failed
+  left: ([1008.00, 50.38], [(2027-01-02, 0.10), (2027-01-03, 0.10), (2027-01-04, 0.15), (2027-01-05, 0.15)])
+ right: ([1003.00, 50.28], [(2027-01-02, 0.10), (2027-01-03, 0.10), (2027-01-04, 0.10), (2027-01-05, 0.10)])
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test replay_preserves_frozen_fee_between_same_day_non_frozen_postings ... ok
+test consecutive_back_dated_postings_match_reference_and_preserve_the_fee ... ok
+test consecutive_back_dated_rate_and_fee_changes_match_reference ... ok
+test positive_deposit_preserves_a_stored_fee_after_compatible_upgrade ... FAILED
+
+thread 'retired_frozen_schedule_does_not_reverse_a_stored_fee_on_replay' (13740924) panicked at tests/replay_review.rs:419:5:
+assertion `left == right` failed
+  left: ([998.00, 49.98], [(2027-01-04, 0.05), (2027-01-05, 0.05)])
+ right: ([993.00, 49.88], [])
+test retired_frozen_schedule_does_not_reverse_a_stored_fee_on_replay ... FAILED
+
+failures:
+
+failures:
+    positive_deposit_preserves_a_stored_fee_after_compatible_upgrade
+    retired_frozen_schedule_does_not_reverse_a_stored_fee_on_replay
+
+test result: FAILED. 3 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `--test replay_review`
+     Running tests/temporal_review.rs (target/release/build/transaction-rules/473b97b86963dea3/out/temporal_review-473b97b86963dea3)
+
+running 6 tests
+
+thread 'a_future_property_change_does_not_modify_an_earlier_schedule_segment' (13743166) panicked at tests/temporal_review.rs:384:5:
+assertion `left == right` failed
+  left: []
+ right: [2027-01-04]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'disjoint_trigger_rules_can_be_superseded_in_one_batch' (13743169) panicked at tests/temporal_review.rs:308:6:
+called `Result::unwrap()` on an `Err` value: InvalidRule("rule new: triggered transactions form a cycle: first -> second -> first")
+test invalid_batch_rolls_back_dated_terms_and_rule_closures ... ok
+test a_future_property_change_does_not_modify_an_earlier_schedule_segment ... FAILED
+test disjoint_trigger_rules_can_be_superseded_in_one_batch ... FAILED
+test the_date_and_rate_batch_splits_postings_at_exact_boundaries ... ok
+
+thread 'an_account_date_does_not_reanchor_account_start_date' (13743168) panicked at tests/temporal_review.rs:414:5:
+assertion `left == right` failed
+  left: Date(2027-02-15)
+ right: Date(2027-01-01)
+test an_account_date_does_not_reanchor_account_start_date ... FAILED
+
+thread 'a_paid_off_loan_can_remove_its_remaining_instalment_slots' (13743167) panicked at tests/temporal_review.rs:263:10:
+called `Result::unwrap()` on an `Err` value: UnsolvablePayment("the loan cannot be repaid by its maturity 2027-03-01: no instalment on or after 2027-02-02")
+test a_paid_off_loan_can_remove_its_remaining_instalment_slots ... FAILED
+
+failures:
+
+failures:
+    a_future_property_change_does_not_modify_an_earlier_schedule_segment
+    a_paid_off_loan_can_remove_its_remaining_instalment_slots
+    an_account_date_does_not_reanchor_account_start_date
+    disjoint_trigger_rules_can_be_superseded_in_one_batch
+
+test result: FAILED. 2 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `--test temporal_review`
+error: 3 targets failed:
+    `--test migrate_review`
+    `--test replay_review`
+    `--test temporal_review`

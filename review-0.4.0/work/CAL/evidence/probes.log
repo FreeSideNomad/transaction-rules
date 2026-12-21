@@ -1,0 +1,12 @@
+   Compiling transaction-rules v0.4.0 (/private/tmp/transaction-rules-review.q2Hz1y/a)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.27s
+     Running tests/review_calendar_order.rs (target/debug/build/transaction-rules/cf027e57efddd707/out/review_calendar_order-cf027e57efddd707)
+
+running 2 tests
+fresh forecast to 2024-02-28 posts [Transaction { value_date: 2024-02-29, transaction_type: 0, amount: 100, system_generated: true, sequence: 0, parent: None, adjustment: false, positions_after: [] }]; projection rejects: cannot forecast to 2024-02-28: the open day is already 2024-02-29
+test fresh_forecast_projects_opening_posting_before_start ... ok
+monthend [2024-02-29, 2024-03-29, 2024-04-30], posting order [(2024-02-29, 0, 10), (2024-02-29, 1, 90), (2024-02-29, 2, 2.00), (2024-02-29, 3, 2.00), (2024-02-29, 4, 2.00)]
+test leap_month_end_value_date_order_is_visible ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

@@ -1,0 +1,10 @@
+scenario,event,open_or_value_date,expected,observed
+month end,deposit 12000 and reject withdrawal 13000,2027-01-30,rejection leaves state unchanged,same
+month end,retry with deposit 1 then project,2027-01-31,projection resumes after start of day,same
+month end,withdrawal 300,2027-02-01,visible suffix identical across live and projection,same
+month end,finish live and forecasts,2027-02-02,equal positions and visible posting order,"balance 11701.83; full postings 8; suffix postings 5"
+repeat command,post deposit 10 twice,2027-01-30,distinct sequences and total 20,"sequences 0 and 1; total 20"
+repeat command,reject stale pending,2027-01-30,AccountChanged and unchanged,same
+repeat command,retry with fresh pending,2027-01-31,roll succeeds,same
+frozen replay,start-of-day debit 7 and end-of-day instalment debit 5,2027-01-02,-12 principal,-12 principal
+frozen replay,replay Jan 2 with independent note credit 1,2027-01-03,-12 principal and note credit 1,-24 principal and note credit 1

@@ -1,0 +1,3 @@
+**Coordinator note.** [Verification](verification/ARCH.md) confirms ARCH-001 and ARCH-002 by replay, and confirms the source structure behind ARCH-003 and ARCH-004. Register mapping: ARCH-001 and ARCH-002 → [TR-006](FINDINGS.md#tr-006), ARCH-003 → [TR-105](FINDINGS.md#tr-105), ARCH-004 → [TR-106](FINDINGS.md#tr-106). The primary contract for ARCH-001 is the field documentation for `validations` and `constraints` (`src/model.rs:197,420`), not the weaker guide sentence. Forecast output is serialised, so internal postings are also "stored", contrary to `src/model.rs:194`.
+
+The [measured performance](PERFORMANCE.md) shows no case where the duplicated forecast and live loops cost noticeable time. Merging them is justified by correctness and drift, not speed.

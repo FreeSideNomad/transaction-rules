@@ -1,0 +1,12 @@
+guarantee,existing evidence,independence,blind spot,proposed closure
+cent-minimal and adjusted final payment,tests/payment_study.rs and tests/common/study.rs,neighbor comparison uses engine forecast,global minimum under non-monotonic or discontinuous functions,bounded exhaustive cent oracle with independently derived tiny product
+mortgage amounts,tests/mortgage.rs and tests/python_port.rs,known reference and ported examples,shared conventions and proprietary or jurisdictional variants,explicit independent golden cash flows with assumptions
+live and forecast order,tests/live_equivalence.rs,both paths share postings and Decimal implementation,comparison excludes metadata and extension differences,compare live projection with explicit cutoff and ordered visible entries
+replay frozen history,tests/back_valuation.rs and tests/live_instalments.rs,fixture ledger and forecast comparison,different phases sharing a frozen type,LIVE-001 and independent closed-position ledger oracle
+advanced failure rollback,tests/live.rs and tests/safety.rs,known post-failure snapshots,overflow after an earlier day has advanced,review_operational_test.rs with exactly derived Decimal boundary
+pending idempotence and freshness,tests/pending.rs and tests/code_review_1.rs,advance is a differential comparison,stale host inputs and durable acknowledgement,transactional host simulator and explicit pending invalidation
+signed rounding,tests/building_blocks.rs and tests/python_port.rs,in-place numerical examples,near-Decimal-limit sums and chains,table-driven cases for ties and multi-position overflow
+snapshot recovery,tests/state.rs and tests/persistence_format.rs,current format and refusal fixtures,missing date within replay window and exact release-to-release upgrade,STATE recovery matrix and fixture comparison
+rules atomicity,tests/account_changes.rs and tests/account_rules.rs,explicit rejected batches and fixtures,combined batch plus changed calendars and shared frozen slots,rule-transition command sequences with no-op replay invariant
+business calendar range,tests/business_day_adjustment.rs and tests/schedule_on_demand.rs,explicit boundary examples and shared dependency,calendar override and horizon interactions across save and reopen,roundtrip projection under mismatched bindings
+resource envelope,.cargo/mutants.toml and tests/code_review_1.rs,configuration and boundary guards,portfolio peaks and long history test budget,harness record time and memory against supported bounds

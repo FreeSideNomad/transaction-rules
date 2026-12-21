@@ -1,0 +1,513 @@
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling serde_core v1.0.230
+   Compiling autocfg v1.5.1
+   Compiling num-traits v0.2.19
+   Compiling syn v3.0.10
+   Compiling serde v1.0.230
+   Compiling serde_derive v1.0.230
+   Compiling rust_decimal v1.43.0
+   Compiling arrayvec v0.7.9
+   Compiling zmij v1.0.23
+   Compiling jiff-core v1.1.0
+   Compiling jiff v1.1.0
+   Compiling serde_json v1.0.157
+   Compiling smallvec v1.16.6
+   Compiling safe-expr v0.1.0
+   Compiling syn v2.0.119
+   Compiling memchr v2.8.3
+   Compiling itoa v1.0.19
+   Compiling rust_decimal_macros v1.40.0
+   Compiling transaction-rules v0.3.0 (/private/tmp/tr-audit.g0vPJshx/checks)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 17.98s
+     Running unittests src/lib.rs (target/debug/build/transaction-rules/273e496f828470c3/out/transaction_rules-273e496f828470c3)
+
+running 19 tests
+test solver::solver_tests::brent_handles_step_functions_like_rounded_payments ... ok
+test solver::solver_tests::brent_finds_roots_in_few_steps ... ok
+test live::tests::next_day_advances_and_rejects_overflow ... ok
+test solver::solver_tests::brent_reports_bad_objectives ... ok
+test rules::tests::close_checks_the_id_and_the_requested_end ... ok
+test solver::solver_tests::brent_returns_an_endpoint_that_is_a_root ... ok
+test expressions::tests::account_cache_shares_programs_and_clears_when_full ... ok
+test rules::tests::attach_checks_reach_only_for_new_replacements_and_closes_must_shorten ... ok
+test solver::solver_tests::brent_takes_scipys_path_on_harder_functions ... ok
+test solver::solver_tests::the_cent_search_steps_down_while_a_cent_less_still_repays ... ok
+test solver::solver_tests::the_cent_search_steps_up_from_a_payment_that_does_not_repay ... ok
+test rules::tests::attach_checks_all_rate_names_and_the_union_of_their_periods ... ok
+test state::tests::dated_properties_and_dated_dates_share_arc_storage_and_keep_json_wire_format ... ok
+test state::tests::empty_terms_hash_matches_fnv_encoding ... ok
+test state::tests::decimal_fnv_normalises_equivalent_decimals ... ok
+test expressions::tests::account_cache_recovers_from_poison_and_checks_strict_literals ... ok
+test solver::solver_tests::the_cent_search_gives_up_and_passes_errors_on ... ok
+test state::tests::cached_terms_hash_stays_in_sync_and_rules_share_storage ... ok
+test forecast::tests::forecast_creates_scheduled_transactions_and_updates_positions ... ok
+
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/account_changes.rs (target/debug/build/transaction-rules/8b510719e70a973c/out/account_changes-8b510719e70a973c)
+
+running 24 tests
+test a_change_is_never_rejected_by_a_constraint ... ok
+test back_dated_change_outside_the_window_is_refused ... ok
+test a_forward_change_makes_pending_stale ... ok
+test an_account_add_named_like_a_new_product_rule_still_loads ... ok
+test a_replay_formula_error_leaves_the_account_unchanged ... ok
+test a_product_that_removes_a_targeted_rule_fails_to_load_the_account ... ok
+test a_failed_batch_leaves_the_account_byte_identical ... ok
+test a_change_on_the_open_day_does_not_recompute_earlier_postings ... ok
+test back_dated_replacement_reposts_the_frozen_fee_once_at_its_slot ... ok
+test back_dated_waiver_of_a_frozen_fee_changes_nothing_stored ... ok
+test a_change_on_the_open_day_applies_from_now_on ... ok
+test back_dated_recompute_keeps_unique_snapshots ... ok
+test replaying_a_frozen_external_keeps_its_stored_trigger_children ... ok
+test back_dated_waiver_of_a_non_frozen_fee_adjusts ... ok
+test pending_is_refused_when_dated_dates_or_account_schedules_change ... ok
+test pending_is_refused_after_every_change_kind_and_kept_after_failed_batch ... ok
+test sweep_trigger_posts_and_constraints_run_after_both ... ok
+test a_capped_standing_order_never_overdraws ... ok
+test terms_hash_normalises_decimals_and_ignores_recorded_on ... ok
+test untaken_postings_block_forward_changes ... ok
+test rules_survive_save_and_load ... ok
+test restored_dated_dates_rebuild_segments_without_changing_supplied_schedules ... ok
+test dated_changes_use_the_earliest_day_and_rebuild_product_schedule_segments ... ok
+test standing_order_supersede_in_one_batch ... ok
+
+test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/account_instalments.rs (target/debug/build/transaction-rules/055d399cfbab765a/out/account_instalments-055d399cfbab765a)
+
+running 16 tests
+test a_forecast_account_without_an_instalment_records_the_batch ... ok
+test instalments_list_every_slot_at_the_solved_payment ... ok
+test calculate_payment_from_failure_leaves_the_account_unchanged ... ok
+test calculate_payment_from_after_maturity_names_range_and_maturity ... ok
+test no_instalment_left_before_the_maturity_is_refused ... ok
+test a_change_after_the_last_instalment_does_not_resolve ... ok
+test an_unsolvable_batch_leaves_the_account_unchanged ... ok
+test a_change_on_the_maturity_date_itself_resolves_the_final_instalment ... ok
+test negotiated_loan_rate ... ok
+test calculate_payment_from_keeps_earlier_slots ... ok
+test maturity_extension_lowers_payments_from_its_date ... ok
+test rate_change_through_a_dated_property ... ok
+test payment_holiday_raises_later_payments ... ok
+test r7_9_fix_and_unfix_instalment_control_which_slots_are_fixed ... ok
+test r7_10_all_fixed_slots_accept_zero_balance_and_refuse_nonzero ... ok
+test r7_8_adjusted_last_is_recalculated_and_preserved_by_apply_calculated_instalment ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.50s
+
+     Running tests/account_rates.rs (target/debug/build/transaction-rules/fe7bd0308b739816/out/account_rates-fe7bd0308b739816)
+
+running 6 tests
+test rate_attach_checks ... ok
+test added_rate_starting_before_its_reader_covers_the_reader ... ok
+test back_dated_negotiated_rate ... ok
+test negotiated_rate ... ok
+test a_product_pricing_on_the_start_date_sees_the_replacement ... ok
+test bonus_rate ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/account_rules.rs (target/debug/build/transaction-rules/1e4d6336d9910b26/out/account_rules-1e4d6336d9910b26)
+
+running 26 tests
+test added_trigger_versions_must_share_trigger_and_generated_types ... ok
+test an_account_with_no_rules_shares_the_product_plan ... ok
+test an_add_may_reuse_a_product_name ... ok
+test custom_environment_cannot_supply_the_reserved_root ... ok
+test a_cancelled_version_does_not_hide_an_overlap ... ok
+test a_replace_and_a_suppress_may_not_overlap ... ok
+test expressions_must_compile ... ok
+test a_replace_keeps_its_type_and_timing ... ok
+test an_account_with_rules_does_not_share_the_product_plan ... ok
+test kind_conflicts_identify_the_offending_rule ... ok
+test opening_with_rules_checks_the_account_start_and_rate_reach ... ok
+test product_expressions_cannot_read_account_rates ... ok
+test overlapping_suppresses_are_refused ... ok
+test names_must_resolve ... ok
+test a_replacement_runs_in_the_product_rules_slot ... ok
+test rate_checks ... ok
+test resolved_on_reports_sources ... ok
+test multiple_suppressions_on_one_rule_apply_only_within_their_periods ... ok
+test resolved_on_reports_replaced_and_omits_suppressed_product_schedules ... ok
+test the_account_rate_root_is_reserved ... ok
+test fee_waiver_suppresses_the_fee_for_the_period ... ok
+test trigger_cycles_through_product_triggers_are_refused ... ok
+test trigger_adds_keep_their_first_names_slot_across_versions ... ok
+test resolved_scheduled_transactions_follow_the_days_posting_order ... ok
+test instalments_follow_a_suppressed_and_replaced_schedule ... ok
+test open_evaluates_schedules_with_final_rates_and_overwrites_supplied_bodies ... ok
+
+test result: ok. 26 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+     Running tests/api_0_3.rs (target/debug/build/transaction-rules/8daa3aeb08fd26f9/out/api_0_3-8daa3aeb08fd26f9)
+
+running 7 tests
+test unsupported_business_day_adjustment_rejected_at_build ... ok
+test error_enum_traits_and_variants ... ok
+test unsupported_business_day_adjustment_rejected_at_open_and_open_live ... ok
+test account_properties_returns_scalar_values ... ok
+test unsupported_business_day_adjustment_rejected_at_load_state_reopen_and_rules ... ok
+test non_exhaustive_return_types_and_config_defaults ... ok
+test account_getters_and_open_params_constructors ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/back_valuation.rs (target/debug/build/transaction-rules/9e28bc1ffd11282e/out/back_valuation-9e28bc1ffd11282e)
+
+running 7 tests
+test a_zero_amount_produces_no_adjustments ... ok
+test untaken_postings_and_history_outside_the_window_are_errors ... ok
+test a_back_dated_posting_on_the_start_date_uses_the_start_snapshot ... ok
+test the_window_is_checked ... ok
+test a_rejection_leaves_the_account_unchanged ... ok
+test a_back_dated_deposit_returns_itself_and_adjustments_for_the_earlier_days ... ok
+test repeated_back_dating_never_double_counts ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/bindings.rs (target/debug/build/transaction-rules/b29c505d17042c78/out/bindings-b29c505d17042c78)
+
+running 9 tests
+test unregistered_root_is_rejected_when_runtime_is_built ... ok
+test shared_object_with_fields_and_methods_can_be_registered ... ok
+test registered_namespace_can_replace_a_built_in ... ok
+test shared_expression_context_and_queries_work_for_both_live_and_forecast_accounts ... ok
+test unknown_field_on_registered_object_is_rejected ... ok
+test missing_per_account_object_is_an_error_not_a_panic ... ok
+test per_account_object_can_be_registered ... ok
+test top_level_variable_can_be_registered ... ok
+test per_account_object_feeds_product_expressions ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running tests/building_blocks.rs (target/debug/build/transaction-rules/4b82bd11e972118d/out/building_blocks-4b82bd11e972118d)
+
+running 17 tests
+test a_daily_fee_spreads_the_monthly_fee_over_the_month ... ok
+test a_fee_band_is_charged_tier_by_tier ... ok
+test a_rate_bound_belongs_to_the_first_tier_that_contains_it ... ok
+test a_simple_daily_schedule_with_an_end_type_but_no_end_date_never_ends ... ok
+test an_end_date_is_inclusive ... ok
+test closest_business_day_ties_go_to_the_next_one ... ok
+test business_day_adjustments ... ok
+test intervals_below_one_produce_only_the_start_date ... ok
+test include_and_exclude_dates ... ok
+test monthly_schedules_clamp_to_month_end_without_drifting ... ok
+test next_business_day_this_month_or_previous ... ok
+test the_latest_tier_set_on_or_before_the_date_applies ... ok
+test repeats_count_due_dates ... ok
+test simple_daily_schedules_honour_include_and_exclude_dates ... ok
+test rates_outside_the_tiers ... ok
+test tiers_start_where_the_previous_one_ended ... ok
+test weekends_and_holidays_are_not_business_days ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/code_review_1.rs (target/debug/build/transaction-rules/481908ad6b991993/out/code_review_1-481908ad6b991993)
+
+running 12 tests
+test r2_6a_replaced_environment_survives_reserved_account_rate_check ... ok
+test r10_3a_strict_literals_and_length_limit ... ok
+test r4_1a_open_params_duplicates_unknown_schedule_and_promotion ... ok
+test r6_5a_back_valued_validation_uses_value_date_positions ... ok
+test r4_4a_live_date_change_on_start_date_reevaluates_and_persists ... ok
+test r8_4_pending_sees_untaken_transactions_and_returns_only_new_postings ... ok
+test r10_4a_runtime_id_checked_across_forecast_and_shared_queries ... ok
+test r9_4_and_r3_10a_hardening_serde_fee_snapshots_history_and_cancelled_schedules ... ok
+test r2_4a_forecast_horizon_parity_with_and_without_rules_and_schedule_mutations ... ok
+test partial_eq_and_eq_on_public_types ... ok
+test r1_4_build_checks_duplicates_u16_limits_and_eager_plan ... ok
+test r4_4a_forecast_date_change_on_start_date_reevaluates_product_schedules ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.27s
+
+     Running tests/compat_0_2.rs (target/debug/build/transaction-rules/9d3000728e542e0b/out/compat_0_2-9d3000728e542e0b)
+
+running 7 tests
+test a_0_2_state_with_a_date_loads_and_reads_it ... ok
+test a_0_2_state_loads_with_no_rules ... ok
+test a_0_2_serialised_account_reopens ... ok
+test a_0_2_pending_is_refused_once ... ok
+test a_0_2_serialised_live_account_reopens_with_valid_terms_hash ... ok
+test reopen_live_checks_product_instalments_snapshots_and_open_day ... ok
+test a_0_2_forecast_json_with_live_fields_deserialises_into_forecast_account_only ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.29s
+
+     Running tests/dated_terms.rs (target/debug/build/transaction-rules/d2a9495a98793be7/out/dated_terms-d2a9495a98793be7)
+
+running 7 tests
+test a_dated_series_must_cover_the_start_date ... ok
+test a_dated_property_reads_plainly_at_value_date ... ok
+test date_and_property_changes_enforce_start_date_and_keep_start_date_slot ... ok
+test a_supplied_schedule_keeps_its_single_segment_on_reopen ... ok
+test segment_boundaries_control_postings_in_forecast_and_live ... ok
+test product_schedules_follow_a_dated_maturity_given_at_open ... ok
+test a_dated_date_reads_the_value_in_effect_on_value_date ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests/deposit_product.rs (target/debug/build/transaction-rules/16361d6802e59d3c/out/deposit_product-16361d6802e59d3c)
+
+running 10 tests
+test example_6_a_rejected_withdrawal ... ok
+test example_4_a_back_dated_deposit_and_then_another ... ok
+test example_8_month_end_interest_lifts_the_balance_over_the_minimum ... ok
+test example_1_daily_accrual_across_all_bands ... ok
+test example_7_the_fee_is_capped_by_the_balance ... ok
+test example_2_a_month_at_a_steady_balance ... ok
+test example_3_a_small_balance_pays_the_fee ... ok
+test two_months_fee_then_waiver ... ok
+test example_5_back_dated_across_a_month_end_leaves_january_closed ... ok
+test opening_dates_capitalise_on_month_ends_and_skip_the_opening_months_fee ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/edge_cases.rs (target/debug/build/transaction-rules/d2e579901fdad1d3/out/edge_cases-d2e579901fdad1d3)
+
+running 18 tests
+test a_schedule_stepping_past_the_last_date_stops ... ok
+test an_amount_below_the_first_tier_has_no_rate_unless_negative ... ok
+test a_calendar_round_trips_through_json ... ok
+test an_account_must_fit_its_horizon_within_the_calendar ... ok
+test a_set_rule_replaces_the_balance ... ok
+test fee_methods_are_available_to_formulas ... ok
+test a_daily_schedule_can_be_limited_to_a_number_of_repeats ... ok
+test reopen_rejects_transactions_of_types_the_product_lacks ... ok
+test a_repeat_count_limits_a_schedule ... ok
+test solving_needs_an_instalment ... ok
+test runtimes_are_shareable_and_describe_themselves ... ok
+test the_triggering_amount_exists_only_in_triggered_transactions ... ok
+test value_dated_properties_default_to_the_value_date ... ok
+test solving_fails_when_the_instalment_does_not_move_the_position ... ok
+test a_formula_failing_while_solving_is_reported ... ok
+test schedules_run_to_the_last_day_of_the_horizon ... ok
+test the_solve_date_must_lie_within_the_account_horizon ... ok
+test the_solve_date_may_be_the_start_date_or_the_last_day_of_the_horizon ... ok
+
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/live.rs (target/debug/build/transaction-rules/d7c06d368d1bad1a/out/live-d7c06d368d1bad1a)
+
+running 10 tests
+test post_credits_the_balance_and_returns_the_posting_with_a_sequence ... ok
+test advance_to_the_open_day_does_nothing_and_backwards_is_an_error ... ok
+test post_on_another_day_is_an_error ... ok
+test live_accounts_do_not_support_instalments ... ok
+test open_live_sets_the_open_day_to_the_start_date ... ok
+test advance_runs_day_ends_and_internal_postings_are_not_returned ... ok
+test an_error_during_advance_leaves_the_account_unchanged ... ok
+test a_constraint_failure_rejects_keeps_earlier_untaken_postings_and_restores_positions ... ok
+test a_validation_failure_rejects_and_leaves_the_account_unchanged ... ok
+test a_trigger_carries_its_parents_sequence ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/live_equivalence.rs (target/debug/build/transaction-rules/2e00c8a081b71cf5/out/live_equivalence-2e00c8a081b71cf5)
+
+running 2 tests
+test live_equals_forecast_with_small_balances_rejections_and_fees ... ok
+test live_processing_equals_a_forecast_with_the_same_external_transactions ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.23s
+
+     Running tests/mortgage.rs (target/debug/build/transaction-rules/9aace2bccaa1f5b6/out/mortgage-9aace2bccaa1f5b6)
+
+running 12 tests
+test invalid_expression_fails_when_runtime_is_built ... ok
+test unregistered_method_is_rejected_when_runtime_is_built ... ok
+test unknown_names_in_lookups_are_errors_not_panics ... ok
+test redemption_schedule_has_360_monthly_dates ... ok
+test product_expression_can_call_a_registered_rate_method ... ok
+test forecast_matches_python_baseline ... ok
+test product_expression_can_call_a_registered_function ... ok
+test payment_matches_python_baseline ... ok
+test without_adjustment_the_last_payment_overpays ... ok
+test adjusted_last_payment_brings_the_balance_to_exactly_zero ... ok
+test payment_is_the_smallest_cent_that_fully_repays ... ok
+test solving_again_replaces_an_earlier_adjustment ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.53s
+
+     Running tests/names.rs (target/debug/build/transaction-rules/4b4889d4039783ae/out/names-4b4889d4039783ae)
+
+running 4 tests
+test rule_names_do_not_change_the_product_shape ... ok
+test product_json_without_names_does_not_load ... ok
+test duplicate_names_are_refused_per_kind ... ok
+test scheduled_and_triggered_transactions_carry_names ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/payment_study.rs (target/debug/build/transaction-rules/31c9f4059a95d61b/out/payment_study-31c9f4059a95d61b)
+
+running 1 test
+test the_payment_is_the_smallest_cent_that_repays_and_the_last_instalment_absorbs_the_rest ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.65s
+
+     Running tests/pending.rs (target/debug/build/transaction-rules/ea2de24bc3c62e60/out/pending-ea2de24bc3c62e60)
+
+running 13 tests
+test a_failing_formula_makes_pending_an_error_and_leaves_the_account_unchanged ... ok
+test roll_refuses_a_pending_day_end_with_a_changed_sequence ... ok
+test roll_refuses_a_pending_day_end_with_the_wrong_number_of_positions ... ok
+test roll_refuses_a_pending_day_end_from_another_product_version ... ok
+test roll_refuses_a_pending_day_end_whose_sequences_dont_add_up ... ok
+test roll_refuses_a_pending_day_end_for_another_day ... ok
+test pending_holds_the_open_days_day_end_without_untaken_postings ... ok
+test pending_leaves_the_account_unchanged ... ok
+test roll_refuses_a_stale_pending_day_end_and_leaves_the_account_unchanged ... ok
+test rolling_a_pending_day_end_equals_advancing ... ok
+test a_pending_day_end_survives_storage_as_json ... ok
+test a_month_ends_pending_day_end_holds_its_capitalisation_tax_and_fee ... ok
+test rolling_after_every_command_equals_advancing_across_month_ends ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests/plans.rs (target/debug/build/transaction-rules/edd00c01ec232424/out/plans-edd00c01ec232424)
+
+running 3 tests
+test account_rate_is_reserved_for_account_rate_tables ... ok
+test an_account_from_another_runtime_of_the_same_product_is_refused_by_live_calls ... ok
+test a_deserialised_live_account_is_refused_until_loaded ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/product_kinds.rs (target/debug/build/transaction-rules/31757e34c8bff95e/out/product_kinds-31757e34c8bff95e)
+
+running 7 tests
+test position_names_resolve_from_indexes ... ok
+test internal_types_trigger_only_internal_types ... ok
+test a_type_cannot_be_frozen_and_internal ... ok
+test validation_and_constraint_expressions_are_compiled_when_built ... ok
+test frozen_types_trigger_and_are_triggered_only_by_frozen_types ... ok
+test transactions_default_and_deserialise_without_the_new_fields ... ok
+test new_fields_round_trip_and_default_when_missing ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/python_port.rs (target/debug/build/transaction-rules/448a4c7e94f00d0d/out/python_port-448a4c7e94f00d0d)
+
+running 21 tests
+test test_configuration::test_get_max_when_empy ... ok
+test test_configuration::test_get_max_when_non_empy ... ok
+test test_rate_type::test_get_daily_fee ... ok
+test test_rate_type::test_get_fee_success ... ok
+test test_calendar::test_long_weekend ... ok
+test test_loan_given::test_mandatory_properties ... ok
+test test_loan_given::test_serialize_to_json ... ok
+test test_configuration::test_serialize ... ok
+test test_rate_type::test_get_rate ... ok
+test test_loan_given::test_serialize ... ok
+test test_schedule::test_daily_schedule_no_end_tests ... ok
+test test_schedule::test_daily_schedule_with_end_date ... ok
+test test_schedule::test_monthly_repeats_schedule ... ok
+test test_schedule::test_monthly_schedule ... ok
+test test_runtime::test_eval ... ok
+test test_runtime::test_property_valuation ... ok
+test test_runtime::test_create_account ... ok
+test test_runtime::test_valuation ... ok
+test test_runtime::test_valuation_difference ... ok
+test test_loan_given::test_forecast ... ok
+test test_loan_given::test_installments ... ok
+
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.24s
+
+     Running tests/reopen.rs (target/debug/build/transaction-rules/2ef9a0b6ef400d3b/out/reopen-2ef9a0b6ef400d3b)
+
+running 5 tests
+test an_account_cannot_be_used_with_another_products_runtime ... ok
+test a_loaded_account_must_be_reopened_before_it_is_forecast_or_solved ... ok
+test an_account_cannot_be_reopened_after_its_product_changed_shape ... ok
+test reopening_an_open_account_is_harmless ... ok
+test a_reopened_account_keeps_its_solved_payment_and_forecasts_identically ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.29s
+
+     Running tests/review_fixes.rs (target/debug/build/transaction-rules/168b9fcfeec52e91/out/review_fixes-168b9fcfeec52e91)
+
+running 5 tests
+test m3_a_frozen_type_on_two_scheduled_entries_is_refused ... ok
+test m1_external_postings_of_internal_types_are_errors ... ok
+test m4_an_account_restored_with_serde_is_refused_not_a_panic ... ok
+test m4_load_state_refuses_a_product_with_an_instalment ... ok
+test m2_back_dating_across_a_month_end_keeps_the_ledger_reconciled ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/safety.rs (target/debug/build/transaction-rules/14a89fd29badbee7/out/safety-14a89fd29badbee7)
+
+running 2 tests
+test an_external_transaction_before_the_start_date_is_an_error ... ok
+test position_overflow_is_an_error_not_a_panic ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/scenarios.rs (target/debug/build/transaction-rules/d28c41925861925d/out/scenarios-d28c41925861925d)
+
+running 12 tests
+test a_trigger_cycle_is_rejected_when_the_runtime_is_built ... ok
+test a_schedule_that_does_not_move_forward_is_rejected_at_open ... ok
+test open_checks_its_parameters ... ok
+test a_rate_change_applies_from_its_date ... ok
+test errors_in_scheduled_amounts_name_the_transaction_and_date ... ok
+test an_external_transaction_of_an_unknown_type_is_an_error ... ok
+test a_per_account_object_can_be_replaced ... ok
+test a_transaction_type_can_trigger_several_others ... ok
+test forecasting_again_starts_over ... ok
+test every_posting_is_rounded_as_its_transaction_type_says ... ok
+test triggers_chain_and_are_marked_as_system_generated ... ok
+test a_product_loads_from_its_json_description ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.62s
+
+     Running tests/schedule_on_demand.rs (target/debug/build/transaction-rules/5a40f72e65fb804a/out/schedule_on_demand-5a40f72e65fb804a)
+
+running 4 tests
+test month_end_is_due_on_the_last_day_of_every_month_from_the_first_month_end ... ok
+test zero_interval_schedules_are_due_only_on_their_first_date ... ok
+test a_month_end_schedule_drives_a_forecast ... ok
+test is_due_on_agrees_with_get_all_dates ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/state.rs (target/debug/build/transaction-rules/cacee513576bb54f/out/state-cacee513576bb54f)
+
+running 6 tests
+test the_shape_hash_is_stable ... ok
+test a_saved_state_round_trips_through_json_and_carries_on_identically ... ok
+test loading_rejects_mismatched_non_empty_dated_dates_slots ... ok
+test the_shape_hash_changes_with_names_order_and_kinds ... ok
+test loading_checks_product_version_and_shape ... ok
+test saving_needs_a_live_account_with_nothing_untaken ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests examples/bench_live.rs (target/debug/build/transaction-rules/36d8c82b597a2f9c/out/bench_live-36d8c82b597a2f9c)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests examples/bench_mortgage.rs (target/debug/build/transaction-rules/c67440d67261dbc6/out/bench_mortgage-c67440d67261dbc6)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests examples/cent_check_study.rs (target/debug/build/transaction-rules/7d3b48f1638a3f94/out/cent_check_study-7d3b48f1638a3f94)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests examples/dump_deposit.rs (target/debug/build/transaction-rules/d0ca320aad6ed571/out/dump_deposit-d0ca320aad6ed571)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

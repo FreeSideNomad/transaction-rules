@@ -1,0 +1,7 @@
+    Finished `release` profile [optimized] target(s) in 0.02s
+     Running `target/release/examples/bench_schedule`
+| get_all_dates to 2054, monthly, 2 excluded | 7.72 µs |
+| get_all_dates to 2054, monthly, 240 repeats | 5.18 µs |
+| get_all_dates to 2054, monthly, next working day | 22.73 µs |
+| get_all_dates to 2054, monthly, closest working day | 25.13 µs |
+| get_all_dates to 2054, daily | 90.47 µs |

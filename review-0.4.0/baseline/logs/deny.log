@@ -1,0 +1,4 @@
+$ cargo deny --locked check
+advisories ok, bans ok, licenses ok, sources ok
+
+Exit 0 after 0.66s

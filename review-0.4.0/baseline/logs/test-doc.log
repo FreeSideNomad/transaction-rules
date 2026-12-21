@@ -1,0 +1,48 @@
+$ cargo test --locked --doc
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.04s
+   Doc-tests transaction_rules
+
+running 37 tests
+test src/../GUIDE.md - guide (line 1229) ... ok
+test src/../GUIDE.md - guide (line 1019) ... ok
+test src/../GUIDE.md - guide (line 1080) ... ok
+test src/../GUIDE.md - guide (line 1190) ... ok
+test src/../GUIDE.md - guide (line 176) ... ok
+test src/../GUIDE.md - guide (line 251) ... ok
+test src/../GUIDE.md - guide (line 886) ... ok
+test src/../GUIDE.md - guide (line 749) ... ok
+test src/../GUIDE.md - guide (line 706) ... ok
+test src/../PRODUCTS.md - products (line 1183) ... ok
+test src/../PRODUCTS.md - products (line 1286) ... ok
+test src/../PRODUCTS.md - products (line 1461) ... ok
+test src/../PRODUCTS.md - products (line 1596) ... ok
+test src/../GUIDE.md - guide (line 496) ... ok
+test src/../PRODUCTS.md - products (line 1704) ... ok
+test src/../PRODUCTS.md - products (line 178) ... ok
+test src/../PRODUCTS.md - products (line 1914) ... ok
+test src/../GUIDE.md - guide (line 83) ... ok
+test src/../PRODUCTS.md - products (line 1801) ... ok
+test src/../PRODUCTS.md - products (line 2049) ... ok
+test src/../PRODUCTS.md - products (line 267) ... ok
+test src/../GUIDE.md - guide (line 373) ... ok
+test src/../PRODUCTS.md - products (line 373) ... ok
+test src/../PRODUCTS.md - products (line 59) ... ok
+test src/../PRODUCTS.md - products (line 727) ... ok
+test src/../PRODUCTS.md - products (line 786) ... ok
+test src/../PRODUCTS.md - products (line 882) ... ok
+test src/../PRODUCTS.md - products (line 977) ... ok
+test src/../PRODUCTS.md - products (line 1089) ... ok
+test src/../PRODUCTS.md - products (line 618) ... ok
+test src/../GUIDE.md - guide (line 561) ... ok
+test src/../GUIDE.md - guide (line 619) ... ok
+test src/lib.rs - (line 16) ... ok
+test src/../GUIDE.md - guide (line 829) ... ok
+test src/../PRODUCTS.md - products (line 480) ... ok
+test src/../PRODUCTS.md - products (line 549) ... ok
+test src/../GUIDE.md - guide (line 1147) ... ok
+
+test result: ok. 37 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.80s
+
+all doctests ran in 1.78s; merged doctests compilation took 0.75s
+
+Exit 0 after 2.11s

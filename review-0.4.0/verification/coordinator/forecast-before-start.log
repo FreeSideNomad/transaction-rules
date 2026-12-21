@@ -1,0 +1,22 @@
+   Compiling transaction-rules v0.4.0 (/private/tmp/transaction-rules-review.q2Hz1y/release)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.30s
+     Running tests/review_forecast_before_start.rs (/tmp/transaction-rules-review.q2Hz1y/baseline/target/debug/build/transaction-rules/0aaa4d4f0d72aab2/out/review_forecast_before_start-0aaa4d4f0d72aab2)
+
+running 1 test
+target=2027-01-01 opening=2027-01-02 result=Ok(()) transactions=[Transaction { value_date: 2027-01-02, transaction_type: 0, amount: 5, system_generated: true, sequence: 0, parent: None, adjustment: false, positions_after: [] }] balance=Ok(-5)
+
+thread 'target_before_product_opening_must_not_post_a_future_fee' (14147738) panicked at tests/review_forecast_before_start.rs:27:13:
+assertion failed: acc.transactions().iter().all(|posting| posting.value_date <= target)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test target_before_product_opening_must_not_post_a_future_fee ... FAILED
+
+failures:
+
+failures:
+    target_before_product_opening_must_not_post_a_future_fee
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `--test review_forecast_before_start`
+
+Exit 101

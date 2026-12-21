@@ -1,0 +1,34 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.02s
+     Running tests/financial_products.rs (target/debug/build/transaction-rules/303581e7f4bda63d/out/financial_products-303581e7f4bda63d)
+
+running 27 tests
+test product_04_bonus_goal_saver_conditional_bonus ... ok
+test product_03_term_deposit_cd_penalty_and_rollover ... ok
+test product_02_tiered_high_yield_savings_with_wht ... ok
+test product_01_everyday_checking_account ... ok
+test product_13_overdraft_facility_constraint_and_tiered_fee ... ok
+test product_14_tsys_5_stage_payment_waterfall ... ok
+test product_14_tsys_credit_limit_property_increase_and_save_load ... ok
+test product_14_tsys_cash_advance_immediate_accrual_and_fee ... ok
+test product_14_tsys_delinquency_late_fee_and_hardship_waiver ... ok
+test product_14_tsys_paid_in_full_grace_period ... ok
+test product_14_tsys_revolving_cycle_loses_grace ... ok
+test product_14_tsys_zero_pct_bt_promo_auto_expiry ... ok
+test product_15_corporate_rcf_with_undrawn_commitment ... ok
+test product_16_trade_finance_invoice_factoring ... ok
+test product_17_escrow_trust_holiday_calendar ... ok
+test product_18_fixed_coupon_treasury_bond ... ok
+test product_20_treasury_target_balance_sweeping ... ok
+test product_19_brokerage_margin_account ... ok
+test scheduled_op_set_zero_executes_on_forecast_account ... ok
+test product_11_deferred_interest_promo_financing ... ok
+test product_10_auto_equipment_lease_with_residual ... ok
+test product_09_personal_instalment_loan_with_origination_and_holiday ... ok
+test product_08_commercial_balloon_mortgage ... ok
+test product_12_student_loan_grace_and_capitalisation ... ok
+test product_07_io_then_amortising_mortgage ... ok
+test product_05_30yr_fixed_rate_mortgage ... ok
+test product_06_adjustable_rate_tracker_mortgage ... ok
+
+test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.25s
+

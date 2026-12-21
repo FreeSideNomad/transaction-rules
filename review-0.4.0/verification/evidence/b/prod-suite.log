@@ -1,0 +1,83 @@
+   Compiling libc v0.2.191
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+   Compiling serde_core v1.0.230
+   Compiling cfg-if v1.0.5
+   Compiling getrandom v0.3.4
+   Compiling autocfg v1.5.1
+   Compiling syn v3.0.10
+   Compiling num-traits v0.2.19
+   Compiling serde v1.0.230
+   Compiling rustix v1.1.6
+   Compiling getrandom v0.4.4
+   Compiling zerocopy v0.8.66
+   Compiling serde_derive v1.0.230
+   Compiling rand_core v0.9.5
+   Compiling errno v0.3.15
+   Compiling rust_decimal v1.43.0
+   Compiling jiff-core v1.1.1
+   Compiling bitflags v2.13.2
+   Compiling jiff v1.1.1
+   Compiling arrayvec v0.7.9
+   Compiling once_cell v1.21.4
+   Compiling zmij v1.0.23
+   Compiling fastrand v2.5.0
+   Compiling tempfile v3.27.0
+   Compiling wait-timeout v0.2.1
+   Compiling serde_json v1.0.157
+   Compiling ppv-lite86 v0.2.21
+   Compiling quick-error v1.2.3
+   Compiling fnv v1.0.7
+   Compiling bit-vec v0.8.0
+   Compiling smallvec v1.16.6
+   Compiling rand_chacha v0.9.0
+   Compiling bit-set v0.8.0
+   Compiling safe-expr v0.2.0
+   Compiling rusty-fork v0.3.1
+   Compiling business-calendar v0.2.0
+   Compiling rand_xorshift v0.4.0
+   Compiling rand v0.9.5
+   Compiling syn v2.0.119
+   Compiling unarray v0.1.4
+   Compiling regex-syntax v0.8.12
+   Compiling memchr v2.8.4
+   Compiling itoa v1.0.19
+   Compiling proptest v1.11.0
+   Compiling transaction-rules v0.4.0 (/private/tmp/claude-501/s/604461590666/scratchpad/verify-B)
+   Compiling rust_decimal_macros v1.40.0
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 12.39s
+     Running tests/financial_products.rs (/private/tmp/claude-501/s/604461590666/scratchpad/target-B/debug/build/transaction-rules/303581e7f4bda63d/out/financial_products-303581e7f4bda63d)
+
+running 27 tests
+test product_04_bonus_goal_saver_conditional_bonus ... ok
+test product_01_everyday_checking_account ... ok
+test product_03_term_deposit_cd_penalty_and_rollover ... ok
+test product_02_tiered_high_yield_savings_with_wht ... ok
+test product_13_overdraft_facility_constraint_and_tiered_fee ... ok
+test product_14_tsys_cash_advance_immediate_accrual_and_fee ... ok
+test product_14_tsys_5_stage_payment_waterfall ... ok
+test product_14_tsys_credit_limit_property_increase_and_save_load ... ok
+test product_14_tsys_delinquency_late_fee_and_hardship_waiver ... ok
+test product_14_tsys_paid_in_full_grace_period ... ok
+test product_14_tsys_revolving_cycle_loses_grace ... ok
+test product_14_tsys_zero_pct_bt_promo_auto_expiry ... ok
+test product_15_corporate_rcf_with_undrawn_commitment ... ok
+test product_16_trade_finance_invoice_factoring ... ok
+test product_17_escrow_trust_holiday_calendar ... ok
+test product_18_fixed_coupon_treasury_bond ... ok
+test product_20_treasury_target_balance_sweeping ... ok
+test product_19_brokerage_margin_account ... ok
+test scheduled_op_set_zero_executes_on_forecast_account ... ok
+test product_11_deferred_interest_promo_financing ... ok
+test product_10_auto_equipment_lease_with_residual ... ok
+test product_09_personal_instalment_loan_with_origination_and_holiday ... ok
+test product_08_commercial_balloon_mortgage ... ok
+test product_12_student_loan_grace_and_capitalisation ... ok
+test product_07_io_then_amortising_mortgage ... ok
+test product_05_30yr_fixed_rate_mortgage ... ok
+test product_06_adjustable_rate_tracker_mortgage ... ok
+
+test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.65s
+
+exit=0

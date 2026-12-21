@@ -1,0 +1,14 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.02s
+     Running tests/review_operational_state.rs (/private/tmp/claude-501/s/604461590666/scratchpad/target-A/debug/build/transaction-rules/b6c2b101ed41fed7/out/review_operational_state-b6c2b101ed41fed7)
+
+running 3 tests
+with explicit compatibility v1 -> v2, balance= 0, reserve= 100; v1 had balance=100 reserve=0
+test declared_compatibility_reinterprets_position_slots_after_reorder ... ok
+load accepted missing snapshot; replay refused unchanged: no snapshot for 2027-01-01
+test missing_snapshot_is_detected_only_when_replay_needs_it ... ok
+restored through month end, 4 correction postings, final positions [12101.25, 0.0180821919, 1.56, 0.31, 0, 0, 0]
+test checkpoint_recovers_pending_and_subsequent_back_valuation ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+exit 0

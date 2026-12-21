@@ -1,0 +1,10 @@
+   Compiling transaction-rules v0.2.0 (/private/tmp/tr-audit.g0vPJshx/v02)
+    Finished `release` profile [optimized] target(s) in 0.38s
+     Running tests/make_legacy.rs (target/release/build/transaction-rules/d3bf42ffa04ea732/out/make_legacy-d3bf42ffa04ea732)
+
+running 2 tests
+test save_supplied ... ok
+test save_legacy_fixture ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

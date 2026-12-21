@@ -1,0 +1,161 @@
+example,run,measurement,value,unit
+mortgage,1,solve process median,15.07,ms
+mortgage,1,solve process min,14.88,ms
+mortgage,1,forecast process median,1.21,ms
+mortgage,1,accrual expression mean,58,ns
+mortgage,1,prepare once,0.60,ms
+mortgage,1,payment,2761.69,amount
+mortgage,1,forecasts,15,count
+mortgage,2,solve process median,15.28,ms
+mortgage,2,solve process min,15.06,ms
+mortgage,2,forecast process median,1.25,ms
+mortgage,2,accrual expression mean,58,ns
+mortgage,2,prepare once,0.24,ms
+mortgage,2,payment,2761.69,amount
+mortgage,2,forecasts,15,count
+mortgage,3,solve process median,15.26,ms
+mortgage,3,solve process min,15.09,ms
+mortgage,3,forecast process median,1.25,ms
+mortgage,3,accrual expression mean,59,ns
+mortgage,3,prepare once,0.49,ms
+mortgage,3,payment,2761.69,amount
+mortgage,3,forecasts,15,count
+mortgage,4,solve process median,15.54,ms
+mortgage,4,solve process min,15.16,ms
+mortgage,4,forecast process median,1.22,ms
+mortgage,4,accrual expression mean,59,ns
+mortgage,4,prepare once,0.59,ms
+mortgage,4,payment,2761.69,amount
+mortgage,4,forecasts,15,count
+mortgage,5,solve process median,15.27,ms
+mortgage,5,solve process min,15.08,ms
+mortgage,5,forecast process median,1.23,ms
+mortgage,5,accrual expression mean,57,ns
+mortgage,5,prepare once,0.49,ms
+mortgage,5,payment,2761.69,amount
+mortgage,5,forecasts,15,count
+schedule,1,"get_all_dates to 2054, monthly, 2 excluded",8.30,µs
+schedule,1,"get_all_dates to 2054, monthly, 240 repeats",4.89,µs
+schedule,1,"get_all_dates to 2054, monthly, next working day",22.74,µs
+schedule,1,"get_all_dates to 2054, monthly, closest working day",25.10,µs
+schedule,1,"get_all_dates to 2054, daily",88.50,µs
+schedule,2,"get_all_dates to 2054, monthly, 2 excluded",6.89,µs
+schedule,2,"get_all_dates to 2054, monthly, 240 repeats",5.14,µs
+schedule,2,"get_all_dates to 2054, monthly, next working day",22.51,µs
+schedule,2,"get_all_dates to 2054, monthly, closest working day",24.96,µs
+schedule,2,"get_all_dates to 2054, daily",85.39,µs
+schedule,3,"get_all_dates to 2054, monthly, 2 excluded",7.86,µs
+schedule,3,"get_all_dates to 2054, monthly, 240 repeats",5.15,µs
+schedule,3,"get_all_dates to 2054, monthly, next working day",22.26,µs
+schedule,3,"get_all_dates to 2054, monthly, closest working day",24.87,µs
+schedule,3,"get_all_dates to 2054, daily",78.09,µs
+schedule,4,"get_all_dates to 2054, monthly, 2 excluded",7.72,µs
+schedule,4,"get_all_dates to 2054, monthly, 240 repeats",5.18,µs
+schedule,4,"get_all_dates to 2054, monthly, next working day",22.73,µs
+schedule,4,"get_all_dates to 2054, monthly, closest working day",25.13,µs
+schedule,4,"get_all_dates to 2054, daily",90.47,µs
+schedule,5,"get_all_dates to 2054, monthly, 2 excluded",8.07,µs
+schedule,5,"get_all_dates to 2054, monthly, 240 repeats",5.25,µs
+schedule,5,"get_all_dates to 2054, monthly, next working day",22.62,µs
+schedule,5,"get_all_dates to 2054, monthly, closest working day",25.45,µs
+schedule,5,"get_all_dates to 2054, daily",106.55,µs
+live,1,load_state + post + take_postings + save_state,0.627,µs
+live,1,advance by one ordinary day,0.546,µs
+live,1,advance over a month-end,1.095,µs
+live,1,"post_back_valued, 10 days back, 100 postings a day",115.193,µs
+live,1,"load_state, 0 rules",0.295,µs
+live,1,"load_state, 3 rules",5.163,µs
+live,1,"load_state, 5 rules",6.431,µs
+live,1,"load_state, 0 rules, 5 properties + 2 dates",0.415,µs
+live,1,"cache miss: load_state, 3 rules, one new expression text, less a warm load",1.388,µs
+live,1,"pending, 0 rules",0.433,µs
+live,1,"pending, 3 rules",0.451,µs
+live,1,"pending, 5 rules",0.461,µs
+live,1,"day-end (advance one day), 0 rules, 10,000 consecutive",0.574,µs
+live,1,"day-end (advance one day), 3 rules, 10,000 consecutive",0.586,µs
+live,1,"day-end (advance one day), 5 rules, 10,000 consecutive",0.591,µs
+live,1,"accountRate.<name> call, over an accountType.<name> call (median of 9 × 10,000 day-ends)",-5.6,ns
+live,1,"terms_hash, 0 rules",0.109,µs
+live,1,"terms_hash, 3 rules",0.349,µs
+live,1,"terms_hash, 5 rules",0.577,µs
+live,1,"100k accounts, 10 % with 3 rules: load + day-end + hash over 0-rule accounts (derived)",0.051,s
+live,2,load_state + post + take_postings + save_state,0.648,µs
+live,2,advance by one ordinary day,0.542,µs
+live,2,advance over a month-end,1.117,µs
+live,2,"post_back_valued, 10 days back, 100 postings a day",116.030,µs
+live,2,"load_state, 0 rules",0.299,µs
+live,2,"load_state, 3 rules",5.315,µs
+live,2,"load_state, 5 rules",6.512,µs
+live,2,"load_state, 0 rules, 5 properties + 2 dates",0.426,µs
+live,2,"cache miss: load_state, 3 rules, one new expression text, less a warm load",1.600,µs
+live,2,"pending, 0 rules",0.449,µs
+live,2,"pending, 3 rules",0.451,µs
+live,2,"pending, 5 rules",0.455,µs
+live,2,"day-end (advance one day), 0 rules, 10,000 consecutive",0.589,µs
+live,2,"day-end (advance one day), 3 rules, 10,000 consecutive",0.604,µs
+live,2,"day-end (advance one day), 5 rules, 10,000 consecutive",0.602,µs
+live,2,"accountRate.<name> call, over an accountType.<name> call (median of 9 × 10,000 day-ends)",4.9,ns
+live,2,"terms_hash, 0 rules",0.108,µs
+live,2,"terms_hash, 3 rules",0.350,µs
+live,2,"terms_hash, 5 rules",0.577,µs
+live,2,"100k accounts, 10 % with 3 rules: load + day-end + hash over 0-rule accounts (derived)",0.053,s
+live,3,load_state + post + take_postings + save_state,0.644,µs
+live,3,advance by one ordinary day,0.526,µs
+live,3,advance over a month-end,1.092,µs
+live,3,"post_back_valued, 10 days back, 100 postings a day",114.925,µs
+live,3,"load_state, 0 rules",0.303,µs
+live,3,"load_state, 3 rules",5.211,µs
+live,3,"load_state, 5 rules",6.449,µs
+live,3,"load_state, 0 rules, 5 properties + 2 dates",0.417,µs
+live,3,"cache miss: load_state, 3 rules, one new expression text, less a warm load",1.417,µs
+live,3,"pending, 0 rules",0.446,µs
+live,3,"pending, 3 rules",0.451,µs
+live,3,"pending, 5 rules",0.461,µs
+live,3,"day-end (advance one day), 0 rules, 10,000 consecutive",0.574,µs
+live,3,"day-end (advance one day), 3 rules, 10,000 consecutive",0.590,µs
+live,3,"day-end (advance one day), 5 rules, 10,000 consecutive",0.593,µs
+live,3,"accountRate.<name> call, over an accountType.<name> call (median of 9 × 10,000 day-ends)",2.6,ns
+live,3,"terms_hash, 0 rules",0.113,µs
+live,3,"terms_hash, 3 rules",0.348,µs
+live,3,"terms_hash, 5 rules",0.574,µs
+live,3,"100k accounts, 10 % with 3 rules: load + day-end + hash over 0-rule accounts (derived)",0.051,s
+live,4,load_state + post + take_postings + save_state,0.649,µs
+live,4,advance by one ordinary day,0.524,µs
+live,4,advance over a month-end,1.069,µs
+live,4,"post_back_valued, 10 days back, 100 postings a day",114.796,µs
+live,4,"load_state, 0 rules",0.290,µs
+live,4,"load_state, 3 rules",5.143,µs
+live,4,"load_state, 5 rules",6.397,µs
+live,4,"load_state, 0 rules, 5 properties + 2 dates",0.422,µs
+live,4,"cache miss: load_state, 3 rules, one new expression text, less a warm load",1.645,µs
+live,4,"pending, 0 rules",0.433,µs
+live,4,"pending, 3 rules",0.442,µs
+live,4,"pending, 5 rules",0.448,µs
+live,4,"day-end (advance one day), 0 rules, 10,000 consecutive",0.561,µs
+live,4,"day-end (advance one day), 3 rules, 10,000 consecutive",0.581,µs
+live,4,"day-end (advance one day), 5 rules, 10,000 consecutive",0.575,µs
+live,4,"accountRate.<name> call, over an accountType.<name> call (median of 9 × 10,000 day-ends)",1.7,ns
+live,4,"terms_hash, 0 rules",0.110,µs
+live,4,"terms_hash, 3 rules",0.349,µs
+live,4,"terms_hash, 5 rules",0.581,µs
+live,4,"100k accounts, 10 % with 3 rules: load + day-end + hash over 0-rule accounts (derived)",0.051,s
+live,5,load_state + post + take_postings + save_state,0.649,µs
+live,5,advance by one ordinary day,0.537,µs
+live,5,advance over a month-end,1.086,µs
+live,5,"post_back_valued, 10 days back, 100 postings a day",115.483,µs
+live,5,"load_state, 0 rules",0.301,µs
+live,5,"load_state, 3 rules",5.211,µs
+live,5,"load_state, 5 rules",6.423,µs
+live,5,"load_state, 0 rules, 5 properties + 2 dates",0.413,µs
+live,5,"cache miss: load_state, 3 rules, one new expression text, less a warm load",1.409,µs
+live,5,"pending, 0 rules",0.440,µs
+live,5,"pending, 3 rules",0.442,µs
+live,5,"pending, 5 rules",0.446,µs
+live,5,"day-end (advance one day), 0 rules, 10,000 consecutive",0.571,µs
+live,5,"day-end (advance one day), 3 rules, 10,000 consecutive",0.583,µs
+live,5,"day-end (advance one day), 5 rules, 10,000 consecutive",0.583,µs
+live,5,"accountRate.<name> call, over an accountType.<name> call (median of 9 × 10,000 day-ends)",2.5,ns
+live,5,"terms_hash, 0 rules",0.116,µs
+live,5,"terms_hash, 3 rules",0.349,µs
+live,5,"terms_hash, 5 rules",0.577,µs
+live,5,"100k accounts, 10 % with 3 rules: load + day-end + hash over 0-rule accounts (derived)",0.051,s

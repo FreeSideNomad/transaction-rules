@@ -1,0 +1,21 @@
+$ cargo +1.85 check --locked
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling serde_core v1.0.230
+   Compiling autocfg v1.5.1
+   Compiling serde v1.0.230
+   Compiling syn v3.0.10
+   Compiling num-traits v0.2.19
+   Compiling rust_decimal v1.43.0
+    Checking jiff-core v1.1.1
+    Checking jiff v1.1.1
+    Checking arrayvec v0.7.9
+    Checking smallvec v1.16.6
+   Compiling serde_derive v1.0.230
+    Checking business-calendar v0.2.0
+    Checking safe-expr v0.2.0
+    Checking transaction-rules v0.4.0 (/private/tmp/transaction-rules-review.q2Hz1y/baseline)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 4.91s
+
+Exit 0 after 5.12s

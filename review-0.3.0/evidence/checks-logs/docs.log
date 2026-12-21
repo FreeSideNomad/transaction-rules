@@ -1,0 +1,9 @@
+   Compiling quote v1.0.47
+   Compiling syn v3.0.10
+   Compiling serde_derive v1.0.230
+    Checking serde v1.0.230
+    Checking rust_decimal v1.43.0
+    Checking safe-expr v0.1.0
+ Documenting transaction-rules v0.3.0 (/private/tmp/tr-audit.g0vPJshx/checks)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 5.60s
+   Generated /private/tmp/tr-audit.g0vPJshx/checks/target/doc/transaction_rules/index.html

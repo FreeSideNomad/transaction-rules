@@ -1,0 +1,31 @@
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling serde_core v1.0.230
+   Compiling autocfg v1.5.1
+   Compiling num-traits v0.2.19
+   Compiling syn v3.0.10
+   Compiling serde v1.0.230
+   Compiling serde_derive v1.0.230
+   Compiling rust_decimal v1.43.0
+   Compiling arrayvec v0.7.9
+   Compiling jiff-core v1.1.0
+   Compiling zmij v1.0.23
+   Compiling jiff v1.1.0
+   Compiling serde_json v1.0.154
+   Compiling smallvec v1.16.6
+   Compiling safe-expr v0.1.0
+   Compiling syn v2.0.119
+   Compiling memchr v2.8.3
+   Compiling itoa v1.0.19
+   Compiling rust_decimal_macros v1.40.0
+   Compiling transaction-rules v0.2.0 (/private/tmp/tr-audit.g0vPJshx/v02)
+    Finished `release` profile [optimized] target(s) in 26.66s
+     Running tests/differential.rs (target/release/build/transaction-rules/adf58d9293eafc8d/out/differential-adf58d9293eafc8d)
+
+running 1 test
+1024 x 45 days, 44731 posted, 1349 rejected, 11179 backdated attempts
+test savings_replay ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.29s
+

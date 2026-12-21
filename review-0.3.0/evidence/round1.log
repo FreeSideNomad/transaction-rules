@@ -1,0 +1,55 @@
+   Compiling transaction-rules v0.3.0 (/private/tmp/tr-audit.g0vPJshx/lead)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.01s
+     Running tests/finance_review.rs (target/debug/build/transaction-rules/8051b11bf410d520/out/finance_review-8051b11bf410d520)
+
+running 5 tests
+
+thread 'only_maturity_end_of_day_slot_can_pay_off_the_remaining_balance' (13567435) panicked at tests/finance_review.rs:252:10:
+called `Result::unwrap()` on an `Err` value: UnsolvablePayment("the position has the same sign at both ends of the search range")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'end_of_day_final_adjustment_must_change_the_projected_balance' (13567433) panicked at tests/finance_review.rs:269:5:
+assertion `left == right` failed
+  left: (50.01, 49.96, -0.01, -49.97)
+ right: (33.34, 33.33, 0, 0)
+test only_maturity_end_of_day_slot_can_pay_off_the_remaining_balance ... FAILED
+test end_of_day_final_adjustment_must_change_the_projected_balance ... FAILED
+test start_of_day_amortization_matches_integer_cent_reference ... ok
+test resolve_preserves_caller_fixed_payment ... ok
+
+thread 'end_of_day_maturity_payment_replays_as_overpayment_through_the_next_day' (13567434) panicked at tests/finance_review.rs:233:5:
+assertion `left == right` failed
+  left: (100.00, 100.00, 0.00, -100.00)
+ right: (50, 50, 50, 0)
+test end_of_day_maturity_payment_replays_as_overpayment_through_the_next_day ... FAILED
+
+failures:
+
+failures:
+    end_of_day_final_adjustment_must_change_the_projected_balance
+    end_of_day_maturity_payment_replays_as_overpayment_through_the_next_day
+    only_maturity_end_of_day_slot_can_pay_off_the_remaining_balance
+
+test result: FAILED. 2 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+error: test failed, to rerun pass `--test finance_review`
+     Running tests/lead_review.rs (target/debug/build/transaction-rules/a5ba5380daadab7f/out/lead_review-a5ba5380daadab7f)
+
+running 5 tests
+different due dates, roll = [10], direct = [0]
+test other_runtime_can_drain_postings ... ok
+test plain_date_pending ... ok
+
+thread 'same_day_value_difference_overflow' (13569139) panicked at /Users/igormusic/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rust_decimal-1.43.0/src/arithmetic_impls.rs:259:18:
+Subtraction overflowed
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+roll after draining = [110], fresh pending/advance = [100]
+test drain_after_pending ... ok
+test same_day_value_difference_overflow ... ok
+live before [balance 100, fees 0], directly reopened [balance 0, fees 100]
+test reordered_positions_have_the_wrong_meaning_after_reopen ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: 1 target failed:
+    `--test finance_review`

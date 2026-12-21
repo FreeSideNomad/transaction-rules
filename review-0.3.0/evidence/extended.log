@@ -1,0 +1,51 @@
+   Compiling transaction-rules v0.3.0 (/private/tmp/tr-audit.g0vPJshx/lead)
+    Finished `release` profile [optimized] target(s) in 0.35s
+     Running tests/finance_review.rs (target/release/build/transaction-rules/0ab33a015401f24d/out/finance_review-0ab33a015401f24d)
+
+running 7 tests
+
+thread 'end_of_day_final_adjustment_must_change_the_projected_balance' (13637296) panicked at tests/finance_review.rs:269:5:
+assertion `left == right` failed
+  left: (50.01, 49.96, -0.01, -49.97)
+ right: (33.34, 33.33, 0, 0)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'only_maturity_end_of_day_slot_can_pay_off_the_remaining_balance' (13637300) panicked at tests/finance_review.rs:252:10:
+called `Result::unwrap()` on an `Err` value: UnsolvablePayment("the position has the same sign at both ends of the search range")
+matched: Solved { payment: 50.01, last_payment: 50.00, balance: 0.01, rounded: 50.01, forecasts: 11 }, slots [(2027-01-02, 50.00)]
+
+thread 'matching_credit_cannot_hide_a_residual' (13637299) panicked at tests/finance_review.rs:305:13:
+assertion `left == right` failed: matched cents cannot settle an odd cent, solver should refuse
+  left: 0.01
+ right: 0
+
+thread 'end_of_day_maturity_payment_replays_as_overpayment_through_the_next_day' (13637297) panicked at tests/finance_review.rs:233:5:
+assertion `left == right` failed
+  left: (100.00, 100.00, 0.00, -100.00)
+ right: (50, 50, 50, 0)
+test end_of_day_final_adjustment_must_change_the_projected_balance ... FAILED
+test only_maturity_end_of_day_slot_can_pay_off_the_remaining_balance ... FAILED
+test start_of_day_amortization_matches_integer_cent_reference ... ok
+test matching_credit_cannot_hide_a_residual ... FAILED
+test end_of_day_maturity_payment_replays_as_overpayment_through_the_next_day ... FAILED
+test resolve_preserves_caller_fixed_payment ... ok
+solved Solved { payment: 40.01, last_payment: 40.00, balance: 0.00, rounded: 40.01, forecasts: 7 } slots [(2027-01-02, 40.01), (2027-01-03, 40.00), (2027-01-04, 20)]
+
+thread 'final_slot_fixed_is_distinct_from_last_adjustable_payment' (13637298) panicked at tests/finance_review.rs:288:5:
+assertion `left == right` failed
+  left: 40.00
+ right: 20
+test final_slot_fixed_is_distinct_from_last_adjustable_payment ... FAILED
+
+failures:
+
+failures:
+    end_of_day_final_adjustment_must_change_the_projected_balance
+    end_of_day_maturity_payment_replays_as_overpayment_through_the_next_day
+    final_slot_fixed_is_distinct_from_last_adjustable_payment
+    matching_credit_cannot_hide_a_residual
+    only_maturity_end_of_day_slot_can_pay_off_the_remaining_balance
+
+test result: FAILED. 2 passed; 5 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `--test finance_review`

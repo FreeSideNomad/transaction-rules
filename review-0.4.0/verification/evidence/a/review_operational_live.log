@@ -1,0 +1,26 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.02s
+     Running tests/review_operational_live.rs (/private/tmp/claude-501/s/604461590666/scratchpad/target-A/debug/build/transaction-rules/e83c929c350e9c46/out/review_operational_live-e83c929c350e9c46)
+
+running 3 tests
+identical inputs add 20, sequence 0 and 1; stale roll rejected, fresh roll open 2027-01-31
+test identical_external_commands_are_two_postings_and_invalidate_pending ... ok
+complete history [7, 5], principal before -12, after -24, returned [(2027-01-02, 1, 1, false)]
+
+thread 'frozen_replay_preserves_one_posting_per_original_across_phases' (14272281) panicked at tests/review_operational_live.rs:180:5:
+assertion `left == right` failed: an independent posting must not apply closed amounts twice
+  left: -24
+ right: -12
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test frozen_replay_preserves_one_posting_per_original_across_phases ... FAILED
+month-end positions: [11701.83, 0.5054153424, 1.04, 0.21, 0, 0, 0]; prefix 3, tail 5
+test live_forecast_projection_align_across_month_end ... ok
+
+failures:
+
+failures:
+    frozen_replay_preserves_one_posting_per_original_across_phases
+
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+error: test failed, to rerun pass `--test review_operational_live`
+exit 101

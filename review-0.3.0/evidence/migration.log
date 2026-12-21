@@ -1,0 +1,32 @@
+   Compiling transaction-rules v0.3.0 (/private/tmp/tr-audit.g0vPJshx/lead)
+    Finished `release` profile [optimized] target(s) in 1.03s
+     Running tests/migrate_review.rs (target/release/build/transaction-rules/a2456dbce8bfb83c/out/migrate_review-a2456dbce8bfb83c)
+
+running 2 tests
+bonus dates [2027-01-01, 2027-01-03]
+bonus dates [2027-01-01, 2027-01-02, 2027-01-03, 2027-01-04]
+
+thread 'custom_schedule_survives_a_later_unrelated_date_change' (13760309) panicked at tests/migrate_review.rs:51:2:
+assertion `left == right` failed
+  left: [40]
+ right: [20]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test custom_schedule_survives_a_later_unrelated_date_change ... FAILED
+payment 40.00 slots [(2027-01-02, 40.00), (2027-01-03, 40.00), (2027-01-04, 40.00)], principal [0.00]
+payment 43.34 slots [(2027-01-02, 43.34), (2027-01-03, 43.34), (2027-01-04, 33.33)], principal [-0.01]
+
+thread 'legacy_adjustment_is_not_a_user_fix' (13760310) panicked at tests/migrate_review.rs:30:2:
+assertion `left == right` failed
+  left: [(2027-01-02, 43.34), (2027-01-03, 43.34), (2027-01-04, 33.33)]
+ right: [(2027-01-02, 40.00), (2027-01-03, 40.00), (2027-01-04, 40.00)]
+test legacy_adjustment_is_not_a_user_fix ... FAILED
+
+failures:
+
+failures:
+    custom_schedule_survives_a_later_unrelated_date_change
+    legacy_adjustment_is_not_a_user_fix
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `--test migrate_review`

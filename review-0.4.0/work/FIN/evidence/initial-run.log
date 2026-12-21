@@ -1,0 +1,143 @@
+   Compiling transaction-rules v0.4.0 (/private/tmp/transaction-rules-review.q2Hz1y/a)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.24s
+     Running tests/account_instalments.rs (target/debug/build/transaction-rules/da84ae1fb2d82af1/out/account_instalments-da84ae1fb2d82af1)
+
+running 17 tests
+test a_forecast_account_without_an_instalment_records_the_batch ... ok
+test calculate_payment_with_every_slot_fixed_names_the_start_date ... ok
+test calculate_payment_from_after_maturity_names_range_and_maturity ... ok
+test calculate_payment_from_failure_leaves_the_account_unchanged ... ok
+test instalments_list_every_slot_at_the_solved_payment ... ok
+test a_change_after_the_last_instalment_does_not_resolve ... ok
+test an_unsolvable_batch_leaves_the_account_unchanged ... ok
+test a_change_on_the_maturity_date_itself_resolves_the_final_instalment ... ok
+test no_instalment_left_before_the_maturity_is_refused ... ok
+test negotiated_loan_rate ... ok
+test calculate_payment_from_keeps_earlier_slots ... ok
+test maturity_extension_lowers_payments_from_its_date ... ok
+test payment_holiday_raises_later_payments ... ok
+test rate_change_through_a_dated_property ... ok
+test r7_9_fix_and_unfix_instalment_control_which_slots_are_fixed ... ok
+test r7_10_all_fixed_slots_accept_zero_balance_and_refuse_nonzero ... ok
+test r7_8_adjusted_last_is_recalculated_and_preserved_by_apply_calculated_instalment ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.71s
+
+     Running tests/business_day_adjustment.rs (target/debug/build/transaction-rules/dd751e0009e8f716/out/business_day_adjustment-dd751e0009e8f716)
+
+running 26 tests
+test c1_backward_cutoff_includes_adjusted_previous_closest_and_modified_following ... ok
+test c3_raw_forecast_horizon_crossing_weekend ... ok
+test c4_opening_occurrence_shifting_before_start_date_is_rejected ... ok
+test c9_no_rule_accounts_share_plan_but_settle_independently_on_canada_day ... ok
+test calendar_selection_preserves_shape_and_unadjusted_state_omits_calendar_fields ... ok
+test c10_m9_m10_pending_equivalence_cross_runtime_mismatch_frozen_replay_and_revisions ... ok
+test end_date_on_weekend_and_raw_after_end_date ... ok
+test custom_calendar_calculator_evaluates_directly_without_full_domain_scan ... ok
+test c11_reopening_forecast_under_changed_calendar_rejects_with_account_mismatch ... ok
+test m1_collapsed_repeats_consume_raw_count_and_ignore_end_date ... ok
+test m2_include_and_exclude_dates_operate_on_value_dates ... ok
+test find_rule_binding_and_name_validation_detect_mismatch_across_versions ... ok
+test c5_c6_collapsed_weekend_maturity_loan_solves_for_sod_and_eod ... ok
+test m5_suppression_boundaries_apply_on_adjusted_posting_date ... ok
+test c8_adjusted_maturity_past_50_year_horizon_returns_error_without_panicking ... ok
+test pre_start_anchored_instalment_exclude_dates_and_start_date_rule_recheck ... ok
+test validation_lifecycle_stages_build_open_rules_and_tampered_evaluated ... ok
+test m15_is_schedule_due_matches_segments_replacements_suppressions_adds_and_joint_calendars ... ok
+test c7_apply_changes_forecast_suppressing_shifted_monday_checks_unpaid_vs_paid_off ... ok
+test c5_payment_cutoff_counterexamples_do_not_overextend ... ok
+test runtime_calendar_lookup_effective_names_and_is_schedule_due_boundaries ... ok
+test schedule_equivalence_across_all_adjustments_calendars_and_frequencies ... ok
+test calendar_selection_precedence_and_joint_intersection ... ok
+test c6_calculate_payment_from_boundaries_fix_unfix_bounded_trial_and_all_fixed_tolerance ... ok
+test solver_adjusted_last_payment_clearing_boundaries ... ok
+test business_calendar_reexports_weekends_aggregates_and_errors ... ok
+
+test result: ok. 26 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.73s
+
+     Running tests/dated_terms.rs (target/debug/build/transaction-rules/c847881b4b394bfe/out/dated_terms-c847881b4b394bfe)
+
+running 7 tests
+test a_dated_series_must_cover_the_start_date ... ok
+test a_dated_property_reads_plainly_at_value_date ... ok
+test date_and_property_changes_enforce_start_date_and_keep_start_date_slot ... ok
+test a_supplied_schedule_keeps_its_single_segment_on_reopen ... ok
+test segment_boundaries_control_postings_in_forecast_and_live ... ok
+test a_dated_date_reads_the_value_in_effect_on_value_date ... ok
+test product_schedules_follow_a_dated_maturity_given_at_open ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests/financial_products.rs (target/debug/build/transaction-rules/303581e7f4bda63d/out/financial_products-303581e7f4bda63d)
+
+running 27 tests
+test product_02_tiered_high_yield_savings_with_wht ... ok
+test product_01_everyday_checking_account ... ok
+test product_03_term_deposit_cd_penalty_and_rollover ... ok
+test product_04_bonus_goal_saver_conditional_bonus ... ok
+test product_13_overdraft_facility_constraint_and_tiered_fee ... ok
+test product_14_tsys_5_stage_payment_waterfall ... ok
+test product_14_tsys_cash_advance_immediate_accrual_and_fee ... ok
+test product_14_tsys_delinquency_late_fee_and_hardship_waiver ... ok
+test product_14_tsys_credit_limit_property_increase_and_save_load ... ok
+test product_14_tsys_paid_in_full_grace_period ... ok
+test product_14_tsys_revolving_cycle_loses_grace ... ok
+test product_14_tsys_zero_pct_bt_promo_auto_expiry ... ok
+test product_15_corporate_rcf_with_undrawn_commitment ... ok
+test product_16_trade_finance_invoice_factoring ... ok
+test product_17_escrow_trust_holiday_calendar ... ok
+test product_18_fixed_coupon_treasury_bond ... ok
+test product_20_treasury_target_balance_sweeping ... ok
+test scheduled_op_set_zero_executes_on_forecast_account ... ok
+test product_19_brokerage_margin_account ... ok
+test product_11_deferred_interest_promo_financing ... ok
+test product_10_auto_equipment_lease_with_residual ... ok
+test product_09_personal_instalment_loan_with_origination_and_holiday ... ok
+test product_08_commercial_balloon_mortgage ... ok
+test product_12_student_loan_grace_and_capitalisation ... ok
+test product_07_io_then_amortising_mortgage ... ok
+test product_05_30yr_fixed_rate_mortgage ... ok
+test product_06_adjustable_rate_tracker_mortgage ... ok
+
+test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.15s
+
+     Running tests/mortgage.rs (target/debug/build/transaction-rules/b9f6b17e7f9d31a8/out/mortgage-b9f6b17e7f9d31a8)
+
+running 12 tests
+test invalid_expression_fails_when_runtime_is_built ... ok
+test unregistered_method_is_rejected_when_runtime_is_built ... ok
+test unknown_names_in_lookups_are_errors_not_panics ... ok
+test redemption_schedule_has_360_monthly_dates ... ok
+test product_expression_can_call_a_registered_function ... ok
+test product_expression_can_call_a_registered_rate_method ... ok
+test forecast_matches_python_baseline ... ok
+test payment_matches_python_baseline ... ok
+test without_adjustment_the_last_payment_overpays ... ok
+test adjusted_last_payment_brings_the_balance_to_exactly_zero ... ok
+test payment_is_the_smallest_cent_that_fully_repays ... ok
+test solving_again_replaces_an_earlier_adjustment ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.57s
+
+     Running tests/payment_study.rs (target/debug/build/transaction-rules/deeed7583ece092b/out/payment_study-deeed7583ece092b)
+
+running 1 test
+test the_payment_is_the_smallest_cent_that_repays_and_the_last_instalment_absorbs_the_rest ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.56s
+
+     Running tests/review_fin_oracle.rs (target/debug/build/transaction-rules/45507261d5965b61/out/review_fin_oracle-45507261d5965b61)
+
+running 5 tests
+fixed-only: requires exact zero, engine Solved { payment: 10, last_payment: 10, balance: 0.001, rounded: 10, forecasts: 1 }
+test fixed_only_subcent_balance_returns_success_for_exact_solve ... ok
+test bankers_rounding_trigger_pin_and_tier_date_boundary ... ok
+double debit: exact schedule [2.51, 2.50], engine last-payment adjustment did not reach zero on 2024-02-03: balance 0.02
+test exact_final_payment_can_exist_when_adjustment_fails ... ok
+monotone: independent minimum Some(3.34), engine Solved { payment: 3.34, last_payment: 3.33, balance: 0.00, rounded: 3.34, forecasts: 7 }
+test monotone_integer_cents_match_every_candidate_in_bound ... ok
+promotion: independent minimum Some(2.00), engine Solved { payment: 10.00, last_payment: 10.00, balance: 0, rounded: 10.00, forecasts: 5 }
+test nonmonotone_promotion_breaks_published_minimum ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.38s
+

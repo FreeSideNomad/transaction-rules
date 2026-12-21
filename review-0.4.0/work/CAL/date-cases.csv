@@ -1,0 +1,15 @@
+id,scenario,nominal_or_input_date,hand_expected_effective_date,observed_posting_or_outcome,evidence
+C01,Leap-year month end,2024-02-29,2024-02-29,Five ordered postings on 2024-02-29 through Mar 1,evidence/probes.log
+C02,Modified Following month-end fallback,2024-03-31,2024-03-29,Schedule date 2024-03-29 because 2024-04-01 is next month,evidence/probes.log
+C03,Unchanged business month end,2024-04-30,2024-04-30,Schedule date 2024-04-30,evidence/probes.log
+C04,Leap-day effective rate and EOD,2024-02-29,2024-02-29,Opening/external balance 100; through EOD start external accrue audit close -> 104 from 2% dated rate,evidence/probes.log
+C05,Weekend with Previous Business Day or Closest,2025-03-29,2025-03-28,Both due on 2025-03-28,tests/business_day_adjustment.rs:348
+C06,Modified Following with month-end holiday,2025-03-29,2025-03-28,Mon 2025-03-31 is a holiday and Apr 1 exceeds the month,tests/business_day_adjustment.rs:348
+C07,Nominal dates collide under Next Business Day,2026-01-31 through 2026-02-02,2026-02-02,Three raw repeats yield one due date; exclusion drops that date without replenishment,tests/business_day_adjustment.rs:610
+C08,Schedule calendar over account and runtime defaults,2027-07-01,US-only date 2027-07-01,US-pinned schedule is due while joint US/CA account schedule is closed for Canada Day,tests/business_day_adjustment.rs:735
+C09,Adjusted opening date before account starts,2026-01-31,2026-01-30 before opening,InvalidParams on live and forecast open,tests/business_day_adjustment.rs:1018
+C10,Nominal date before account shifts into opening,2026-01-25,2026-01-26,Opening forecast includes 100 principal-equivalent credit,tests/business_day_adjustment.rs:1018
+C11,Horizon nominal last date shifts forward,2070-01-25,2070-01-27,Last schedule date 2070-01-27 for 2020-01-25 nominal anchor,tests/business_day_adjustment.rs:685
+C12,Nominal date after horizon would shift back,2070-01-25 after 2070-01-24 raw horizon,No occurrence,2020-01-24 every second day schedule is not due on 2070-01-24,tests/business_day_adjustment.rs:685
+C13,Weekend maturity instalment collision,2027-01-30 and 2027-01-31,2027-02-01,One payment slot on 2027-02-01 and exact principal zero; EOD accrual example includes that day,tests/business_day_adjustment.rs:1264
+C14,Forecast target before fresh account opening,2024-02-28,No eligible posting,Forecast returns success with 100 posted on 2024-02-29; projection rejects date,evidence/probes.log

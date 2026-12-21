@@ -1,0 +1,15 @@
+   Compiling transaction-rules v0.4.0 (/private/tmp/claude-501/s/604461590666/scratchpad/verify-C)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.79s
+     Running `/private/tmp/claude-501/s/604461590666/scratchpad/target-C/debug/examples/review_api_consumer`
+1 savings opened at 2025-01-01
+2 mortgage payment = 2761.69
+3 live deposit and overdraft rejection verified
+4 prepayment reduced the regular payment to 2485.01
+5 dated rate override attached
+6 proved accrued interest plus bonus = 0.35
+7 live projection reaches zero
+8 live save/load round trip retained positions and rules
+A projection allows a historical instalment display change
+B bucket key overrides transaction value date
+C deserialised forecast must be reopened
+exit 0

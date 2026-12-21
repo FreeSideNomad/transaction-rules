@@ -1,0 +1,11 @@
+    Blocking waiting for file lock on build directory
+   Compiling transaction-rules v0.3.0 (/private/tmp/tr-audit.g0vPJshx/lead)
+    Finished `release` profile [optimized] target(s) in 1.79s
+     Running tests/differential.rs (target/release/build/transaction-rules/bc9d1d0ed7209e69/out/differential-bc9d1d0ed7209e69)
+
+running 1 test
+1024 x 45 days, 44731 posted, 1349 rejected, 11179 backdated attempts
+test savings_replay ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.24s
+

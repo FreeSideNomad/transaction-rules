@@ -1,0 +1,14 @@
+$ cargo doc --locked --no-deps
+   Compiling quote v1.0.47
+   Compiling num-traits v0.2.19
+   Compiling syn v3.0.10
+   Compiling serde_derive v1.0.230
+    Checking serde v1.0.230
+    Checking rust_decimal v1.43.0
+    Checking business-calendar v0.2.0
+    Checking safe-expr v0.2.0
+ Documenting transaction-rules v0.4.0 (/private/tmp/transaction-rules-review.q2Hz1y/baseline)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.34s
+   Generated /private/tmp/transaction-rules-review.q2Hz1y/baseline/target/doc/transaction_rules/index.html
+
+Exit 0 after 2.36s

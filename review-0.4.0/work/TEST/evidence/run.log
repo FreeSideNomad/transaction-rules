@@ -1,0 +1,10 @@
+   Compiling transaction-rules v0.4.0 (/private/tmp/transaction-rules-review.q2Hz1y/c)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.54s
+     Running tests/review_operational_test.rs (target/debug/build/transaction-rules/941fb513fe050213/out/review_operational_test-941fb513fe050213)
+
+running 1 test
+open 2027-01-03, exact near-limit balance 79228162514264337593543950331, sequences [(2027-01-01, 1), (2027-01-01, 2), (2027-01-02, 3)]
+test multi_day_advance_overflow_restores_prior_work_and_can_retry ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

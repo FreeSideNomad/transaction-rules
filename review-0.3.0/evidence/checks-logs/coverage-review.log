@@ -1,0 +1,9 @@
+   Compiling transaction-rules v0.3.0 (/private/tmp/tr-audit.g0vPJshx/checks)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.20s
+     Running tests/coverage_review.rs (target/debug/build/transaction-rules/adffbf7f970fa3c9/out/coverage_review-adffbf7f970fa3c9)
+
+running 1 test
+test valuation_difference_omits_equal_totals_and_names_unknown_transaction_indices ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

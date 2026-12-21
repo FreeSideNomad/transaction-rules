@@ -1,0 +1,677 @@
+$ cargo llvm-cov --locked --all-targets --fail-under-lines 95
+info: cargo-llvm-cov currently setting cfg(coverage); you can opt-out it by passing --no-cfg-coverage
+   Compiling libc v0.2.191
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+   Compiling cfg-if v1.0.5
+   Compiling serde_core v1.0.230
+   Compiling getrandom v0.3.4
+   Compiling autocfg v1.5.1
+   Compiling num-traits v0.2.19
+   Compiling syn v3.0.10
+   Compiling serde v1.0.230
+   Compiling serde_derive v1.0.230
+   Compiling rustix v1.1.6
+   Compiling getrandom v0.4.4
+   Compiling zerocopy v0.8.66
+   Compiling rand_core v0.9.5
+   Compiling errno v0.3.15
+   Compiling bitflags v2.13.2
+   Compiling jiff-core v1.1.1
+   Compiling rust_decimal v1.43.0
+   Compiling jiff v1.1.1
+   Compiling fastrand v2.5.0
+   Compiling once_cell v1.21.4
+   Compiling zmij v1.0.23
+   Compiling arrayvec v0.7.9
+   Compiling ppv-lite86 v0.2.21
+   Compiling tempfile v3.27.0
+   Compiling wait-timeout v0.2.1
+   Compiling fnv v1.0.7
+   Compiling smallvec v1.16.6
+   Compiling quick-error v1.2.3
+   Compiling serde_json v1.0.157
+   Compiling bit-vec v0.8.0
+   Compiling bit-set v0.8.0
+   Compiling rusty-fork v0.3.1
+   Compiling safe-expr v0.2.0
+   Compiling rand_chacha v0.9.0
+   Compiling business-calendar v0.2.0
+   Compiling rand v0.9.5
+   Compiling rand_xorshift v0.4.0
+   Compiling syn v2.0.119
+   Compiling itoa v1.0.19
+   Compiling regex-syntax v0.8.12
+   Compiling memchr v2.8.4
+   Compiling unarray v0.1.4
+   Compiling proptest v1.11.0
+   Compiling rust_decimal_macros v1.40.0
+   Compiling transaction-rules v0.4.0 (/private/tmp/transaction-rules-review.q2Hz1y/baseline)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 21.59s
+     Running unittests src/lib.rs (target/llvm-cov-target/debug/build/transaction-rules/ffe5b61b09c0a8fb/out/transaction_rules-ffe5b61b09c0a8fb)
+
+running 23 tests
+test calendars::tests::adjustment_tags_are_stable ... ok
+test rules::tests::close_checks_the_id_and_the_requested_end ... ok
+test solver::solver_tests::brent_finds_roots_in_few_steps ... ok
+test live::tests::next_day_advances_and_rejects_overflow ... ok
+test calendars::tests::registry_debug_adjustment_tags_and_name_validation ... ok
+test expressions::tests::account_cache_shares_programs_and_handles_literals_and_bounds ... ok
+test solver::solver_tests::brent_handles_step_functions_like_rounded_payments ... ok
+test rules::tests::attach_checks_reach_only_for_new_replacements_and_closes_must_shorten ... ok
+test solver::solver_tests::brent_reports_bad_objectives ... ok
+test solver::solver_tests::brent_returns_an_endpoint_that_is_a_root ... ok
+test solver::solver_tests::brent_takes_scipys_path_on_harder_functions ... ok
+test calendars::tests::aggregate_cache_hits_prunes_dead_and_evicts_oldest ... ok
+test rules::tests::attach_checks_all_rate_names_and_the_union_of_their_periods ... ok
+test solver::solver_tests::the_cent_search_steps_down_while_a_cent_less_still_repays ... ok
+test solver::solver_tests::the_cent_search_steps_up_from_a_payment_that_does_not_repay ... ok
+test calendars::tests::repeated_expiration_of_one_key_keeps_fifo_bounded ... ok
+test state::tests::decimal_fnv_normalises_equivalent_decimals ... ok
+test state::tests::fnv_sorted_names_is_order_invariant_and_sensitive ... ok
+test state::tests::terms_hash_includes_start_date_dates_and_schedules ... ok
+test state::tests::dated_properties_and_dated_dates_share_arc_storage_and_keep_json_wire_format ... ok
+test state::tests::cached_terms_hash_stays_in_sync_and_rules_share_storage ... ok
+test solver::solver_tests::the_cent_search_gives_up_and_passes_errors_on ... ok
+test forecast::tests::forecast_creates_scheduled_transactions_and_updates_positions ... ok
+
+test result: ok. 23 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/account_changes.rs (target/llvm-cov-target/debug/build/transaction-rules/3f2a81011cb1cdf7/out/account_changes-3f2a81011cb1cdf7)
+
+running 24 tests
+test a_forward_change_makes_pending_stale ... ok
+test an_account_add_named_like_a_new_product_rule_still_loads ... ok
+test a_product_that_removes_a_targeted_rule_fails_to_load_the_account ... ok
+test a_change_is_never_rejected_by_a_constraint ... ok
+test back_dated_change_outside_the_window_is_refused ... ok
+test a_replay_formula_error_leaves_the_account_unchanged ... ok
+test a_failed_batch_leaves_the_account_byte_identical ... ok
+test a_change_on_the_open_day_does_not_recompute_earlier_postings ... ok
+test back_dated_recompute_keeps_unique_snapshots ... ok
+test a_capped_standing_order_never_overdraws ... ok
+test a_change_on_the_open_day_applies_from_now_on ... ok
+test back_dated_waiver_of_a_frozen_fee_changes_nothing_stored ... ok
+test back_dated_replacement_reposts_the_frozen_fee_once_at_its_slot ... ok
+test back_dated_waiver_of_a_non_frozen_fee_adjusts ... ok
+test pending_is_refused_after_every_change_kind_and_kept_after_failed_batch ... ok
+test replaying_a_frozen_external_keeps_its_stored_trigger_children ... ok
+test pending_is_refused_when_dated_dates_or_account_schedules_change ... ok
+test sweep_trigger_posts_and_constraints_run_after_both ... ok
+test terms_hash_normalises_decimals_and_ignores_recorded_on ... ok
+test dated_changes_use_the_earliest_day_and_rebuild_product_schedule_segments ... ok
+test rules_survive_save_and_load ... ok
+test untaken_postings_block_forward_changes ... ok
+test restored_dated_dates_rebuild_segments_without_changing_supplied_schedules ... ok
+test standing_order_supersede_in_one_batch ... ok
+
+test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/account_instalments.rs (target/llvm-cov-target/debug/build/transaction-rules/d6215c7eb5a93496/out/account_instalments-d6215c7eb5a93496)
+
+running 17 tests
+test a_forecast_account_without_an_instalment_records_the_batch ... ok
+test calculate_payment_from_after_maturity_names_range_and_maturity ... ok
+test calculate_payment_from_failure_leaves_the_account_unchanged ... ok
+test instalments_list_every_slot_at_the_solved_payment ... ok
+test calculate_payment_with_every_slot_fixed_names_the_start_date ... ok
+test a_change_after_the_last_instalment_does_not_resolve ... ok
+test an_unsolvable_batch_leaves_the_account_unchanged ... ok
+test a_change_on_the_maturity_date_itself_resolves_the_final_instalment ... ok
+test negotiated_loan_rate ... ok
+test calculate_payment_from_keeps_earlier_slots ... ok
+test no_instalment_left_before_the_maturity_is_refused ... ok
+test maturity_extension_lowers_payments_from_its_date ... ok
+test rate_change_through_a_dated_property ... ok
+test payment_holiday_raises_later_payments ... ok
+test r7_9_fix_and_unfix_instalment_control_which_slots_are_fixed ... ok
+test r7_10_all_fixed_slots_accept_zero_balance_and_refuse_nonzero ... ok
+test r7_8_adjusted_last_is_recalculated_and_preserved_by_apply_calculated_instalment ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.75s
+
+     Running tests/account_rates.rs (target/llvm-cov-target/debug/build/transaction-rules/d2ca3c2aec78e65b/out/account_rates-d2ca3c2aec78e65b)
+
+running 6 tests
+test rate_attach_checks ... ok
+test a_product_pricing_on_the_start_date_sees_the_replacement ... ok
+test added_rate_starting_before_its_reader_covers_the_reader ... ok
+test back_dated_negotiated_rate ... ok
+test negotiated_rate ... ok
+test bonus_rate ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/account_rules.rs (target/llvm-cov-target/debug/build/transaction-rules/1da22cafd67103dd/out/account_rules-1da22cafd67103dd)
+
+running 26 tests
+test a_replace_and_a_suppress_may_not_overlap ... ok
+test custom_environment_cannot_supply_the_reserved_root ... ok
+test a_replace_keeps_its_type_and_timing ... ok
+test added_trigger_versions_must_share_trigger_and_generated_types ... ok
+test expressions_must_compile ... ok
+test an_account_with_no_rules_shares_the_product_plan ... ok
+test an_add_may_reuse_a_product_name ... ok
+test an_account_with_rules_does_not_share_the_product_plan ... ok
+test a_cancelled_version_does_not_hide_an_overlap ... ok
+test kind_conflicts_identify_the_offending_rule ... ok
+test names_must_resolve ... ok
+test opening_with_rules_checks_the_account_start_and_rate_reach ... ok
+test a_replacement_runs_in_the_product_rules_slot ... ok
+test product_expressions_cannot_read_account_rates ... ok
+test overlapping_suppresses_are_refused ... ok
+test resolved_on_reports_replaced_and_omits_suppressed_product_schedules ... ok
+test rate_checks ... ok
+test resolved_on_reports_sources ... ok
+test the_account_rate_root_is_reserved ... ok
+test trigger_adds_keep_their_first_names_slot_across_versions ... ok
+test trigger_cycles_through_product_triggers_are_refused ... ok
+test fee_waiver_suppresses_the_fee_for_the_period ... ok
+test multiple_suppressions_on_one_rule_apply_only_within_their_periods ... ok
+test resolved_scheduled_transactions_follow_the_days_posting_order ... ok
+test instalments_follow_a_suppressed_and_replaced_schedule ... ok
+test open_evaluates_schedules_with_final_rates_and_overwrites_supplied_bodies ... ok
+
+test result: ok. 26 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+     Running tests/api_0_3.rs (target/llvm-cov-target/debug/build/transaction-rules/c5389047f6db52df/out/api_0_3-c5389047f6db52df)
+
+running 7 tests
+test error_enum_traits_and_variants ... ok
+test unresolved_business_day_adjustment_rejected_and_resolved_accepted_at_build ... ok
+test account_properties_returns_scalar_values ... ok
+test unresolved_business_day_adjustment_rejected_at_load_state_reopen_and_rules ... ok
+test non_exhaustive_return_types_and_config_defaults ... ok
+test unresolved_business_day_adjustment_rejected_and_resolved_accepted_at_open_and_open_live ... ok
+test account_getters_and_open_params_constructors ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/back_valuation.rs (target/llvm-cov-target/debug/build/transaction-rules/04d7865d983afd9b/out/back_valuation-04d7865d983afd9b)
+
+running 7 tests
+test a_zero_amount_produces_no_adjustments ... ok
+test a_back_dated_deposit_returns_itself_and_adjustments_for_the_earlier_days ... ok
+test untaken_postings_and_history_outside_the_window_are_errors ... ok
+test a_back_dated_posting_on_the_start_date_uses_the_start_snapshot ... ok
+test a_rejection_leaves_the_account_unchanged ... ok
+test the_window_is_checked ... ok
+test repeated_back_dating_never_double_counts ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/bindings.rs (target/llvm-cov-target/debug/build/transaction-rules/bb14f57ba5237e11/out/bindings-bb14f57ba5237e11)
+
+running 9 tests
+test unregistered_root_is_rejected_when_runtime_is_built ... ok
+test unknown_field_on_registered_object_is_rejected ... ok
+test shared_expression_context_and_queries_work_for_both_live_and_forecast_accounts ... ok
+test missing_per_account_object_is_an_error_not_a_panic ... ok
+test registered_namespace_can_replace_a_built_in ... ok
+test shared_object_with_fields_and_methods_can_be_registered ... ok
+test per_account_object_can_be_registered ... ok
+test top_level_variable_can_be_registered ... ok
+test per_account_object_feeds_product_expressions ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+     Running tests/building_blocks.rs (target/llvm-cov-target/debug/build/transaction-rules/f0bd00176b349ddb/out/building_blocks-f0bd00176b349ddb)
+
+running 17 tests
+test a_fee_band_is_charged_tier_by_tier ... ok
+test a_rate_bound_belongs_to_the_first_tier_that_contains_it ... ok
+test a_daily_fee_spreads_the_monthly_fee_over_the_month ... ok
+test business_day_adjustments ... ok
+test a_simple_daily_schedule_with_an_end_type_but_no_end_date_never_ends ... ok
+test closest_business_day_ties_go_to_the_next_one ... ok
+test intervals_below_one_produce_only_the_start_date ... ok
+test include_and_exclude_dates ... ok
+test an_end_date_is_inclusive ... ok
+test monthly_schedules_clamp_to_month_end_without_drifting ... ok
+test next_business_day_this_month_or_previous ... ok
+test rates_outside_the_tiers ... ok
+test repeats_count_due_dates ... ok
+test simple_daily_schedules_honour_include_and_exclude_dates ... ok
+test the_latest_tier_set_on_or_before_the_date_applies ... ok
+test tiers_start_where_the_previous_one_ended ... ok
+test weekends_and_holidays_are_not_business_days ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/business_day_adjustment.rs (target/llvm-cov-target/debug/build/transaction-rules/92739db0299055e7/out/business_day_adjustment-92739db0299055e7)
+
+running 26 tests
+test c1_backward_cutoff_includes_adjusted_previous_closest_and_modified_following ... ok
+test c3_raw_forecast_horizon_crossing_weekend ... ok
+test c4_opening_occurrence_shifting_before_start_date_is_rejected ... ok
+test c9_no_rule_accounts_share_plan_but_settle_independently_on_canada_day ... ok
+test calendar_selection_preserves_shape_and_unadjusted_state_omits_calendar_fields ... ok
+test custom_calendar_calculator_evaluates_directly_without_full_domain_scan ... ok
+test end_date_on_weekend_and_raw_after_end_date ... ok
+test c11_reopening_forecast_under_changed_calendar_rejects_with_account_mismatch ... ok
+test c10_m9_m10_pending_equivalence_cross_runtime_mismatch_frozen_replay_and_revisions ... ok
+test m1_collapsed_repeats_consume_raw_count_and_ignore_end_date ... ok
+test m2_include_and_exclude_dates_operate_on_value_dates ... ok
+test find_rule_binding_and_name_validation_detect_mismatch_across_versions ... ok
+test pre_start_anchored_instalment_exclude_dates_and_start_date_rule_recheck ... ok
+test c5_c6_collapsed_weekend_maturity_loan_solves_for_sod_and_eod ... ok
+test m5_suppression_boundaries_apply_on_adjusted_posting_date ... ok
+test m15_is_schedule_due_matches_segments_replacements_suppressions_adds_and_joint_calendars ... ok
+test validation_lifecycle_stages_build_open_rules_and_tampered_evaluated ... ok
+test schedule_equivalence_across_all_adjustments_calendars_and_frequencies ... ok
+test runtime_calendar_lookup_effective_names_and_is_schedule_due_boundaries ... ok
+test c8_adjusted_maturity_past_50_year_horizon_returns_error_without_panicking ... ok
+test calendar_selection_precedence_and_joint_intersection ... ok
+test c7_apply_changes_forecast_suppressing_shifted_monday_checks_unpaid_vs_paid_off ... ok
+test c5_payment_cutoff_counterexamples_do_not_overextend ... ok
+test c6_calculate_payment_from_boundaries_fix_unfix_bounded_trial_and_all_fixed_tolerance ... ok
+test solver_adjusted_last_payment_clearing_boundaries ... ok
+test business_calendar_reexports_weekends_aggregates_and_errors ... ok
+
+test result: ok. 26 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.74s
+
+     Running tests/code_review_1.rs (target/llvm-cov-target/debug/build/transaction-rules/39542e6d438706f0/out/code_review_1-39542e6d438706f0)
+
+running 12 tests
+test r2_6a_replaced_environment_survives_reserved_account_rate_check ... ok
+test r4_1a_open_params_duplicates_unknown_schedule_and_promotion ... ok
+test r6_5a_back_valued_validation_uses_value_date_positions ... ok
+test r10_3a_strict_literals_and_length_limit ... ok
+test r4_4a_live_date_change_on_start_date_reevaluates_and_persists ... ok
+test r8_4_pending_sees_untaken_transactions_and_returns_only_new_postings ... ok
+test r10_4a_runtime_id_checked_across_forecast_and_shared_queries ... ok
+test r9_4_and_r3_10a_hardening_serde_fee_snapshots_history_and_cancelled_schedules ... ok
+test partial_eq_and_eq_on_public_types ... ok
+test r2_4a_forecast_horizon_parity_with_and_without_rules_and_schedule_mutations ... ok
+test r1_4_build_checks_duplicates_u16_limits_and_eager_plan ... ok
+test r4_4a_forecast_date_change_on_start_date_reevaluates_product_schedules ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.64s
+
+     Running tests/code_review_2.rs (target/llvm-cov-target/debug/build/transaction-rules/eea2c2ae71f54ac8/out/code_review_2-eea2c2ae71f54ac8)
+
+running 6 tests
+test b3_retired_frozen_schedule_fails_replay_atomically_across_compatible_upgrade ... ok
+test b1_end_of_day_maturity_instalments_are_included_in_solver_cutoff ... ok
+test b2_adjusted_solve_refuses_atomically_when_residual_is_nonzero ... ok
+test b5_b6_and_secondary_guards ... ok
+test persisted_fixed_instalments_and_supplied_schedules_keep_their_meaning ... ok
+test s5_paid_off_loan_can_suppress_remaining_instalment_slots ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running tests/dated_terms.rs (target/llvm-cov-target/debug/build/transaction-rules/9bec235b94301291/out/dated_terms-9bec235b94301291)
+
+running 7 tests
+test a_dated_series_must_cover_the_start_date ... ok
+test a_dated_property_reads_plainly_at_value_date ... ok
+test date_and_property_changes_enforce_start_date_and_keep_start_date_slot ... ok
+test segment_boundaries_control_postings_in_forecast_and_live ... ok
+test a_supplied_schedule_keeps_its_single_segment_on_reopen ... ok
+test a_dated_date_reads_the_value_in_effect_on_value_date ... ok
+test product_schedules_follow_a_dated_maturity_given_at_open ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+     Running tests/deposit_product.rs (target/llvm-cov-target/debug/build/transaction-rules/dbdf5ea9467a5f27/out/deposit_product-dbdf5ea9467a5f27)
+
+running 10 tests
+test example_6_a_rejected_withdrawal ... ok
+test example_4_a_back_dated_deposit_and_then_another ... ok
+test example_7_the_fee_is_capped_by_the_balance ... ok
+test example_2_a_month_at_a_steady_balance ... ok
+test example_1_daily_accrual_across_all_bands ... ok
+test example_3_a_small_balance_pays_the_fee ... ok
+test example_8_month_end_interest_lifts_the_balance_over_the_minimum ... ok
+test two_months_fee_then_waiver ... ok
+test example_5_back_dated_across_a_month_end_leaves_january_closed ... ok
+test opening_dates_capitalise_on_month_ends_and_skip_the_opening_months_fee ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/edge_cases.rs (target/llvm-cov-target/debug/build/transaction-rules/54694fd5bc42e2c5/out/edge_cases-54694fd5bc42e2c5)
+
+running 18 tests
+test a_schedule_stepping_past_the_last_date_stops ... ok
+test an_amount_below_the_first_tier_has_no_rate_unless_negative ... ok
+test a_calendar_round_trips_through_json ... ok
+test fee_methods_are_available_to_formulas ... ok
+test an_account_must_fit_its_horizon_within_the_calendar ... ok
+test a_set_rule_replaces_the_balance ... ok
+test runtimes_are_shareable_and_describe_themselves ... ok
+test reopen_rejects_transactions_of_types_the_product_lacks ... ok
+test solving_fails_when_the_instalment_does_not_move_the_position ... ok
+test a_daily_schedule_can_be_limited_to_a_number_of_repeats ... ok
+test solving_needs_an_instalment ... ok
+test a_repeat_count_limits_a_schedule ... ok
+test the_triggering_amount_exists_only_in_triggered_transactions ... ok
+test value_dated_properties_default_to_the_value_date ... ok
+test a_formula_failing_while_solving_is_reported ... ok
+test schedules_run_to_the_last_day_of_the_horizon ... ok
+test the_solve_date_may_be_the_start_date_or_the_last_day_of_the_horizon ... ok
+test the_solve_date_must_lie_within_the_account_horizon ... ok
+
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running tests/financial_products.rs (target/llvm-cov-target/debug/build/transaction-rules/bb78dffed3169aec/out/financial_products-bb78dffed3169aec)
+
+running 27 tests
+test product_01_everyday_checking_account ... ok
+test product_02_tiered_high_yield_savings_with_wht ... ok
+test product_03_term_deposit_cd_penalty_and_rollover ... ok
+test product_04_bonus_goal_saver_conditional_bonus ... ok
+test product_13_overdraft_facility_constraint_and_tiered_fee ... ok
+test product_14_tsys_5_stage_payment_waterfall ... ok
+test product_14_tsys_credit_limit_property_increase_and_save_load ... ok
+test product_14_tsys_cash_advance_immediate_accrual_and_fee ... ok
+test product_14_tsys_paid_in_full_grace_period ... ok
+test product_14_tsys_delinquency_late_fee_and_hardship_waiver ... ok
+test product_14_tsys_revolving_cycle_loses_grace ... ok
+test product_14_tsys_zero_pct_bt_promo_auto_expiry ... ok
+test product_16_trade_finance_invoice_factoring ... ok
+test product_15_corporate_rcf_with_undrawn_commitment ... ok
+test product_17_escrow_trust_holiday_calendar ... ok
+test product_18_fixed_coupon_treasury_bond ... ok
+test product_20_treasury_target_balance_sweeping ... ok
+test scheduled_op_set_zero_executes_on_forecast_account ... ok
+test product_19_brokerage_margin_account ... ok
+test product_11_deferred_interest_promo_financing ... ok
+test product_09_personal_instalment_loan_with_origination_and_holiday ... ok
+test product_10_auto_equipment_lease_with_residual ... ok
+test product_08_commercial_balloon_mortgage ... ok
+test product_12_student_loan_grace_and_capitalisation ... ok
+test product_07_io_then_amortising_mortgage ... ok
+test product_05_30yr_fixed_rate_mortgage ... ok
+test product_06_adjustable_rate_tracker_mortgage ... ok
+
+test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.50s
+
+     Running tests/live.rs (target/llvm-cov-target/debug/build/transaction-rules/b45d65497a190dc5/out/live-b45d65497a190dc5)
+
+running 10 tests
+test advance_to_the_open_day_does_nothing_and_backwards_is_an_error ... ok
+test advance_runs_day_ends_and_internal_postings_are_not_returned ... ok
+test a_validation_failure_rejects_and_leaves_the_account_unchanged ... ok
+test open_live_sets_the_open_day_to_the_start_date ... ok
+test an_error_during_advance_leaves_the_account_unchanged ... ok
+test post_credits_the_balance_and_returns_the_posting_with_a_sequence ... ok
+test a_constraint_failure_rejects_keeps_earlier_untaken_postings_and_restores_positions ... ok
+test post_on_another_day_is_an_error ... ok
+test a_trigger_carries_its_parents_sequence ... ok
+test live_accounts_support_instalments ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running tests/live_equivalence.rs (target/llvm-cov-target/debug/build/transaction-rules/8312c35e90b0d035/out/live_equivalence-8312c35e90b0d035)
+
+running 2 tests
+test live_equals_forecast_with_small_balances_rejections_and_fees ... ok
+test live_processing_equals_a_forecast_with_the_same_external_transactions ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.39s
+
+     Running tests/live_instalment_scenarios.rs (target/llvm-cov-target/debug/build/transaction-rules/ffdace196c760c02/out/live_instalment_scenarios-ffdace196c760c02)
+
+running 3 tests
+test a_mid_life_recalculation_matches_a_forecast_solve_with_the_paid_instalments_fixed ... ok
+test an_untouched_live_loan_follows_its_forecast ... ok
+test a_live_loan_recalculates_its_future_instalments_through_its_life ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.53s
+
+     Running tests/live_instalments.rs (target/llvm-cov-target/debug/build/transaction-rules/9251c8b2dd92169f/out/live_instalments-9251c8b2dd92169f)
+
+running 17 tests
+test live_instalment_calls_refuse_a_product_without_an_instalment ... ok
+test advance_posts_end_of_day_instalments_at_day_end ... ok
+test open_live_accepts_an_instalment_product_and_stores_its_slots ... ok
+test a_frozen_instalment_type_is_reposted_as_stored_on_a_replay ... ok
+test pending_and_roll_post_the_instalment_and_go_stale_on_a_resolve ... ok
+test advance_posts_start_of_day_instalments_on_their_dates ... ok
+test open_day_boundaries_for_projections_and_known_payments ... ok
+test a_projection_is_a_copy_and_leaves_the_account_alone ... ok
+test state_round_trips_with_instalments ... ok
+test back_valued_posting_replays_instalments_and_resolve_changes_only_future_slots ... ok
+test a_backdated_holiday_over_a_paid_instalment_keeps_it_as_history ... ok
+test stored_instalments_are_checked_on_load ... ok
+test apply_changes_resolves_future_instalments_only ... ok
+test past_instalments_are_frozen_and_future_ones_can_change ... ok
+test solving_on_the_open_day_matches_the_forecast_solve ... ok
+test solving_starts_from_the_live_positions ... ok
+test solving_a_projection_leaves_its_history_alone ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.14s
+
+     Running tests/mortgage.rs (target/llvm-cov-target/debug/build/transaction-rules/7d9164ce979ed2c6/out/mortgage-7d9164ce979ed2c6)
+
+running 12 tests
+test invalid_expression_fails_when_runtime_is_built ... ok
+test unregistered_method_is_rejected_when_runtime_is_built ... ok
+test redemption_schedule_has_360_monthly_dates ... ok
+test unknown_names_in_lookups_are_errors_not_panics ... ok
+test forecast_matches_python_baseline ... ok
+test product_expression_can_call_a_registered_rate_method ... ok
+test product_expression_can_call_a_registered_function ... ok
+test payment_matches_python_baseline ... ok
+test without_adjustment_the_last_payment_overpays ... ok
+test adjusted_last_payment_brings_the_balance_to_exactly_zero ... ok
+test payment_is_the_smallest_cent_that_fully_repays ... ok
+test solving_again_replaces_an_earlier_adjustment ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.11s
+
+     Running tests/names.rs (target/llvm-cov-target/debug/build/transaction-rules/6a583a75d6c42b22/out/names-6a583a75d6c42b22)
+
+running 4 tests
+test rule_names_do_not_change_the_product_shape ... ok
+test product_json_without_names_does_not_load ... ok
+test duplicate_names_are_refused_per_kind ... ok
+test scheduled_and_triggered_transactions_carry_names ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/payment_study.rs (target/llvm-cov-target/debug/build/transaction-rules/e27f947e4826e7e3/out/payment_study-e27f947e4826e7e3)
+
+running 1 test
+test the_payment_is_the_smallest_cent_that_repays_and_the_last_instalment_absorbs_the_rest ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.22s
+
+     Running tests/pending.rs (target/llvm-cov-target/debug/build/transaction-rules/2638605267a606fd/out/pending-2638605267a606fd)
+
+running 13 tests
+test pending_leaves_the_account_unchanged ... ok
+test pending_holds_the_open_days_day_end_without_untaken_postings ... ok
+test roll_refuses_a_pending_day_end_from_another_product_version ... ok
+test roll_refuses_a_pending_day_end_with_a_changed_sequence ... ok
+test roll_refuses_a_pending_day_end_whose_sequences_dont_add_up ... ok
+test roll_refuses_a_pending_day_end_for_another_day ... ok
+test a_failing_formula_makes_pending_an_error_and_leaves_the_account_unchanged ... ok
+test roll_refuses_a_pending_day_end_with_the_wrong_number_of_positions ... ok
+test a_pending_day_end_survives_storage_as_json ... ok
+test a_month_ends_pending_day_end_holds_its_capitalisation_tax_and_fee ... ok
+test roll_refuses_a_stale_pending_day_end_and_leaves_the_account_unchanged ... ok
+test rolling_a_pending_day_end_equals_advancing ... ok
+test rolling_after_every_command_equals_advancing_across_month_ends ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+     Running tests/persistence_format.rs (target/llvm-cov-target/debug/build/transaction-rules/d7e763e8f08788bd/out/persistence_format-d7e763e8f08788bd)
+
+running 2 tests
+test rejects_transaction_rules_0_2_snapshots ... ok
+test reopen_live_checks_product_snapshots_and_open_day ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/plans.rs (target/llvm-cov-target/debug/build/transaction-rules/fe0c09e446d70f46/out/plans-fe0c09e446d70f46)
+
+running 3 tests
+test account_rate_is_reserved_for_account_rate_tables ... ok
+test an_account_from_another_runtime_of_the_same_product_is_refused_by_live_calls ... ok
+test a_deserialised_live_account_is_refused_until_loaded ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/product_kinds.rs (target/llvm-cov-target/debug/build/transaction-rules/43ed57fc2025203b/out/product_kinds-43ed57fc2025203b)
+
+running 7 tests
+test position_names_resolve_from_indexes ... ok
+test new_fields_round_trip_and_default_when_missing ... ok
+test internal_types_trigger_only_internal_types ... ok
+test a_type_cannot_be_frozen_and_internal ... ok
+test transactions_default_and_deserialise_without_the_new_fields ... ok
+test validation_and_constraint_expressions_are_compiled_when_built ... ok
+test frozen_types_trigger_and_are_triggered_only_by_frozen_types ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/python_port.rs (target/llvm-cov-target/debug/build/transaction-rules/8aba95817e6387f0/out/python_port-8aba95817e6387f0)
+
+running 21 tests
+test test_configuration::test_get_max_when_empy ... ok
+test test_configuration::test_get_max_when_non_empy ... ok
+test test_calendar::test_long_weekend ... ok
+test test_rate_type::test_get_fee_success ... ok
+test test_rate_type::test_get_daily_fee ... ok
+test test_rate_type::test_get_rate ... ok
+test test_loan_given::test_mandatory_properties ... ok
+test test_configuration::test_serialize ... ok
+test test_loan_given::test_serialize_to_json ... ok
+test test_schedule::test_daily_schedule_no_end_tests ... ok
+test test_schedule::test_monthly_repeats_schedule ... ok
+test test_schedule::test_monthly_schedule ... ok
+test test_schedule::test_daily_schedule_with_end_date ... ok
+test test_runtime::test_create_account ... ok
+test test_runtime::test_eval ... ok
+test test_loan_given::test_serialize ... ok
+test test_runtime::test_valuation ... ok
+test test_runtime::test_property_valuation ... ok
+test test_runtime::test_valuation_difference ... ok
+test test_loan_given::test_forecast ... ok
+test test_loan_given::test_installments ... ok
+
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s
+
+     Running tests/reopen.rs (target/llvm-cov-target/debug/build/transaction-rules/a1a843c8ee442d48/out/reopen-a1a843c8ee442d48)
+
+running 5 tests
+test an_account_cannot_be_used_with_another_products_runtime ... ok
+test a_loaded_account_must_be_reopened_before_it_is_forecast_or_solved ... ok
+test an_account_cannot_be_reopened_after_its_product_changed_shape ... ok
+test reopening_an_open_account_is_harmless ... ok
+test a_reopened_account_keeps_its_solved_payment_and_forecasts_identically ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.35s
+
+     Running tests/review_fixes.rs (target/llvm-cov-target/debug/build/transaction-rules/1c758ff9c96b20a5/out/review_fixes-1c758ff9c96b20a5)
+
+running 5 tests
+test m3_a_frozen_type_on_two_scheduled_entries_is_refused ... ok
+test m1_external_postings_of_internal_types_are_errors ... ok
+test m4_load_state_refuses_a_state_that_does_not_fit_a_product_with_an_instalment ... ok
+test m4_an_account_restored_with_serde_is_refused_not_a_panic ... ok
+test m2_back_dating_across_a_month_end_keeps_the_ledger_reconciled ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/safety.rs (target/llvm-cov-target/debug/build/transaction-rules/06c8b1f3c16c7cb2/out/safety-06c8b1f3c16c7cb2)
+
+running 2 tests
+test an_external_transaction_before_the_start_date_is_an_error ... ok
+test position_overflow_is_an_error_not_a_panic ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/scenarios.rs (target/llvm-cov-target/debug/build/transaction-rules/7dfbcded838e59b8/out/scenarios-7dfbcded838e59b8)
+
+running 12 tests
+test a_trigger_cycle_is_rejected_when_the_runtime_is_built ... ok
+test a_schedule_that_does_not_move_forward_is_rejected_at_open ... ok
+test open_checks_its_parameters ... ok
+test triggers_chain_and_are_marked_as_system_generated ... ok
+test a_transaction_type_can_trigger_several_others ... ok
+test a_per_account_object_can_be_replaced ... ok
+test a_rate_change_applies_from_its_date ... ok
+test errors_in_scheduled_amounts_name_the_transaction_and_date ... ok
+test every_posting_is_rounded_as_its_transaction_type_says ... ok
+test an_external_transaction_of_an_unknown_type_is_an_error ... ok
+test forecasting_again_starts_over ... ok
+test a_product_loads_from_its_json_description ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.27s
+
+     Running tests/schedule_on_demand.rs (target/llvm-cov-target/debug/build/transaction-rules/a0cd297844698332/out/schedule_on_demand-a0cd297844698332)
+
+running 4 tests
+test month_end_is_due_on_the_last_day_of_every_month_from_the_first_month_end ... ok
+test zero_interval_schedules_are_due_only_on_their_first_date ... ok
+test a_month_end_schedule_drives_a_forecast ... ok
+test is_due_on_agrees_with_get_all_dates ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/state.rs (target/llvm-cov-target/debug/build/transaction-rules/c3a6cd0c3312c224/out/state-c3a6cd0c3312c224)
+
+running 6 tests
+test the_shape_hash_is_stable ... ok
+test the_shape_hash_changes_with_names_order_and_kinds ... ok
+test loading_rejects_mismatched_non_empty_dated_dates_slots ... ok
+test saving_needs_a_live_account_with_nothing_untaken ... ok
+test a_saved_state_round_trips_through_json_and_carries_on_identically ... ok
+test loading_checks_product_version_and_shape ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests examples/bench_live.rs (target/llvm-cov-target/debug/build/transaction-rules/71ffbcc82af3d2a6/out/bench_live-71ffbcc82af3d2a6)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests examples/bench_mortgage.rs (target/llvm-cov-target/debug/build/transaction-rules/3f3ef294e4065954/out/bench_mortgage-3f3ef294e4065954)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests examples/bench_schedule.rs (target/llvm-cov-target/debug/build/transaction-rules/5e66ecc682d50b1c/out/bench_schedule-5e66ecc682d50b1c)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests examples/cent_check_study.rs (target/llvm-cov-target/debug/build/transaction-rules/f8507f96727176d5/out/cent_check_study-f8507f96727176d5)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests examples/dump_deposit.rs (target/llvm-cov-target/debug/build/transaction-rules/30849591b538627e/out/dump_deposit-30849591b538627e)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+Filename                      Regions    Missed Regions     Cover   Functions  Missed Functions  Executed       Lines      Missed Lines     Cover    Branches   Missed Branches     Cover
+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+account.rs                       1115                72    93.54%         158                 5    96.84%        1063                32    96.99%           0                 0         -
+calendars.rs                      552                48    91.30%          50                 7    86.00%         509                38    92.53%           0                 0         -
+dates.rs                           20                 2    90.00%           4                 0   100.00%          12                 0   100.00%           0                 0         -
+diff.rs                            44                 4    90.91%           7                 1    85.71%          45                 1    97.78%           0                 0         -
+error.rs                           53                 6    88.68%           6                 1    83.33%          50                 6    88.00%           0                 0         -
+expressions.rs                    116                 2    98.28%          15                 0   100.00%          91                 2    97.80%           0                 0         -
+forecast.rs                       247                13    94.74%          15                 1    93.33%         188                 4    97.87%           0                 0         -
+live.rs                           768                78    89.84%          68                 8    88.24%         653                43    93.42%           0                 0         -
+model.rs                          406                10    97.54%          82                 2    97.56%         433                 3    99.31%           0                 0         -
+namespaces.rs                     209                26    87.56%          35                 1    97.14%         171                 6    96.49%           0                 0         -
+plan.rs                           660                71    89.24%          98                11    88.78%         624                29    95.35%           0                 0         -
+rules.rs                          764                35    95.42%          70                 1    98.57%         694                28    95.97%           0                 0         -
+runtime.rs                        709                43    93.94%          94                 1    98.94%         705                15    97.87%           0                 0         -
+solver.rs                         628                24    96.18%          60                 7    88.33%         462                18    96.10%           0                 0         -
+state.rs                          691                 8    98.84%          42                 0   100.00%         589                 9    98.47%           0                 0         -
+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+TOTAL                            6982               442    93.67%         804                46    94.28%        6289               234    96.28%           0                 0         -
+
+Exit 0 after 57.17s

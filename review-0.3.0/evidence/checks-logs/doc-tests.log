@@ -1,0 +1,14 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.02s
+   Doc-tests transaction_rules
+
+running 6 tests
+test src/../GUIDE.md - guide (line 362) ... ok
+test src/../GUIDE.md - guide (line 299) ... ok
+test src/../GUIDE.md - guide (line 73) ... ok
+test src/../GUIDE.md - guide (line 177) ... ok
+test src/lib.rs - (line 13) ... ok
+test src/../GUIDE.md - guide (line 224) ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s
+
+all doctests ran in 1.05s; merged doctests compilation took 0.39s

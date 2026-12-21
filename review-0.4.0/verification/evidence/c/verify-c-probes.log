@@ -1,0 +1,20 @@
+   Compiling transaction-rules v0.4.0 (/private/tmp/claude-501/s/604461590666/scratchpad/verify-C)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.29s
+     Running tests/review_verify_c.rs (/private/tmp/claude-501/s/604461590666/scratchpad/target-C/debug/build/transaction-rules/a1c6dd4a84ccf06b/out/review_verify_c-a1c6dd4a84ccf06b)
+
+running 3 tests
+test api001_projection_past_fix_effect ... apply_calculated on projection: past slot = 2761.69
+principal unfixed=458763.60 past-fixed=458763.60; tx counts 1877 1877
+snapshot contains fixed past slot amount 1: false
+ok
+test api002_later_bucket_earlier_value_date ... deposit value_date field Jan 1, posted on 2025-01-03; accrued 2.000
+ok
+test api004_formula_error_has_no_field_path ... validation syntax error: in expression `transaction.amount >* 0`: syntax error at 20: unexpected '*'
+  debug: Formula(Error("in expression `transaction.amount >* 0`: syntax error at 20: unexpected '*'"))
+scheduled unknown-name error: in expression `account.balanse * 2`: unknown variable 'account.balanse'
+  debug: Formula(Error("in expression `account.balanse * 2`: unknown variable 'account.balanse'"))
+ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.36s
+
+exit 0

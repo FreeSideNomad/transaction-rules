@@ -1,0 +1,31 @@
+    Finished `release` profile [optimized] target(s) in 0.02s
+     Running `target/release/examples/bench_live`
+Engine 0.2 targets
+
+| Operation | Measured | Target |
+|---|---|---|
+| load_state + post + take_postings + save_state | 0.627 µs | ≤ 20 µs |
+| advance by one ordinary day | 0.546 µs | ≤ 10 µs |
+| advance over a month-end | 1.095 µs | ≤ 20 µs |
+| post_back_valued, 10 days back, 100 postings a day | 115.193 µs | ≤ 2000 µs |
+
+Engine 0.3 account rules (R10.5)
+
+| Operation | Measured | Target |
+|---|---|---|
+| load_state, 0 rules | 0.295 µs | unchanged from 0.2 (0.2 comparison) |
+| load_state, 3 rules | 5.163 µs | < 11 µs |
+| load_state, 5 rules | 6.431 µs | < 15 µs |
+| load_state, 0 rules, 5 properties + 2 dates | 0.415 µs | within 50 ns of 0.2 (0.2 comparison) |
+| cache miss: load_state, 3 rules, one new expression text, less a warm load | 1.388 µs | 5–30 µs |
+| pending, 0 rules | 0.433 µs | 0.2 comparison |
+| pending, 3 rules | 0.451 µs | — |
+| pending, 5 rules | 0.461 µs | < 5 % over 0.2's 0-rule pending |
+| day-end (advance one day), 0 rules, 10,000 consecutive | 0.574 µs | rate call < 5 ns over 0.2 (0.2 comparison) |
+| day-end (advance one day), 3 rules, 10,000 consecutive | 0.586 µs | — |
+| day-end (advance one day), 5 rules, 10,000 consecutive | 0.591 µs | < 5 % over 0.2 / 0.3 0-rule (+2.95% vs 0.3 0-rule) |
+| accountRate.<name> call, over an accountType.<name> call (median of 9 × 10,000 day-ends) | -5.6 ns | < 50 ns |
+| terms_hash, 0 rules | 0.109 µs | — |
+| terms_hash, 3 rules | 0.349 µs | — |
+| terms_hash, 5 rules | 0.577 µs | < 1 µs |
+| 100k accounts, 10 % with 3 rules: load + day-end + hash over 0-rule accounts (derived) | 0.051 s | ≈ 0.2 s |

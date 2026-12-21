@@ -1,0 +1,1 @@
+src/plan.rs:730:9: delete field tx_positions from struct Plan expression in build_product_plan

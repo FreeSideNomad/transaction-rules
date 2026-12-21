@@ -1,0 +1,46 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.04s
+     Running tests/business_day_adjustment.rs (target/debug/build/transaction-rules/dd751e0009e8f716/out/business_day_adjustment-dd751e0009e8f716)
+
+running 26 tests
+test c1_backward_cutoff_includes_adjusted_previous_closest_and_modified_following ... ok
+test c4_opening_occurrence_shifting_before_start_date_is_rejected ... ok
+test c3_raw_forecast_horizon_crossing_weekend ... ok
+test c9_no_rule_accounts_share_plan_but_settle_independently_on_canada_day ... ok
+test calendar_selection_preserves_shape_and_unadjusted_state_omits_calendar_fields ... ok
+test custom_calendar_calculator_evaluates_directly_without_full_domain_scan ... ok
+test c11_reopening_forecast_under_changed_calendar_rejects_with_account_mismatch ... ok
+test c10_m9_m10_pending_equivalence_cross_runtime_mismatch_frozen_replay_and_revisions ... ok
+test end_date_on_weekend_and_raw_after_end_date ... ok
+test m1_collapsed_repeats_consume_raw_count_and_ignore_end_date ... ok
+test m2_include_and_exclude_dates_operate_on_value_dates ... ok
+test c8_adjusted_maturity_past_50_year_horizon_returns_error_without_panicking ... ok
+test find_rule_binding_and_name_validation_detect_mismatch_across_versions ... ok
+test c5_c6_collapsed_weekend_maturity_loan_solves_for_sod_and_eod ... ok
+test m5_suppression_boundaries_apply_on_adjusted_posting_date ... ok
+test pre_start_anchored_instalment_exclude_dates_and_start_date_rule_recheck ... ok
+test m15_is_schedule_due_matches_segments_replacements_suppressions_adds_and_joint_calendars ... ok
+test c7_apply_changes_forecast_suppressing_shifted_monday_checks_unpaid_vs_paid_off ... ok
+test validation_lifecycle_stages_build_open_rules_and_tampered_evaluated ... ok
+test calendar_selection_precedence_and_joint_intersection ... ok
+test c5_payment_cutoff_counterexamples_do_not_overextend ... ok
+test runtime_calendar_lookup_effective_names_and_is_schedule_due_boundaries ... ok
+test schedule_equivalence_across_all_adjustments_calendars_and_frequencies ... ok
+test c6_calculate_payment_from_boundaries_fix_unfix_bounded_trial_and_all_fixed_tolerance ... ok
+test solver_adjusted_last_payment_clearing_boundaries ... ok
+test business_calendar_reexports_weekends_aggregates_and_errors ... ok
+
+test result: ok. 26 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.77s
+
+     Running tests/dated_terms.rs (target/debug/build/transaction-rules/c847881b4b394bfe/out/dated_terms-c847881b4b394bfe)
+
+running 7 tests
+test a_dated_series_must_cover_the_start_date ... ok
+test a_dated_property_reads_plainly_at_value_date ... ok
+test date_and_property_changes_enforce_start_date_and_keep_start_date_slot ... ok
+test a_supplied_schedule_keeps_its_single_segment_on_reopen ... ok
+test segment_boundaries_control_postings_in_forecast_and_live ... ok
+test a_dated_date_reads_the_value_in_effect_on_value_date ... ok
+test product_schedules_follow_a_dated_maturity_given_at_open ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+

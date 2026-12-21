@@ -1,0 +1,89 @@
+# Static checks on clean archive of 31fad1824c6033aa7c62bbf10bf4cf89acdb03b7
+## Blueprint headings (PRODUCTS.md)
+43:### 1. Everyday Interest-Bearing Checking Account
+161:### 2. Tiered High-Yield Savings Account with Withholding Tax
+252:### 3. Term Deposit / Certificate of Deposit (CD) with Early Withdrawal Penalty & Rollover
+358:### 4. Bonus / Goal Saver with Conditional Bonus Interest
+465:### 5. 30-Year Fixed-Rate Amortising Mortgage
+535:### 6. Adjustable-Rate / Tracker Mortgage
+604:### 7. Interest-Only-Then-Amortising Mortgage
+712:### 8. Balloon / Residual-Value Commercial Mortgage
+771:### 9. Personal Instalment Loan with Origination Fee & Payment Holiday
+868:### 10. Auto / Equipment Finance Lease with Residual Buyout
+963:### 11. Deferred-Interest Promotional Retail Financing
+1076:### 12. Student Loan with Grace Period & Capitalised In-School Interest
+1168:### 13. Overdraft Facility with Credit Limit Constraint & Tiered Usage Fee
+1263:### 14. TSYS-Style Revolving Credit Card with Grace Period & Payment Waterfall
+1445:### 15. Revolving Credit Facility (RCF) with Undrawn Commitment Fee
+1580:### 16. Trade Finance / Invoice Factoring Advance
+1687:### 17. Interest-Bearing Escrow / Trust Account with Joint Holiday Calendar
+1785:### 18. Fixed-Coupon Treasury Bond
+1896:### 19. Brokerage Margin Account with Tiered Margin Interest & Custody Fee
+2034:### 20. Treasury Target-Balance Sweeping Account
+## Test functions (tests/financial_products.rs)
+112:fn product_01_everyday_checking_account() {
+319:fn product_02_tiered_high_yield_savings_with_wht() {
+478:fn product_03_term_deposit_cd_penalty_and_rollover() {
+633:fn product_04_bonus_goal_saver_conditional_bonus() {
+814:fn product_05_30yr_fixed_rate_mortgage() {
+915:fn product_06_adjustable_rate_tracker_mortgage() {
+1032:fn product_07_io_then_amortising_mortgage() {
+1221:fn product_08_commercial_balloon_mortgage() {
+1296:fn product_09_personal_instalment_loan_with_origination_and_holiday() {
+1453:fn product_10_auto_equipment_lease_with_residual() {
+1597:fn product_11_deferred_interest_promo_financing() {
+1803:fn product_12_student_loan_grace_and_capitalisation() {
+1979:fn product_13_overdraft_facility_constraint_and_tiered_fee() {
+2393:fn product_14_tsys_paid_in_full_grace_period() {
+2429:fn product_14_tsys_revolving_cycle_loses_grace() {
+2469:fn product_14_tsys_cash_advance_immediate_accrual_and_fee() {
+2493:fn product_14_tsys_5_stage_payment_waterfall() {
+2550:fn product_14_tsys_zero_pct_bt_promo_auto_expiry() {
+2589:fn product_14_tsys_credit_limit_property_increase_and_save_load() {
+2652:fn product_14_tsys_delinquency_late_fee_and_hardship_waiver() {
+2723:fn product_15_corporate_rcf_with_undrawn_commitment() {
+2967:fn product_16_trade_finance_invoice_factoring() {
+3115:fn product_17_escrow_trust_holiday_calendar() {
+3252:fn product_18_fixed_coupon_treasury_bond() {
+3433:fn product_19_brokerage_margin_account() {
+3651:fn product_20_treasury_target_balance_sweeping() {
+3820:fn scheduled_op_set_zero_executes_on_forecast_account() {
+## Instalment transaction legs in products 5-12 (FIN-003 sensitivity)
+1056:    p.add_transaction_type("redemption", false)
+1057-        .debit("principal");
+--
+1319:    p.add_transaction_type("repay", false).debit("principal");
+1320-
+--
+1480:    p.add_transaction_type("rental", false)
+1481-        .debit("lease_receivable");
+--
+1628:    p.add_transaction_type("repay", false).debit("principal");
+1629-
+--
+1824:    p.add_transaction_type("repay", false).debit("principal");
+1825-
+--
+2746:    p.add_transaction_type("repay", false).debit("drawn");
+2747-    p.add_transaction_type("accrue_int", true)
+mortgage.json instalment {'timing': 'StartOfDay', 'schedule': 'redemption', 'transaction_type': 'redemption', 'solve_for_zero_position': 'principal', 'solve_for_date': 'end_date'}
+[{'name': 'redemption', 'rules': [['Debit', 'principal']], 'maximum_precision': False}]
+## Solver calls in product 11 (promo branch never solved)
+149:        rt.fix_instalment(&mut acc_waived, dt, dec!(200)).unwrap();
+173:        rt.fix_instalment(&mut acc_cap, dt, dec!(100)).unwrap();
+176:        .calculate_payment_from(&mut acc_cap, d(2027, 8, 2), true)
+## Allocation primitive search
+src/account.rs:304:    /// Whether two accounts use the same compiled plan allocation.
+src/account.rs:1491:/// Serialise `Option<Arc<Vec<T>>>` as a plain JSON array, avoiding an `Arc` allocation when empty.
+src/state.rs:734:        // Empty properties/dates stay None (no Arc allocation) and serialise as [].
+## Currency search
+no matches
+## Host/production notes in PRODUCTS.md
+      20
+# Financial Product Catalog
+
+Twenty complete, realistic financial products modeled with `transaction-rules` `0.3.0`. Every
+product models interest, yield, or finance charges and includes its business overview, structural
+blueprint (`AccountType` configuration), a runnable doc-test with exact assertions, and design
+notes for production ledgers and loan origination systems.
+32:and the [product catalog](PRODUCTS.md) for 20 complete financial-product blueprints with runnable

@@ -1,0 +1,62 @@
+{
+  "product": "loan",
+  "start_date": "2027-01-01",
+  "positions": [
+    "0"
+  ],
+  "properties": [
+    "100.01"
+  ],
+  "dated_properties": [
+    null
+  ],
+  "dates": [
+    "2027-01-04"
+  ],
+  "schedules": [
+    {
+      "start_date": "2027-01-01",
+      "end_type": "EndDate",
+      "frequency": "Daily",
+      "interval": 1,
+      "adjustment": "NoAdjustment",
+      "end_date": "2027-01-01",
+      "number_of_repeats": 0,
+      "include_dates": [],
+      "exclude_dates": []
+    },
+    {
+      "start_date": "2027-01-02",
+      "end_type": "EndDate",
+      "frequency": "Daily",
+      "interval": 1,
+      "adjustment": "NoAdjustment",
+      "end_date": "2027-01-04",
+      "number_of_repeats": 0,
+      "include_dates": [],
+      "exclude_dates": []
+    }
+  ],
+  "transactions": [],
+  "instalments": [
+    [
+      1,
+      "33.34",
+      false
+    ],
+    [
+      2,
+      "33.34",
+      false
+    ],
+    [
+      3,
+      "33.33",
+      true
+    ]
+  ],
+  "adjusted_last": 3,
+  "open_day": null,
+  "next_sequence": 0,
+  "snapshots": []
+}

@@ -1,0 +1,3 @@
+$ cargo fmt --check
+
+Exit 0 after 0.35s

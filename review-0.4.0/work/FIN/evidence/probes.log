@@ -1,0 +1,18 @@
+   Compiling transaction-rules v0.4.0 (/private/tmp/transaction-rules-review.q2Hz1y/a)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.24s
+     Running tests/review_fin_oracle.rs (target/debug/build/transaction-rules/45507261d5965b61/out/review_fin_oracle-45507261d5965b61)
+
+running 6 tests
+test actual_365_fixed_accrues_leap_day_negative_rate_after_early_repayment ... ok
+fixed-only: requires exact zero, engine Solved { payment: 10, last_payment: 10, balance: 0.001, rounded: 10, forecasts: 1 }
+test fixed_only_subcent_balance_returns_success_for_exact_solve ... ok
+test bankers_rounding_trigger_pin_and_tier_date_boundary ... ok
+double debit: exact schedule [2.51, 2.50], engine last-payment adjustment did not reach zero on 2024-02-03: balance 0.02
+test exact_final_payment_can_exist_when_adjustment_fails ... ok
+monotone: independent minimum Some(3.34), engine Solved { payment: 3.34, last_payment: 3.33, balance: 0.00, rounded: 3.34, forecasts: 7 }
+test monotone_integer_cents_match_every_candidate_in_bound ... ok
+promotion: independent minimum Some(2.00), engine Solved { payment: 10.00, last_payment: 10.00, balance: 0, rounded: 10.00, forecasts: 5 }
+test nonmonotone_promotion_breaks_published_minimum ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.37s
+

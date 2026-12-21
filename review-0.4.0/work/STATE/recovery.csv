@@ -1,0 +1,8 @@
+checkpoint,input,expected,observed
+January 31 before drain,compact save,UntakenPostings,UntakenPostings
+January 31 after drain,compact JSON and pending JSON,same February 1 postings as uninterrupted advance,same including sequences
+January 31 after drain,full JSON and pending JSON,same February 1 postings as uninterrupted advance,same including sequences
+February 1 after restart,January 29 deposit 100 with complete ledger,identical corrections and later compact state,4 identical postings and final balance 12101.25
+product upgrade,old version omitted from compatibility,AccountMismatch,AccountMismatch
+product upgrade,explicit compatibility with reordered positions,host must maintain identity mapping,old balance 100 loaded as reserve 100
+back-valuation load,missing required in-window snapshot,invalid stored state or atomic replay error,load accepted and replay refused

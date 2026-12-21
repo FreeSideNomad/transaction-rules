@@ -1,0 +1,15 @@
+   Compiling transaction-rules v0.4.0 (/private/tmp/claude-501/s/604461590666/scratchpad/verify-A)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.13s
+     Running tests/verify_a_live_variants.rs (/private/tmp/claude-501/s/604461590666/scratchpad/target-A/debug/build/transaction-rules/0f4feae720efbefd/out/verify_a_live_variants-0f4feae720efbefd)
+
+running 1 test
+sched=StartOfDay inst=EndOfDay same_type=true: ledger principal -12, after replay -24, returned 1
+sched=EndOfDay inst=StartOfDay same_type=true: ledger principal -12, after replay -24, returned 1
+sched=StartOfDay inst=StartOfDay same_type=true: ledger principal -12, after replay -12, returned 1
+sched=EndOfDay inst=EndOfDay same_type=true: ledger principal -12, after replay -12, returned 1
+sched=StartOfDay inst=EndOfDay same_type=false: ledger principal -12, after replay -12, returned 1
+sched=EndOfDay inst=StartOfDay same_type=false: ledger principal -12, after replay -12, returned 1
+test variants ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+

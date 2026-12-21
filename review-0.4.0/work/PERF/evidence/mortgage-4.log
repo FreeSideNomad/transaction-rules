@@ -1,0 +1,4 @@
+    Finished `release` profile [optimized] target(s) in 0.02s
+     Running `target/release/examples/bench_mortgage 20`
+rust (release)  runs=20
+calculate_payment median 15.54 ms  min 15.16 ms | forecast 1.22 ms | accrual eval 59 ns | prepare 0.59 ms | payment=2761.69 forecasts=15

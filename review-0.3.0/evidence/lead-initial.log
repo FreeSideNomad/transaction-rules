@@ -1,0 +1,17 @@
+   Compiling transaction-rules v0.3.0 (/private/tmp/tr-audit.g0vPJshx/lead)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.58s
+     Running tests/lead_review.rs (target/debug/build/transaction-rules/a5ba5380daadab7f/out/lead_review-a5ba5380daadab7f)
+
+running 3 tests
+
+thread 'same_day_value_difference_overflow' (13526931) panicked at /Users/igormusic/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rust_decimal-1.43.0/src/arithmetic_impls.rs:259:18:
+Subtraction overflowed
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+roll after draining = [110], fresh pending/advance = [100]
+different due dates, roll = [10], direct = [0]
+test drain_after_pending ... ok
+test plain_date_pending ... ok
+test same_day_value_difference_overflow ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

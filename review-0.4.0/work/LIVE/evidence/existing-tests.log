@@ -1,0 +1,145 @@
+   Compiling libc v0.2.191
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+   Compiling cfg-if v1.0.5
+   Compiling serde_core v1.0.230
+   Compiling getrandom v0.3.4
+   Compiling autocfg v1.5.1
+   Compiling num-traits v0.2.19
+   Compiling syn v3.0.10
+   Compiling serde v1.0.230
+   Compiling serde_derive v1.0.230
+   Compiling zerocopy v0.8.66
+   Compiling rustix v1.1.6
+   Compiling getrandom v0.4.4
+   Compiling rand_core v0.9.5
+   Compiling errno v0.3.15
+   Compiling bitflags v2.13.2
+   Compiling rust_decimal v1.43.0
+   Compiling jiff-core v1.1.1
+   Compiling jiff v1.1.1
+   Compiling zmij v1.0.23
+   Compiling arrayvec v0.7.9
+   Compiling once_cell v1.21.4
+   Compiling fastrand v2.5.0
+   Compiling tempfile v3.27.0
+   Compiling ppv-lite86 v0.2.21
+   Compiling wait-timeout v0.2.1
+   Compiling serde_json v1.0.157
+   Compiling bit-vec v0.8.0
+   Compiling smallvec v1.16.6
+   Compiling quick-error v1.2.3
+   Compiling fnv v1.0.7
+   Compiling rusty-fork v0.3.1
+   Compiling safe-expr v0.2.0
+   Compiling bit-set v0.8.0
+   Compiling rand_chacha v0.9.0
+   Compiling business-calendar v0.2.0
+   Compiling rand_xorshift v0.4.0
+   Compiling rand v0.9.5
+   Compiling syn v2.0.119
+   Compiling regex-syntax v0.8.12
+   Compiling memchr v2.8.4
+   Compiling itoa v1.0.19
+   Compiling unarray v0.1.4
+   Compiling proptest v1.11.0
+   Compiling rust_decimal_macros v1.40.0
+   Compiling transaction-rules v0.4.0 (/private/tmp/transaction-rules-review.q2Hz1y/c)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 14.57s
+     Running tests/back_valuation.rs (target/debug/build/transaction-rules/2c946d380559d706/out/back_valuation-2c946d380559d706)
+
+running 7 tests
+test a_back_dated_posting_on_the_start_date_uses_the_start_snapshot ... ok
+test a_zero_amount_produces_no_adjustments ... ok
+test untaken_postings_and_history_outside_the_window_are_errors ... ok
+test a_rejection_leaves_the_account_unchanged ... ok
+test a_back_dated_deposit_returns_itself_and_adjustments_for_the_earlier_days ... ok
+test the_window_is_checked ... ok
+test repeated_back_dating_never_double_counts ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/live.rs (target/debug/build/transaction-rules/9f690d5f25350c05/out/live-9f690d5f25350c05)
+
+running 10 tests
+test advance_runs_day_ends_and_internal_postings_are_not_returned ... ok
+test open_live_sets_the_open_day_to_the_start_date ... ok
+test post_credits_the_balance_and_returns_the_posting_with_a_sequence ... ok
+test post_on_another_day_is_an_error ... ok
+test a_validation_failure_rejects_and_leaves_the_account_unchanged ... ok
+test an_error_during_advance_leaves_the_account_unchanged ... ok
+test a_constraint_failure_rejects_keeps_earlier_untaken_postings_and_restores_positions ... ok
+test advance_to_the_open_day_does_nothing_and_backwards_is_an_error ... ok
+test a_trigger_carries_its_parents_sequence ... ok
+test live_accounts_support_instalments ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/live_equivalence.rs (target/debug/build/transaction-rules/dc2a233fa07b4a64/out/live_equivalence-dc2a233fa07b4a64)
+
+running 2 tests
+test live_processing_equals_a_forecast_with_the_same_external_transactions ... ok
+test live_equals_forecast_with_small_balances_rejections_and_fees ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.33s
+
+     Running tests/live_instalment_scenarios.rs (target/debug/build/transaction-rules/427c346df70db535/out/live_instalment_scenarios-427c346df70db535)
+
+running 3 tests
+test a_mid_life_recalculation_matches_a_forecast_solve_with_the_paid_instalments_fixed ... ok
+test an_untouched_live_loan_follows_its_forecast ... ok
+test a_live_loan_recalculates_its_future_instalments_through_its_life ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.55s
+
+     Running tests/pending.rs (target/debug/build/transaction-rules/b12b7a14257ea19e/out/pending-b12b7a14257ea19e)
+
+running 13 tests
+test a_failing_formula_makes_pending_an_error_and_leaves_the_account_unchanged ... ok
+test pending_holds_the_open_days_day_end_without_untaken_postings ... ok
+test roll_refuses_a_pending_day_end_whose_sequences_dont_add_up ... ok
+test roll_refuses_a_pending_day_end_with_the_wrong_number_of_positions ... ok
+test roll_refuses_a_pending_day_end_with_a_changed_sequence ... ok
+test pending_leaves_the_account_unchanged ... ok
+test roll_refuses_a_pending_day_end_from_another_product_version ... ok
+test roll_refuses_a_pending_day_end_for_another_day ... ok
+test a_month_ends_pending_day_end_holds_its_capitalisation_tax_and_fee ... ok
+test roll_refuses_a_stale_pending_day_end_and_leaves_the_account_unchanged ... ok
+test a_pending_day_end_survives_storage_as_json ... ok
+test rolling_a_pending_day_end_equals_advancing ... ok
+test rolling_after_every_command_equals_advancing_across_month_ends ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running tests/persistence_format.rs (target/debug/build/transaction-rules/ff4200d7625afd98/out/persistence_format-ff4200d7625afd98)
+
+running 2 tests
+test rejects_transaction_rules_0_2_snapshots ... ok
+test reopen_live_checks_product_snapshots_and_open_day ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/reopen.rs (target/debug/build/transaction-rules/aaeceb67c5f5c9fd/out/reopen-aaeceb67c5f5c9fd)
+
+running 5 tests
+test an_account_cannot_be_reopened_after_its_product_changed_shape ... ok
+test an_account_cannot_be_used_with_another_products_runtime ... ok
+test a_loaded_account_must_be_reopened_before_it_is_forecast_or_solved ... ok
+test reopening_an_open_account_is_harmless ... ok
+test a_reopened_account_keeps_its_solved_payment_and_forecasts_identically ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.32s
+
+     Running tests/state.rs (target/debug/build/transaction-rules/caa526d92c2b1ba3/out/state-caa526d92c2b1ba3)
+
+running 6 tests
+test the_shape_hash_is_stable ... ok
+test the_shape_hash_changes_with_names_order_and_kinds ... ok
+test loading_rejects_mismatched_non_empty_dated_dates_slots ... ok
+test saving_needs_a_live_account_with_nothing_untaken ... ok
+test a_saved_state_round_trips_through_json_and_carries_on_identically ... ok
+test loading_checks_product_version_and_shape ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

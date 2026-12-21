@@ -1,0 +1,12 @@
+   Compiling transaction-rules v0.3.0 (/private/tmp/tr-audit.g0vPJshx/lead)
+    Finished `release` profile [optimized] target(s) in 1.02s
+     Running tests/rules_oracle.rs (target/release/build/transaction-rules/0763f75b88233b97/out/rules_oracle-0763f75b88233b97)
+
+running 1 test
+cache capacity 0: 1800 combinations passed on four threads
+cache capacity 2: 1800 combinations passed on four threads
+cache capacity 100000: 1800 combinations passed on four threads
+test independent_rule_arithmetic ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.33s
+
