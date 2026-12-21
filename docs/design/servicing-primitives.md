@@ -208,7 +208,99 @@ One reference lease, built twice: by hand on 0.4.0 and with the primitives. Both
 
 The suite should be compile-checked as an example in `PRODUCTS.md` and should include independent cash-flow assertions, not only engine self-consistency.
 
-## 8. Open questions
+## 8. Expression language changes (safe-expr)
+
+Product formulas are compiled by [safe-expr](https://github.com/FreeSideNomad/safe-expr) 0.2. Its design goals are: no assignment, loops or I/O; names resolved to slots at compile time; evaluation as an immutable tree walk of about 55 ns for a typical accrual formula. The figure is from its README. This section lists the language changes that would support the features above. Lambdas get the most space, because they are the only change that alters the language's safety and cost model.
+
+### 8.1 Smaller changes
+
+| Change | Why | Supports | Effort |
+|---|---|---|---|
+| **Rounding modes**, e.g. `round(x, dp, 'half_up')` | `round` only rounds half to even (safe-expr `src/functions.rs:99–106`). Tax and invoice rounding is often half away from zero | F4 levies | Small. `rust_decimal` already provides the strategies |
+| **Named expressions**, e.g. `env.define("total_due", "...")` | One definition compiled once and read like a variable. Removes repeated sums | F1 (the engine still makes them solve targets) | Small to medium |
+| **Type checking at compile time** | Today only unknown names and argument counts fail at compile. Type mismatches such as `expected number, got date` surface at evaluation, possibly years into a forecast | All generated formulas, and lambdas (8.2) | Medium |
+| **Labelled error locations** | Errors carry a byte offset. A caller-supplied label (rule, field) would make them actionable | TR-103 | Small |
+
+Finance conventions such as day counts stay in transaction-rules. They are registered through the existing function hook (`Environment::function`, safe-expr `src/program.rs:54`), which keeps safe-expr domain-neutral.
+
+### 8.2 Lambdas over host collections
+
+**What they are for.** A predicate in a filter is the obvious use, but lambdas are a general way to compute over a host-supplied collection without a dedicated method for every question. Examples, written in the syntax proposed below:
+
+| Need | Expression |
+|---|---|
+| Overdue capital older than 30 days (F6 C) | `obligations.where(o -> o.component == 'capital' && o.due_date < value_date - days(30)).sum(o -> o.remaining)` |
+| Exact days past due (R9) | `value_date - obligations.where(o -> o.remaining > 0).min(o -> o.due_date, value_date)` |
+| Remaining scheduled payments for a payoff quote | `instalments.where(i -> i.date > value_date).sum(i -> i.amount)` |
+| Number of instalments in a window | `instalments.count(i -> i.date >= account.review_date && i.date <= value_date)` |
+| A custom blended rate over tiers | `accountType.interest.tiers(value_date).sum(t -> max(0, min(account.balance, t.to) - t.from) * t.rate)` |
+| Total due without a derived value, if positions carry tags | `positions.where(p -> p.tag == 'due').sum(p -> p.balance)` |
+
+Iteration answers "how much", "how many", "the earliest" and "is there any" over data the engine already holds. Fixed methods cover the same queries only one at a time, and each new question needs an engine release.
+
+**Option A: fixed host methods (no language change).** Expose `obligations.overdue('capital', 31)`, `obligations.days_past_due()` and similar.
+- *For:* constant evaluation cost per method, typed by construction, no change to safe-expr.
+- *Against:* every new question needs engine code. Product owners can't combine conditions, for example overdue *and* capital *and* billed after a restructure date.
+
+**Option B: restricted lambdas as arguments to built-in collection operators (recommended).** Lambdas exist only as arguments to a fixed set of operators on host-supplied collections. A lambda is never a value: it can't be stored, returned or passed to a host function.
+
+| Operator | Lambda returns | Result | Empty collection |
+|---|---|---|---|
+| `c.where(x -> bool)` | bool | a filtered view (chainable, not materialised) | an empty view |
+| `c.sum(x -> number)` | number | exact decimal sum, an error on overflow | `0` |
+| `c.count()` and `c.count(x -> bool)` | bool | number | `0` |
+| `c.any(x -> bool)`, `c.all(x -> bool)` | bool | bool, short-circuit | `false` and `true` |
+| `c.min(x -> v, default)`, `c.max(x -> v, default)` | number or date | the extreme value | `default`. The language has no null, so a default is required |
+| `c.first(x -> v, default)`, `c.last(x -> v, default)` | any | the value for the first or last element in host order | `default` |
+| `c.fold(init, (acc, x) -> v)` *(optional, see below)* | the type of `init` | an accumulated value | `init` |
+
+**Option C: first-class lambdas and list values.** `Value::List`, `map` and `filter` returning lists, and lambdas as values.
+- *For:* the most expressive option.
+- *Against:* each step allocates, intermediate lists have unbounded size, and higher-order functions and closures need much richer typing. Formulas become small programs, which works against the crate's purpose.
+- **Rejected.**
+
+#### Design of option B
+
+1. **Syntax.** `x -> expr` for one parameter and `(acc, x) -> expr` for `fold`. `->` is currently a syntax error, because `-` is followed by a `>` that cannot start an operand. So no valid 0.2 expression changes meaning, and the change is additive. An implicit `it` parameter is simpler to write but ambiguous in nested lambdas, so it is not proposed.
+2. **Collections come only from the host.** A namespace declares a collection with an **element schema**: named fields, each with a reader `Fn(&E) -> Value` and, once compile-time typing exists (8.1), a type. The language cannot construct a collection, with no ranges and no literals. Iteration is therefore always bounded by data the host already holds, and nothing like `while` can be written.
+3. **Compile-time resolution.** A lambda parameter opens a scope. `o.due_date` resolves at compile time against the element schema to a slot, like existing readers (safe-expr `src/program.rs:113–125` and `src/namespace.rs:7–11`). Outer names such as `account.*` and `value_date` stay readable inside the body as ordinary context readers. Captures are read-only because nothing can be assigned. An unknown element field is a compile error.
+4. **Evaluation.** One new node kind: a collection operator with a source, an operator, a compiled body and a local slot. The host supplies a callback-style iterator, `Fn(&C, &mut dyn FnMut(&dyn Any) -> ControlFlow)`. The evaluator binds each element into a frame slot, evaluates the body, and folds the result without allocating. `where` composes as a predicate wrapped around the downstream operator, so filtered views are never materialised. `any`, `all` and `first` stop early.
+5. **Limits** (in the same style as the existing ones, safe-expr `src/parse.rs:7–11`):
+   - lambda nesting depth of at most 2, for example lots within components;
+   - an **element-visit budget** per evaluation, configurable per environment (default 100,000) and counted across nested iterations, failing with `evaluation budget exceeded`;
+   - existing source-length and tree-height limits apply to lambda bodies as well.
+6. **Determinism.** Iteration order is the host's documented order: due date then component for obligations, value date then sequence for postings. Decimal sums don't depend on order, except where overflow occurs, which is an error in either order. `first`, `last`, and ties in `min` and `max` depend on order, so the host must document it.
+7. **`fold` is optional.** It is what makes the language general, for example a running remainder for a custom waterfall. It is also the one operator whose body can grow a value at every step: a fold over dates or periods stays bounded, but a numeric accumulator can overflow. Ship without `fold` first. Add it if a concrete product needs it, together with compile-time typing so that `init` and the body have to agree.
+
+#### Engine requirements for exposing collections
+
+| Collection | Element fields | Constraint |
+|---|---|---|
+| `instalments` | `date`, `amount`, `fixed` | Available in forecast and live |
+| `accountType.<rate>.tiers(date)` | `from`, `to`, `rate` | Pure and value-dated |
+| `obligations` | `due_date`, `component`, `amount`, `remaining` | Only after F6 C. Lots must be derived from postings so back-valuation rebuilds them |
+| `positions` | `name`, `tag`, `balance` | Needs a tag on each position definition. This changes the product, but not saved state |
+| `postings` | `value_date`, `type`, `amount` | **Use with care.** A live account holds only untaken postings, not full history. Reading them must mark the account as observed, as `AccountCore::transactions()` already does for pending freshness (`src/account.rs:183,376`; the 0.3.0 B5 fix). Expose only a bounded window, or leave it out |
+
+**What lambdas do not replace.** They make *queries* expressive. They don't change what a formula *produces*: still one value per posting. So the waterfall (F2) still needs one posting per bucket, and conservation still needs a mechanism that spans postings. Lambdas also don't remove the need for state: days past due inside a formula still needs the obligation ledger (F6 C) to iterate over. The main gains are composable F6 C and F7 conditions, payoff and arrears queries, and custom tier logic without new engine methods.
+
+**Cost model change.** Today a formula's cost is roughly constant. With lambdas it depends on the size of the data, and it is paid on every evaluation. A daily accrual over *n* obligations costs *n* element visits per day of the forecast, and back-valuation replays repeat it. The budget bounds the worst case, but product guidance should keep iteration out of daily accrual formulas where a running position would do. Benchmarks for F6 C should cover a 30-year daily run with a realistic number of lots.
+
+**Effort.** In safe-expr: lexer and parser about 2 days, scopes and the element schema in the compiler about 4–6 days, evaluator and budget about 3 days, plus fuzz targets added to the existing `compile_eval` target and language reference examples. In total roughly 2–3 weeks, without `fold`. Each collection in transaction-rules takes another 2–4 days. This can ship as safe-expr 0.3, an additive minor release, ahead of transaction-rules 0.5.
+
+**Recommended order:**
+
+1. Rounding modes.
+2. Labelled error locations.
+3. Named expressions.
+4. Compile-time typing.
+5. Lambdas without `fold`, first over `instalments` and rate tiers.
+6. `obligations` once F6 C lands.
+7. `fold` only on demand.
+
+Compile-time typing comes before lambdas because element schemas give it more to check, and lambda bodies are where type errors would otherwise surface late.
+
+## 9. Open questions
 
 1. **Allocation granularity.** Should each bucket produce its own posting (as now and in F2 option A), or should a single multi-position posting be allowed? Separate postings make the audit and variance simpler. A single posting is closer to how a GL records it.
 2. **Default allocation order for F6 C.** Oldest-first then by component, or by component then oldest-first? Both are common, and regulators differ.
@@ -216,3 +308,7 @@ The suite should be compile-checked as an example in `PRODUCTS.md` and should in
 4. **Where DPD lives before F6 C.** Is a host helper acceptable for IFRS 9 staging, or do rules need DPD inside expressions sooner? If they do, F6 C moves up and drags the named-state work with it.
 5. **Pro-rata allocation.** Is there a target product that needs it in 0.5?
 6. **Rejecting overpayments.** Is `Residual::Reject` needed in 0.5? If so, it forces a decision on forecast admission (TR-006), or moves F2 to option B.
+7. **Lambda syntax.** Method-chained operators (`c.where(...).sum(...)`), as proposed, or function form (`sum(c, x -> ..., x -> ...)`)? Chaining reads better and composes `where`. Function form fits the existing built-ins table.
+8. **`fold`.** Is there a concrete product that needs a running accumulator inside a formula, as opposed to the declarative waterfall (F2)? If not, leave it out.
+9. **Postings as a collection.** Should formulas iterate over postings at all, given live accounts hold only untaken postings and the pending-freshness interaction? Or should history-derived facts come only through derived structures such as obligations?
+10. **Visit budget.** Is a single per-evaluation budget enough, or does replay need a per-day or per-account budget so one heavy product cannot dominate a portfolio run?
