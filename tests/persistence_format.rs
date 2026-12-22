@@ -65,7 +65,7 @@ fn reopen_live_checks_product_snapshots_and_business_date() {
 }
 
 /// An account saved on 5 February and loaded on 10 February catches up as if it had never been
-/// saved. With the later date written into the state, it loses the interest of five days.
+/// saved. With the later date written into the state, the interest of five days is missing.
 #[test]
 fn an_account_that_is_behind_is_loaded_with_its_date_and_advanced() {
     let rt = runtime();
@@ -96,6 +96,72 @@ fn an_account_that_is_behind_is_loaded_with_its_date_and_advanced() {
     let wrong = rt.load_state(wrong).unwrap();
     assert_eq!(wrong.business_date(), today);
     assert_eq!(wrong.positions(), state().positions);
+}
+
+/// Days skipped by a changed business date are run by a later re-run from before them, which books
+/// their interest as adjustments. A posting cannot be back-valued to them.
+#[test]
+fn skipped_days_are_caught_up_by_a_re_run_from_before_them() {
+    let mut p = AccountType::new("savings");
+    p.max_back_value_days = 30;
+    p.add_position_type("balance");
+    p.add_position_type("accrued");
+    p.add_transaction_type("deposit", false).credit("balance");
+    p.add_transaction_type("accrual", true).credit("accrued");
+    p.add_schedule_type(ScheduleType::new(
+        "daily",
+        Frequency::Daily,
+        EndType::NoEnd,
+        "1",
+        "account.start_date",
+    ));
+    p.add_scheduled_transaction(
+        "accrual",
+        "daily",
+        Timing::EndOfDay,
+        "accrual",
+        "account.balance * 0.0001",
+    );
+    let rt = AccountTypeRuntime::new(p).unwrap();
+    let mut acc = rt.open_live(OpenParams::new(d(2027, 1, 1))).unwrap();
+    rt.post(&mut acc, &deposit(dec!(1000), d(2027, 1, 1)))
+        .unwrap();
+    rt.advance(&mut acc, d(2027, 1, 4)).unwrap();
+    let stored = rt.take_postings(&mut acc).unwrap();
+    let mut state = rt.save_state(&acc).unwrap();
+    state.business_date = d(2027, 1, 7); // skips the day-ends of 4, 5 and 6 January
+    let mut acc = rt.load_state(state).unwrap();
+    assert_eq!(rt.position(&acc, "accrued").unwrap(), dec!(0.3));
+
+    let into_the_gap = deposit(dec!(1000), d(2027, 1, 5));
+    let e = rt
+        .post_back_valued(&mut acc, &into_the_gap, &[])
+        .unwrap_err();
+    assert!(e.message().contains("no snapshot for 2027-01-05"), "{e}");
+
+    let before_the_gap = deposit(dec!(1000), d(2027, 1, 3));
+    let history = &stored[3..]; // the accrual of 3 January
+    rt.post_back_valued(&mut acc, &before_the_gap, history)
+        .unwrap();
+    let booked = rt.take_postings(&mut acc).unwrap();
+    let adjustments: Vec<_> = booked[1..]
+        .iter()
+        .map(|t| (t.value_date.day(), t.amount.normalize()))
+        .collect();
+    // 0.10 more for 3 January, then the 0.20 a day never booked
+    let expected = [
+        (3, dec!(0.1)),
+        (4, dec!(0.2)),
+        (5, dec!(0.2)),
+        (6, dec!(0.2)),
+    ];
+    assert_eq!(adjustments, expected);
+
+    // the account remembers these postings too
+    let mut history = history.to_vec();
+    history.extend(booked);
+    rt.post_back_valued(&mut acc, &before_the_gap, &history)
+        .unwrap();
 }
 
 /// Only a day-end moves the business date, by one day, and nothing moves it back.

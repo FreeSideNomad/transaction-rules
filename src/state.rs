@@ -2,6 +2,7 @@
 use crate::account::{AccountCore, Instalment, LiveAccount};
 use crate::calendars::adjustment_tag;
 use crate::error::Error;
+use crate::issued::IssuedPostings;
 use crate::model::{AccountType, Timing};
 use crate::plan::Plan;
 use crate::rules::{AccountRule, RuleAction, RuleBody, RuleKind};
@@ -28,8 +29,8 @@ pub struct AccountState {
     ///
     /// To bring an account that is behind up to date, load it with this date as it was saved, then
     /// [`advance`](crate::AccountTypeRuntime::advance) it, which runs each day-end. Setting a later
-    /// date here instead skips those day-ends: their interest and instalments are lost, without an
-    /// error.
+    /// date here instead skips those day-ends without an error: their interest and instalments are
+    /// missing until a re-run from a day before them books these as adjustments.
     pub business_date: Date,
     /// Sequence of the next returned posting.
     pub next_sequence: u64,
@@ -57,6 +58,8 @@ pub struct AccountState {
     pub calendar_hash: Option<u64>,
     /// Positions before start-of-day, for the business date and up to `max_back_value_days` before it.
     pub snapshots: Vec<(Date, Vec<Decimal>)>,
+    /// What was issued for each of those days that has postings, to check a history against.
+    pub issued: Vec<IssuedPostings>,
     /// Instalment slots in date order: date, amount and whether the amount is fixed. Empty for a
     /// product without an instalment.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -374,6 +377,7 @@ pub fn save(p: &AccountType, shape_hash: u64, acc: &LiveAccount) -> Result<Accou
         calendar_names: acc.core.calendar_names.clone(),
         calendar_hash: acc.core.calendar_hash,
         snapshots: acc.snapshots.clone(),
+        issued: acc.issued.clone(),
         instalments: acc
             .instalments
             .iter()
@@ -445,7 +449,13 @@ pub fn load(
             s.business_date, s.start_date
         )));
     }
-    check_snapshots(&s.snapshots, p.positions.len(), s.business_date, "state")?;
+    check_snapshots(
+        &s.snapshots,
+        &s.issued,
+        p.positions.len(),
+        s.business_date,
+        "state",
+    )?;
     let (instalments, adjusted_last) = instalment_slots(&s)?;
     Ok(LiveAccount::from_state(
         p,
@@ -489,6 +499,7 @@ fn instalment_slots(s: &AccountState) -> Result<(Vec<Option<Instalment>>, Option
 
 pub fn check_snapshots(
     snapshots: &[(Date, Vec<Decimal>)],
+    issued: &[IssuedPostings],
     positions_len: usize,
     business_date: Date,
     what: &str,
@@ -511,6 +522,11 @@ pub fn check_snapshots(
             )));
         }
         prev = Some(*d);
+    }
+    if !issued.is_sorted_by(|a, b| a.value_date < b.value_date) {
+        return Err(Error::AccountMismatch(format!(
+            "{what}'s issued postings are not in strictly increasing date order"
+        )));
     }
     Ok(())
 }

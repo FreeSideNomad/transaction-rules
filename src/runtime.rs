@@ -234,6 +234,7 @@ pub struct Applied {
 pub struct AccountTypeRuntime {
     product: AccountType,
     pub(crate) shape_hash: u64,
+    pub(crate) rule_hashes: Vec<u64>,
     expressions: Expressions,
     pub(crate) account_expressions: AccountExpressions,
     pub(crate) rate_methods: RateMethods,
@@ -403,9 +404,11 @@ impl RuntimeBuilder {
         let runtime_id = NEXT_RUNTIME_ID.fetch_add(1, Ordering::Relaxed);
         let plan = Arc::new(build_product_plan(&self.product, &expressions, runtime_id)?);
         let shape_hash = self.product.shape_hash();
+        let rule_hashes = crate::issued::rule_hashes(&self.product);
         Ok(AccountTypeRuntime {
             product: self.product,
             shape_hash,
+            rule_hashes,
             expressions,
             account_expressions: AccountExpressions::new(
                 account_env,
@@ -593,11 +596,12 @@ impl AccountTypeRuntime {
         }
     }
 
-    const fn ctx(&self) -> live::Ctx<'_> {
+    fn ctx(&self) -> live::Ctx<'_> {
         live::Ctx {
             p: &self.product,
             b: &self.expressions,
             shape_hash: self.shape_hash,
+            rule_hashes: &self.rule_hashes,
         }
     }
 
@@ -675,7 +679,9 @@ impl AccountTypeRuntime {
     /// The account is on the state's [`business_date`](AccountState::business_date), which must be
     /// the day the saved balances belong to. If that is in the past, load the state as it was saved
     /// and [`advance`](Self::advance) the account to today. Changing the date before loading skips the
-    /// day-ends between, and their interest and instalments are lost without an error.
+    /// day-ends between without an error, and their interest and instalments are missing. A later
+    /// back-valued posting to a day before the gap runs the skipped days and books what they should
+    /// have posted as adjustments; back-valuing to a skipped day is refused.
     ///
     /// # Errors
     ///
@@ -770,9 +776,9 @@ impl AccountTypeRuntime {
     /// # Errors
     ///
     /// Not a live account of this runtime; postings of an earlier call not taken yet; the value
-    /// date is not before the business date, is before the start date or is too far back; a `history`
-    /// posting is outside the re-run or of an unknown type; the history is incomplete, as far as the
-    /// balances show it; a formula fails.
+    /// date is not before the business date, is before the start date or is too far back; the
+    /// history is not exactly what was issued for the days run again; one of those days was posted
+    /// under a product version with other position rules; a formula fails.
     pub fn post_back_valued(
         &self,
         acc: &mut LiveAccount,
@@ -784,8 +790,7 @@ impl AccountTypeRuntime {
         live::post_back_valued(&self.ctx(), acc, tx, history)
     }
 
-    /// Reverse one external posting, such as a returned cheque, a failed direct debit or a keying
-    /// error, and everything it triggered: run the days from its value date again without it.
+    /// Reverse one external posting, such as a returned cheque, a bounced payment or a keying error, and everything it triggered: run the days from its value date again without it.
     /// That date is the business date or at most `max_back_value_days` before it. `history` is every
     /// stored posting from that date on, the posting itself included, as for
     /// [`post_back_valued`](Self::post_back_valued).
@@ -796,10 +801,13 @@ impl AccountTypeRuntime {
     /// - an adjustment per (value date, recomputed type) that changed otherwise.
     ///
     /// **Store these too, and delete nothing.** Pass a posting and its reversal in later histories
-    /// like all others: a re-run leaves out both. Passing only one of them is an error.
+    /// like all others: a re-run leaves out both.
     ///
     /// The account is then as if the posting had never been made, except that:
-    /// - frozen postings that it did not trigger stay as they were;
+    /// - frozen postings that it did not trigger stay as they were, and frozen postings *not* made
+    ///   because it counted stay unmade. A frozen late fee on the 5th, which a payment on the 1st
+    ///   stopped, does not come back when that payment bounces on the 10th. Post the fee yourself,
+    ///   back-valued if it should count from the 5th, or do not freeze its type;
     /// - instalment amounts solved while it counted stay: solve again if they should change;
     /// - the days run again use today's terms, as in every re-run;
     /// - a reversal is never rejected, so a product constraint can be false afterwards.
@@ -811,8 +819,9 @@ impl AccountTypeRuntime {
     ///
     /// Not a live account of this runtime; there are untaken postings and `sequence` is not one of
     /// them; `sequence` is not in the history, is already reversed, or is a scheduled, triggered or
-    /// adjustment posting; its value date is too far back; the history is not valid, or is
-    /// incomplete, as far as the balances show it; a formula fails. An error leaves the account
+    /// adjustment posting; its value date is too far back; the history is not exactly what was
+    /// issued for the days run again; one of those days was posted under a product version with other
+    /// position rules; a formula fails. An error leaves the account
     /// unchanged.
     pub fn reverse(
         &self,
@@ -877,6 +886,7 @@ impl AccountTypeRuntime {
                 business_date: acc.business_date,
                 next_sequence: acc.next_sequence,
                 snapshots: acc.snapshots.clone(),
+                issued: acc.issued.clone(),
                 instalments: acc.instalments.clone(),
                 adjusted_last: acc.adjusted_last,
             };

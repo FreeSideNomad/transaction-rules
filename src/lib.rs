@@ -131,6 +131,7 @@ mod diff;
 mod error;
 mod expressions;
 mod forecast;
+mod issued;
 mod live;
 mod model;
 mod named;
@@ -152,6 +153,7 @@ pub use diff::{TransactionDifference, valuation_difference};
 pub use error::{Error, PendingStaleReason};
 pub use expressions::Expressions;
 pub use forecast::group_by_date;
+pub use issued::IssuedPostings;
 pub use live::{Pending, PostOutcome};
 pub use model::{
     AccountType, ExternalTransaction, InstalmentType, NamedFormula, Op, RateTier, RateType, Rule,

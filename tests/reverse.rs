@@ -189,13 +189,14 @@ impl<'a> Host<'a> {
         self.check();
     }
 
-    /// The saved account without its next sequence.
+    /// The saved account without its next sequence and what it issued, which show its mistakes.
     fn state(&mut self) -> serde_json::Value {
         self.take();
         let state = self.rt.save_state(&self.acc).unwrap();
         let mut json = serde_json::to_value(state).unwrap();
-        let next = json.as_object_mut().unwrap().remove("next_sequence");
-        assert!(next.is_some());
+        for field in ["next_sequence", "issued"] {
+            assert!(json.as_object_mut().unwrap().remove(field).is_some());
+        }
         json
     }
 
@@ -457,7 +458,7 @@ fn valuation_difference_ignores_action_dates() {
 }
 
 #[test]
-fn a_history_with_impossible_action_dates_is_refused() {
+fn a_history_with_a_changed_action_date_is_refused() {
     let rt = AccountTypeRuntime::new(savings()).unwrap();
     let mut host = with_cheque(&rt);
     host.reverse(2).unwrap();
@@ -476,7 +477,8 @@ fn a_history_with_impossible_action_dates_is_refused() {
         let e = rt
             .post_back_valued(&mut host.acc.clone(), &tx, &since(&stored, from))
             .unwrap_err();
-        let start = format!("history posting {n} has action date {action}; ");
+        let date = stored[n].value_date;
+        let start = format!("the history is not what was issued for value date {date}: ");
         assert!(e.message().starts_with(&start), "{e}");
     }
 }
@@ -556,7 +558,7 @@ fn a_posting_can_be_reversed_for_max_back_value_days() {
     assert_eq!(e, too_far(start, d(2027, 1, 2)));
 }
 
-/// Every stored posting that moves money must be passed, to `reverse` and to later re-runs.
+/// Every stored posting must be passed, to `reverse` and to later re-runs.
 #[test]
 fn a_history_with_a_posting_left_out_is_refused() {
     let rt = AccountTypeRuntime::new(savings()).unwrap();
@@ -566,10 +568,18 @@ fn a_history_with_a_posting_left_out_is_refused() {
         let kept = history.iter().filter(|t| t.sequence != sequence);
         kept.cloned().collect()
     };
-    let incomplete = "the history does not add up to the account's";
+    let one_missing = |history: &[Transaction], t: &Transaction| {
+        let n = history.iter().filter(|h| h.value_date == t.value_date);
+        let (n, date) = (n.count(), t.value_date);
+        format!(
+            "not what was issued for value date {date}: it has {} of {n} postings, 1 missing",
+            n - 1
+        )
+    };
     let history = since(&host.stored, from);
     for t in history.iter().filter(|t| t.sequence != 2) {
-        refused(&host, 2, &without(&history, t.sequence), incomplete);
+        let reason = one_missing(&history, t);
+        refused(&host, 2, &without(&history, t.sequence), &reason);
     }
 
     host.reverse(2).unwrap();
@@ -582,22 +592,99 @@ fn a_history_with_a_posting_left_out_is_refused() {
     assert_eq!(later(&history).unwrap(), PostOutcome::Posted);
     for t in &history {
         let e = later(&without(&history, t.sequence)).unwrap_err();
-        let reason = match (t.sequence, t.reverses) {
-            (sequence @ 2..=4, _) => format!("reverses posting {sequence}, which is missing"),
-            (_, Some(n @ 3..=4)) => format!(
-                "history posting {n} was triggered by posting {}, which is reversed",
-                n - 1
-            ),
-            _ => incomplete.into(),
-        };
-        assert!(e.message().contains(&reason), "{e}");
+        assert!(e.message().contains(&one_missing(&history, t)), "{e}");
     }
 }
 
-/// The history cannot show how a set position came about, nor what an internal type changed: such
-/// positions do not make it incomplete, and the re-run gets them right.
+/// The pattern in GUIDE for payments that can fail: the schedule posts what is due, and an external
+/// payment settles it.
 #[test]
-fn set_positions_and_internal_types_do_not_count_as_missing() {
+fn a_failed_payment_is_due_again() {
+    let mut p = AccountType::new("loan");
+    p.max_back_value_days = 30;
+    p.add_position_type("balance");
+    p.add_position_type("due");
+    p.add_property_type("instalment");
+    p.add_transaction_type("advance", false).credit("balance");
+    p.add_transaction_type("instalment_due", false)
+        .credit("due");
+    p.add_transaction_type("payment", false)
+        .debit("due")
+        .debit("balance");
+    let start = "account.start_date + months(1)";
+    p.add_schedule_type(ScheduleType::new(
+        "monthly",
+        Frequency::Monthly,
+        EndType::NoEnd,
+        "1",
+        start,
+    ));
+    p.add_scheduled_transaction(
+        "instalment",
+        "monthly",
+        Timing::StartOfDay,
+        "instalment_due",
+        "account.instalment",
+    );
+    let rt = AccountTypeRuntime::new(p).unwrap();
+    let params = OpenParams::new(d(2027, 1, 1)).with_property("instalment", dec!(100));
+    let mut host = Host::new(&rt, params);
+    host.post("advance", dec!(1100), d(2027, 1, 1)).unwrap();
+    host.advance(d(2027, 2, 1));
+    let payment = host.post("payment", dec!(100), d(2027, 2, 1)).unwrap();
+    assert_eq!(host.acc.positions(), [dec!(1000), dec!(0)]);
+    host.advance(d(2027, 2, 5));
+    host.reverse(payment).unwrap();
+    assert_eq!(host.acc.positions(), [dec!(1100), dec!(100)]);
+}
+
+/// A frozen late fee that was not made because the customer had paid stays unmade when the payment
+/// bounces; the host posts it. Without `frozen` the re-run makes it.
+#[test]
+fn a_frozen_posting_that_was_not_made_stays_unmade() {
+    let mut p = AccountType::new("loan");
+    p.max_back_value_days = 30;
+    p.add_position_type("fees");
+    p.add_position_type("paid");
+    p.add_transaction_type("payment", false).credit("paid");
+    p.add_transaction_type("late_fee", false).credit("fees");
+    let fifth = "date(2027, 2, 5)";
+    p.add_schedule_type(ScheduleType::new(
+        "fifth",
+        Frequency::Monthly,
+        EndType::NoEnd,
+        "1",
+        fifth,
+    ));
+    p.add_scheduled_transaction(
+        "late_fee",
+        "fifth",
+        Timing::StartOfDay,
+        "late_fee",
+        "account.paid < 100 ? 25 : 0",
+    );
+    for frozen in [true, false] {
+        p.transaction_types[1].frozen = frozen;
+        let rt = AccountTypeRuntime::new(p.clone()).unwrap();
+        let mut host = Host::new(&rt, OpenParams::new(d(2027, 2, 1)));
+        let payment = host.post("payment", dec!(100), d(2027, 2, 1)).unwrap();
+        host.advance(d(2027, 2, 10));
+        host.reverse(payment).unwrap();
+        let fee = if frozen { dec!(0) } else { dec!(25) };
+        assert_eq!(host.position("fees"), fee);
+        if frozen {
+            host.post("late_fee", dec!(25), d(2027, 2, 5)).unwrap();
+            assert_eq!(host.position("fees"), dec!(25));
+            // a later re-run keeps it
+            host.post("payment", dec!(1), d(2027, 2, 2)).unwrap();
+            assert_eq!(host.position("fees"), dec!(25));
+        }
+    }
+}
+
+/// Internal types are not issued, so they do not make a history incomplete.
+#[test]
+fn internal_types_do_not_count_as_missing() {
     let mut p = AccountType::new("meter");
     p.add_position_type("level");
     p.add_position_type("readings");
@@ -616,7 +703,7 @@ fn set_positions_and_internal_types_do_not_count_as_missing() {
     assert_eq!(host.acc.positions(), [dec!(5), dec!(1)]);
 }
 
-/// A reversal must match the posting it names, and only one may name it.
+/// A reversal must be passed as it was issued, and only once.
 #[test]
 fn a_changed_reversal_is_refused() {
     let rt = AccountTypeRuntime::new(savings()).unwrap();
@@ -642,7 +729,7 @@ fn a_changed_reversal_is_refused() {
         let mut history = history.clone();
         edit(&mut history[at]);
         let m = later(&history);
-        assert!(m.contains("which it does not match"), "{m}");
+        assert!(m.contains("the history is not what was issued"), "{m}");
     }
     let mut twice = history.clone();
     twice.push(Transaction {
@@ -650,7 +737,7 @@ fn a_changed_reversal_is_refused() {
         ..history[at].clone()
     });
     let m = later(&twice);
-    assert!(m.contains("which is reversed twice"), "{m}");
+    assert!(m.contains("1 too many"), "{m}");
 }
 
 // ---- properties ----------------------------------------------------------------------------

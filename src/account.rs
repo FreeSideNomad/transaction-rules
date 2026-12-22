@@ -3,6 +3,7 @@ use crate::calendars::{CalendarBinding, bind_schedule, compute_calendar_hash};
 use crate::dates::{add_offset, days_from, offset_from};
 use crate::error::{Error, schedule_error};
 use crate::expressions::Expressions;
+use crate::issued::IssuedPostings;
 use crate::model::{AccountType, ScheduleType, Transaction, index_of};
 use crate::plan::{Plan, SchedRef, account_plan, evaluate_schedule_bodies, plan_with_rules};
 use crate::rules::{AccountRule, CheckCtx, DateValue, check_attach};
@@ -238,6 +239,8 @@ pub struct LiveAccount {
     pub(crate) next_sequence: u64,
     /// Positions before start-of-day processing, by day, oldest first.
     pub(crate) snapshots: Vec<(Date, Vec<Decimal>)>,
+    /// The postings issued for each value date of the snapshots that has any, oldest first.
+    pub(crate) issued: Vec<IssuedPostings>,
     /// Instalment amounts, by day offset from the start date (empty without an instalment).
     #[serde(
         default,
@@ -1027,14 +1030,15 @@ impl LiveAccount {
         self.business_date
     }
 
-    /// Lightweight clone for `pending`: shares rules and plan, skips snapshots and untaken
-    /// postings that day-end evaluation never reads.
+    /// Lightweight clone for `pending`: shares rules and plan, skips snapshots, issued
+    /// and untaken postings that day-end evaluation never reads.
     pub(crate) fn clone_for_pending(&self) -> Self {
         Self {
             core: self.core.clone_for_pending(),
             business_date: self.business_date,
             next_sequence: self.next_sequence,
             snapshots: Vec::new(),
+            issued: Vec::new(),
             instalments: self.instalments.clone(),
             adjusted_last: self.adjusted_last,
             terms_hash: self.terms_hash,
@@ -1079,6 +1083,7 @@ impl LiveAccount {
             business_date: s.business_date,
             next_sequence: s.next_sequence,
             snapshots: s.snapshots,
+            issued: s.issued,
             instalments,
             adjusted_last,
             terms_hash: 0,
@@ -1097,6 +1102,7 @@ impl LiveAccount {
         }
         crate::state::check_snapshots(
             &acc.snapshots,
+            &acc.issued,
             p.positions.len(),
             acc.business_date,
             "account",

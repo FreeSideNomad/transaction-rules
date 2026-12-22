@@ -24,12 +24,16 @@ Breaking, with no migration: products, saved accounts and pending day-ends from 
 - **Every posting has an `action_date`,** the day it was booked; `value_date` is the day it counts
   from. The engine sets it. They differ only on live accounts, for back-valued postings, what those
   trigger, adjustments and reversals: these are booked on the business date. It is required in JSON, so
-  postings and forecast accounts saved by 0.4 are refused; a history with an action date before the
-  value date, after the business date or out of order is refused too.
-- `post_back_valued` and a back-dated `apply_changes` refuse an incomplete history with
-  `Error::InvalidParams`: one whose postings do not add up to the change in the account's positions
-  since the first day run again. They used to return adjustments for the difference. An application
-  that deletes a posting from its store and lets a re-run correct the rest must use `reverse`.
+  postings and forecast accounts saved by 0.4 are refused.
+- `post_back_valued` and a back-dated `apply_changes` refuse with `Error::InvalidParams` any history
+  that is not exactly what the account issued for the days run again: with a posting missing, added or
+  changed. They used to return adjustments for the difference. An application that deletes a posting
+  from its store and lets a re-run correct the rest must use `reverse`.
+- For this, `AccountState` has a new field, `issued`: per day of the snapshots, an `IssuedPostings` with
+  the number and digests of the postings issued. It is required, so states and live accounts saved by
+  0.4 are refused.
+- Days cannot be run again (`Error::AccountMismatch`) if a type posted on them had other position
+  rules in the product version of that time. This changed balances without a posting.
 - Formulas are type-checked when the runtime is built, and account rules when they are checked or
   attached. The built-in names have declared types, so `account.start_date + 1` or
   `value_date + account.balance` is refused there and not on the first day it runs. So is a formula
@@ -66,7 +70,7 @@ Breaking, with no migration: products, saved accounts and pending day-ends from 
 
 New:
 - **`AccountTypeRuntime::reverse`** takes one external posting out of a live account, such as a returned
-  cheque or a failed direct debit, with everything it triggered, and runs the days from its value date
+  cheque or a bounced payment, with everything it triggered, and runs the days from its value date
   again without it. Nothing is deleted: it returns reversals, whose `reverses` names the posting they
   take out, and adjustments. The application stores them and passes them in later histories like any
   other posting. The guide now states the rule that postings are only ever added.

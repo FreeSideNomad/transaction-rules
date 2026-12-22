@@ -5,7 +5,8 @@ use crate::dates::{add_days, days_from};
 use crate::error::{Error, PendingStaleReason};
 use crate::expressions::Expressions;
 use crate::forecast::{apply_rules, round_for};
-use crate::model::{AccountType, ExternalTransaction, Op, Timing, Transaction};
+use crate::issued;
+use crate::model::{AccountType, ExternalTransaction, Timing, Transaction};
 use crate::plan::eval_expr;
 use jiff::civil::Date;
 use rust_decimal::Decimal;
@@ -33,6 +34,7 @@ pub struct Ctx<'a> {
     pub(crate) p: &'a AccountType,
     pub(crate) b: &'a Expressions,
     pub(crate) shape_hash: u64,
+    pub(crate) rule_hashes: &'a [u64],
 }
 
 /// The stored postings of a back-valuation, indexed for the re-run.
@@ -308,10 +310,20 @@ pub fn start_day(c: &Ctx, acc: &mut LiveAccount, mode: &mut Mode, d: Date) -> Re
     run_scheduled(c, acc, mode, d, Timing::StartOfDay)
 }
 
-/// Keep the snapshots of the business date and the `n` days before it.
+/// Remember the untaken postings from index `first` on, just issued. Called once nothing can fail
+/// any more, so a rollback need not undo it.
+fn record_issued(c: &Ctx, acc: &mut LiveAccount, first: usize) {
+    for t in &acc.core.transactions[first..] {
+        issued::record(&mut acc.issued, t, c.rule_hashes);
+    }
+}
+
+/// Keep the snapshots and the issued postings of the business date and the `n` days before it.
 pub fn trim_snapshots(acc: &mut LiveAccount, open: Date, n: u32) {
     acc.snapshots
         .retain(|(d, _)| days_from(*d, open) <= i64::from(n));
+    acc.issued
+        .retain(|day| days_from(day.value_date, open) <= i64::from(n));
 }
 
 /// A rejection if a validation of type `tt` is false for `tx` (E5).
@@ -379,12 +391,14 @@ pub fn open_live(
         business_date: start,
         next_sequence: 0,
         snapshots: Vec::new(),
+        issued: Vec::new(),
         instalments,
         adjusted_last: None,
         terms_hash: 0,
     };
     acc.terms_hash = acc.live_terms_hash();
     start_day(c, &mut acc, &mut Mode::live(), start)?;
+    record_issued(c, &mut acc, 0);
     Ok(acc)
 }
 
@@ -397,7 +411,11 @@ pub fn advance(c: &Ctx, acc: &mut LiveAccount, to: Date) -> Result<(), Error> {
     }
     let rollback = Rollback::take(acc, true);
     match advance_days(c, acc, open, to) {
-        Ok(()) => Ok(()),
+        Ok(()) => {
+            record_issued(c, acc, rollback.untaken);
+            trim_snapshots(acc, to, c.p.max_back_value_days);
+            Ok(())
+        }
         Err(e) => {
             rollback.restore(acc);
             Err(e)
@@ -438,7 +456,10 @@ pub fn post(
     let result = post_one(c, acc, &mut Mode::live(), tt, open, tx.amount, false, None)
         .and_then(|()| check_constraints(c, acc, open));
     match result {
-        Ok(None) => Ok(PostOutcome::Posted),
+        Ok(None) => {
+            record_issued(c, acc, rollback.untaken);
+            Ok(PostOutcome::Posted)
+        }
         Ok(Some(rejected)) => {
             rollback.restore(acc);
             Ok(rejected)
@@ -451,8 +472,15 @@ pub fn post(
 }
 
 impl History {
-    /// Index `history` for a re-run from `v` to `open` (E10.2).
-    fn new(p: &AccountType, history: &[Transaction], v: Date, open: Date) -> Result<Self, Error> {
+    /// Check `history` against what was issued, and index it for a re-run from `v` to `open` (E10.2).
+    fn new(
+        c: &Ctx,
+        acc: &LiveAccount,
+        history: &[Transaction],
+        v: Date,
+        open: Date,
+    ) -> Result<Self, Error> {
+        issued::check(c.p, c.rule_hashes, &acc.issued, history, v, open)?;
         let mut h = Self {
             external: BTreeMap::new(),
             frozen: HashMap::new(),
@@ -461,45 +489,9 @@ impl History {
         };
         let mut sorted: Vec<&Transaction> = history.iter().collect();
         sorted.sort_by_key(|t| t.sequence);
-        let reversed = reversed_postings(&sorted)?;
-        let mut seen_sequences = HashSet::with_capacity(sorted.len());
-        let mut last_action = Date::MIN;
+        let reversed: HashSet<u64> = history.iter().filter_map(|t| t.reverses).collect();
         for t in sorted {
-            if !seen_sequences.insert(t.sequence) {
-                return Err(Error::InvalidParams(format!(
-                    "history contains duplicate posting sequence {}",
-                    t.sequence
-                )));
-            }
-            if t.parent.is_some_and(|parent| parent >= t.sequence) {
-                return Err(Error::InvalidParams(format!(
-                    "history posting {} has invalid parent sequence {:?}",
-                    t.sequence, t.parent
-                )));
-            }
-            if t.value_date < v || t.value_date > open {
-                return Err(Error::InvalidParams(format!(
-                    "history posting {} has value date {}, outside {v}..={open}",
-                    t.sequence, t.value_date
-                )));
-            }
-            if t.action_date < t.value_date.max(last_action) || t.action_date > open {
-                return Err(Error::InvalidParams(format!(
-                    "history posting {} has action date {}; it cannot be before its value date {}, \
-                     before the action date of an earlier posting or after the business date {open}",
-                    t.sequence, t.action_date, t.value_date
-                )));
-            }
-            last_action = t.action_date;
-            let ty = p
-                .transaction_types
-                .get(usize::from(t.transaction_type))
-                .ok_or_else(|| {
-                    Error::InvalidParams(format!(
-                        "history posting {} has unknown transaction type {}",
-                        t.sequence, t.transaction_type
-                    ))
-                })?;
+            let ty = &c.p.transaction_types[usize::from(t.transaction_type)];
             if t.adjustment || reversed.contains(&t.sequence) {
                 continue; // these count in the totals only
             }
@@ -517,52 +509,6 @@ impl History {
         }
         Ok(h)
     }
-}
-
-/// The sequences of the postings that reversals in `history` take out.
-fn reversed_postings(history: &[&Transaction]) -> Result<HashSet<u64>, Error> {
-    let invalid = |t: &Transaction, what: String| {
-        Err(Error::InvalidParams(format!(
-            "history posting {} {what}",
-            t.sequence
-        )))
-    };
-    let mut reversed = HashSet::new();
-    for r in history {
-        let Some(sequence) = r.reverses else { continue };
-        let Some(t) = history.iter().find(|t| t.sequence == sequence) else {
-            return invalid(
-                r,
-                format!("reverses posting {sequence}, which is missing: pass both"),
-            );
-        };
-        let key = |t: &Transaction| (t.value_date, t.transaction_type);
-        if t.adjustment || key(t) != key(r) || t.amount != -r.amount {
-            return invalid(
-                r,
-                format!("reverses posting {sequence}, which it does not match"),
-            );
-        }
-        if !reversed.insert(sequence) {
-            return invalid(
-                r,
-                format!("reverses posting {sequence}, which is reversed twice"),
-            );
-        }
-    }
-    for t in history.iter().filter(|t| !t.adjustment) {
-        if let Some(parent) = t.parent.filter(|parent| reversed.contains(parent)) {
-            if !reversed.contains(&t.sequence) {
-                return invalid(
-                    t,
-                    format!(
-                        "was triggered by posting {parent}, which is reversed, but its own reversal is missing"
-                    ),
-                );
-            }
-        }
-    }
-    Ok(reversed)
 }
 
 /// Reverse the external posting `sequence` and what it triggered.
@@ -608,7 +554,7 @@ pub fn reverse(
     // The caller cannot leave out untaken postings of earlier days, such as an adjustment.
     let first_untaken = untaken.first().map_or(u64::MAX, |t| t.sequence);
     all.retain(|t| t.sequence < first_untaken || t.value_date >= from);
-    let mut index = History::new(c.p, &all, from, open)?;
+    let mut index = History::new(c, acc, &all, from, open)?;
     for day in index.external.values_mut() {
         day.retain(|t| t.sequence != sequence);
     }
@@ -651,7 +597,7 @@ pub fn post_back_valued(
     check_replay_window(acc, v, open, n)?;
     let tt = c.p.transaction_type(&tx.transaction_type)?;
     let snapshot = replay_snapshot(acc, v)?;
-    let index = History::new(c.p, history, v, open)?;
+    let index = History::new(c, acc, history, v, open)?;
     let rollback = Rollback::take(acc, true);
     match rerun(
         c,
@@ -711,57 +657,9 @@ pub fn apply_changes_live(
         let n = c.p.max_back_value_days;
         check_replay_window(next, from, open, n)?;
         let snapshot = replay_snapshot(next, from)?;
-        let index = History::new(c.p, history, from, open)?;
+        let index = History::new(c, next, history, from, open)?;
         rerun(c, next, from, None, history, index, snapshot, open, false)?;
         trim_snapshots(next, open, n);
-    }
-    Ok(())
-}
-
-/// Check that `history` accounts for every position's change since `snapshot`. It cannot for a
-/// position that a type sets or an internal type changes, so those are not checked.
-fn check_complete(
-    c: &Ctx,
-    acc: &LiveAccount,
-    history: &[Transaction],
-    snapshot: &[Decimal],
-) -> Result<(), Error> {
-    let overflow = || Error::Arithmetic("overflow summing the history".into());
-    let rules = &acc.core.plan.tx_rules;
-    let mut expected: Vec<Option<Decimal>> = snapshot.iter().copied().map(Some).collect();
-    for (ty, rules) in c.p.transaction_types.iter().zip(rules) {
-        for &(op, position) in rules {
-            if ty.internal || op == Op::Set {
-                expected[position] = None;
-            }
-        }
-    }
-    for t in history {
-        for &(op, position) in &rules[usize::from(t.transaction_type)] {
-            if let Some(sum) = &mut expected[position] {
-                *sum = match op {
-                    Op::Debit => sum.checked_sub(t.amount),
-                    _ => sum.checked_add(t.amount),
-                }
-                .ok_or_else(overflow)?;
-            }
-        }
-    }
-    for (i, (expected, now)) in expected.iter().zip(&acc.core.positions).enumerate() {
-        let Some(expected) = expected else { continue };
-        // the order of adding can change the last of 28 digits
-        let missing = now
-            .checked_sub(*expected)
-            .ok_or_else(overflow)?
-            .round_dp(6)
-            .normalize();
-        if !missing.is_zero() {
-            return Err(Error::InvalidParams(format!(
-                "the history does not add up to the account's '{}': {missing} is missing. Pass \
-                 every stored posting from the first day on, with adjustments and reversals",
-                c.p.positions[i]
-            )));
-        }
     }
     Ok(())
 }
@@ -780,7 +678,6 @@ pub fn rerun(
     open: Date,
     check: bool,
 ) -> Result<Option<PostOutcome>, Error> {
-    check_complete(c, acc, history, &snapshot)?;
     acc.core.positions = snapshot;
     acc.snapshots.retain(|(d, _)| *d < from);
     let mut mode = Mode {
@@ -800,6 +697,7 @@ pub fn rerun(
         }
     }
     acc.core.transactions = adjustments(c, acc, mode, history)?;
+    record_issued(c, acc, 0);
     Ok(None)
 }
 
@@ -1042,7 +940,9 @@ pub fn roll(c: &Ctx, acc: &mut LiveAccount, p: &Pending) -> Result<(), Error> {
     acc.snapshots.push((next, p.snapshot.clone()));
     acc.core.positions.clone_from(&p.positions);
     acc.next_sequence = p.next_sequence;
+    let first = acc.core.transactions.len();
     acc.core.transactions.extend(p.postings.iter().cloned());
+    record_issued(c, acc, first);
     acc.business_date = next;
     trim_snapshots(acc, next, c.p.max_back_value_days);
     Ok(())
