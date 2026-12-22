@@ -851,6 +851,22 @@ between calls ([`AccountTypeRuntime::open_live`](crate::AccountTypeRuntime::open
   mistake is put right by further postings. So the application stores every posting it takes and
   deletes none, and after every call the postings, stored and untaken, add up to the account's
   positions (except positions that a type sets or an internal type changes).
+* **Value date and action date.** Each posting has both: `value_date`, the day from which it counts,
+  and `action_date`, the day on which it was booked. The engine sets the action date, it is not an
+  input, and it never changes. A posting of the day being processed has the same date in both, on a
+  live account, in `pending` and in a forecast. A back-valued posting, what it triggers, and every
+  adjustment and reversal are booked on the open day, for an earlier value date. For example, a
+  payment that is reversed because it bounced:
+
+  | value date | action date | amount  | |
+  |------------|-------------|---------|---|
+  | 1 February | 1 February  | 100.00  | the payment |
+  | 1 February | 10 February | -100.00 | its reversal, booked when it bounced |
+
+  Interest is right from 1 February, and a report as of 9 February still shows the payment: select by
+  value date for what the balance should have been, and by action date for what was known. The action
+  date is never before the value date and never goes back from one `sequence` to the next. A re-run
+  compares amounts per value date, never action dates, and a history with impossible ones is refused.
 * **Reversing a posting.** [`reverse`](crate::AccountTypeRuntime::reverse) takes out one external
   posting: a returned cheque, a failed direct debit, a keying error. It must be on the open day or at most
   `max_back_value_days` before it. As in back-valuation, the days from its value date are run again,

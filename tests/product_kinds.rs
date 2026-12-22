@@ -107,11 +107,19 @@ fn position_names_resolve_from_indexes() {
 }
 
 #[test]
-fn transactions_default_and_deserialise_without_the_new_fields() {
-    let t: Transaction = serde_json::from_str(
-        r#"{"value_date":"2025-01-01","transaction_type":0,"amount":"1","system_generated":false}"#,
-    )
-    .unwrap();
+fn a_saved_posting_needs_both_dates_but_not_the_live_fields() {
+    let mut json = serde_json::json!({
+        "value_date": "2025-01-01",
+        "transaction_type": 0,
+        "amount": "1",
+        "system_generated": false,
+    });
+    let e = serde_json::from_value::<Transaction>(json.clone()).unwrap_err();
+    assert_eq!(e.to_string(), "missing field `action_date`");
+    json["action_date"] = "2025-01-02".into();
+    let t: Transaction = serde_json::from_value(json).unwrap();
+    assert_eq!(t.action_date, Date::new(2025, 1, 2).unwrap());
+    assert_eq!(t.reverses, None);
     assert_eq!(
         (t.sequence, t.parent, t.adjustment, t.positions_after.len()),
         (0, None, false, 0)

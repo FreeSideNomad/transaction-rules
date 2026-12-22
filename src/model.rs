@@ -689,8 +689,15 @@ impl AccountType {
 /// A posted transaction.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Transaction {
-    /// Value date.
+    /// The day from which the posting counts.
     pub value_date: Date,
+    /// The day on which the posting was booked. The engine sets it and never changes it.
+    ///
+    /// A posting made while its value date is processed, on a live account or in a forecast, has
+    /// that date. On a live account the later open day is the action date of a back-valued posting,
+    /// of what it triggers, and of every adjustment and reversal. So it is never before the value
+    /// date, and never goes back from one `sequence` to the next.
+    pub action_date: Date,
     /// Index into [`AccountType::transaction_types`]; see [`AccountType::transaction_type_name`].
     pub transaction_type: u16,
     /// Amount as posted: rounded to the cent unless the type keeps maximum precision.

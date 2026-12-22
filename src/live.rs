@@ -159,8 +159,15 @@ pub fn post_one(
         None
     };
     if !internal {
+        // the open day is still the day before while the start of a day is processed
+        let action_date = if mode.history.is_some() {
+            acc.open_day
+        } else {
+            d
+        };
         let t = Transaction {
             value_date: d,
+            action_date,
             transaction_type: crate::model::type_index(tt),
             amount,
             system_generated: system,
@@ -456,6 +463,7 @@ impl History {
         sorted.sort_by_key(|t| t.sequence);
         let reversed = reversed_postings(&sorted)?;
         let mut seen_sequences = HashSet::with_capacity(sorted.len());
+        let mut last_action = Date::MIN;
         for t in sorted {
             if !seen_sequences.insert(t.sequence) {
                 return Err(Error::InvalidParams(format!(
@@ -475,6 +483,14 @@ impl History {
                     t.sequence, t.value_date
                 )));
             }
+            if t.action_date < t.value_date.max(last_action) || t.action_date > open {
+                return Err(Error::InvalidParams(format!(
+                    "history posting {} has action date {}; it cannot be before its value date {}, \
+                     before the action date of an earlier posting or after the open day {open}",
+                    t.sequence, t.action_date, t.value_date
+                )));
+            }
+            last_action = t.action_date;
             let ty = p
                 .transaction_types
                 .get(usize::from(t.transaction_type))
@@ -887,6 +903,7 @@ fn adjustments(
             add((t.value_date, t.transaction_type), -amount)?;
         }
         returned.push(Transaction {
+            action_date: acc.open_day,
             amount,
             system_generated: true,
             sequence: next_sequence(acc)?,
@@ -905,6 +922,7 @@ fn adjustments(
         let sequence = next_sequence(acc)?;
         returned.push(Transaction {
             value_date: date,
+            action_date: acc.open_day,
             transaction_type: ty,
             amount,
             system_generated: true,

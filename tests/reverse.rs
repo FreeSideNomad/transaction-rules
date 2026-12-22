@@ -76,6 +76,8 @@ struct Host<'a> {
     stored: Vec<Transaction>,
     /// Everything issued so far, stored or not taken yet.
     issued: Vec<Transaction>,
+    /// The open day after the last step.
+    open: Date,
 }
 
 impl<'a> Host<'a> {
@@ -83,6 +85,7 @@ impl<'a> Host<'a> {
         let acc = rt.open_live(params).unwrap();
         let mut host = Self {
             rt,
+            open: acc.open_day(),
             acc,
             stored: Vec::new(),
             issued: Vec::new(),
@@ -92,15 +95,26 @@ impl<'a> Host<'a> {
     }
 
     /// What was issued is still there, unchanged and in its place; sequences run on without a gap;
-    /// and the postings add up to every position that no internal or setting type changes.
+    /// what this step added was booked during it; and the postings add up to every position that no
+    /// internal or setting type changes.
     fn check(&mut self) {
         let mut all = self.stored.clone();
         all.extend_from_slice(self.acc.transactions());
         assert!(all.len() >= self.issued.len(), "a posting is gone");
-        assert_eq!(all[..self.issued.len()], self.issued[..]);
+        let (old, new) = all.split_at(self.issued.len());
+        assert_eq!(old, &self.issued[..]);
         for (n, t) in all.iter().enumerate() {
             assert_eq!(t.sequence, n as u64);
+            assert!(t.value_date <= t.action_date, "{t:?}");
         }
+        assert!(all.is_sorted_by_key(|t| t.action_date));
+        for t in new {
+            assert!((self.open..=self.acc.open_day()).contains(&t.action_date));
+            if self.open < self.acc.open_day() {
+                assert_eq!(t.value_date, t.action_date);
+            }
+        }
+        self.open = self.acc.open_day();
 
         let p = self.rt.product();
         for (position, now) in p.positions.iter().zip(self.acc.positions()) {
@@ -252,6 +266,7 @@ fn a_returned_cheque_is_reversed_with_all_it_triggered() {
     for (n, t) in returned.iter().enumerate() {
         assert!(t.adjustment && t.system_generated);
         assert_eq!(t.parent, (n > 0).then_some(first));
+        assert_eq!(t.action_date, d(2027, 1, 4));
     }
     assert_eq!(returned[0].positions_after, [(0, dec!(1000))]);
     assert_eq!(host.position("balance"), dec!(1000));
@@ -343,6 +358,127 @@ fn a_constraint_never_refuses_a_reversal() {
     host.post("card", dec!(1400), d(2027, 1, 4)).unwrap();
     host.reverse(2).unwrap();
     assert_eq!(host.position("balance"), dec!(-428)); // 1000 - 1400 - 28
+}
+
+// ---- action dates --------------------------------------------------------------------------
+
+/// 100.00 is paid with value date 1 February, and bounces on 10 February.
+#[test]
+fn a_bounced_payment_keeps_its_value_date_and_gets_a_new_action_date() {
+    let rt = AccountTypeRuntime::new(savings()).unwrap();
+    let mut host = Host::new(&rt, OpenParams::new(d(2027, 2, 1)));
+    let sequence = host.post("cash", dec!(100), d(2027, 2, 1)).unwrap();
+    host.advance(d(2027, 2, 10));
+    host.reverse(sequence).unwrap();
+    let cash: Vec<_> = host
+        .issued
+        .iter()
+        .filter(|t| host.name(t) == "cash")
+        .map(|t| (t.value_date, t.action_date, t.amount))
+        .collect();
+    assert_eq!(
+        cash,
+        [
+            (d(2027, 2, 1), d(2027, 2, 1), dec!(100)),
+            (d(2027, 2, 1), d(2027, 2, 10), dec!(-100)),
+        ]
+    );
+}
+
+#[test]
+fn a_back_valued_posting_and_what_follows_from_it_are_booked_on_the_open_day() {
+    let rt = AccountTypeRuntime::new(savings()).unwrap();
+    let mut host = with_cheque(&rt);
+    for t in &host.stored {
+        assert_eq!(t.action_date, t.value_date);
+    }
+    let n = host.stored.len();
+    // itself, its fee and tax, and an accrual of 0.05 more on 3 January: 1,989.00 earns 0.1989
+    host.post("cheque", dec!(500), d(2027, 1, 3)).unwrap();
+    let dates: Vec<_> = host.issued[n..]
+        .iter()
+        .map(|t| (host.name(t), t.value_date.day(), t.action_date.day()))
+        .collect();
+    assert_eq!(
+        dates,
+        [
+            ("cheque", 3, 4),
+            ("fee", 3, 4),
+            ("tax", 3, 4),
+            ("accrual", 3, 4)
+        ]
+    );
+}
+
+/// A forecast, a projection, `advance` and `roll` all book a day's postings on that day.
+#[test]
+fn a_posting_of_the_day_being_processed_is_booked_on_it() {
+    let rt = AccountTypeRuntime::new(savings()).unwrap();
+    let start = d(2027, 1, 1);
+    let cash = BTreeMap::from([(start, vec![ext("cash", dec!(1000), start)])]);
+    let mut forecast = rt.open(OpenParams::new(start)).unwrap();
+    rt.forecast_with_external(&mut forecast, d(2027, 1, 5), &cash)
+        .unwrap();
+    let mut live = rt.open_live(OpenParams::new(start)).unwrap();
+    rt.post(&mut live, &cash[&start][0]).unwrap();
+    let mut projection = rt.projection(&live).unwrap();
+    rt.forecast(&mut projection, d(2027, 1, 5)).unwrap();
+    let mut rolled = live.clone();
+    for _ in 1..5 {
+        let pending = rt.pending(&rolled).unwrap();
+        rt.roll(&mut rolled, &pending).unwrap();
+    }
+    rt.advance(&mut live, d(2027, 1, 5)).unwrap();
+
+    let dates = |ts: &[Transaction]| -> Vec<(Date, Date)> {
+        ts.iter().map(|t| (t.value_date, t.action_date)).collect()
+    };
+    let expected: Vec<_> = [1, 1, 2, 3, 4]
+        .map(|day| (d(2027, 1, day), d(2027, 1, day)))
+        .into();
+    assert_eq!(dates(forecast.transactions()), expected);
+    assert_eq!(dates(live.transactions()), expected);
+    assert_eq!(dates(rolled.transactions()), expected);
+    assert_eq!(dates(projection.transactions()), expected[1..]);
+}
+
+/// The action date tells when, not what: two lists that differ only in it have the same value.
+#[test]
+fn valuation_difference_ignores_action_dates() {
+    let rt = AccountTypeRuntime::new(savings()).unwrap();
+    let posting = |action: i8| Transaction {
+        value_date: d(2027, 1, 1),
+        action_date: d(2027, 1, action),
+        amount: dec!(5),
+        ..Default::default()
+    };
+    let difference = valuation_difference(rt.product(), &[posting(1)], &[posting(9)]).unwrap();
+    assert!(difference.is_empty());
+}
+
+#[test]
+fn a_history_with_impossible_action_dates_is_refused() {
+    let rt = AccountTypeRuntime::new(savings()).unwrap();
+    let mut host = with_cheque(&rt);
+    host.reverse(2).unwrap();
+    host.take();
+    let from = d(2027, 1, 2);
+    let last = host.stored.len() - 1;
+    // before the value date; after the open day; before that of the posting before it
+    for (n, action) in [
+        (2, d(2027, 1, 1)),
+        (last, d(2027, 1, 5)),
+        (last, d(2027, 1, 3)),
+    ] {
+        let mut stored = host.stored.clone();
+        stored[n].action_date = action;
+        let tx = ext("cash", dec!(1), from);
+        let e = rt
+            .post_back_valued(&mut host.acc.clone(), &tx, &since(&stored, from))
+            .unwrap_err();
+        let start = format!("history posting {n} has action date {action}; ");
+        assert!(e.message().starts_with(&start), "{e}");
+    }
 }
 
 // ---- errors --------------------------------------------------------------------------------

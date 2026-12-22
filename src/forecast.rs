@@ -72,6 +72,7 @@ fn create_transaction(
     apply_rules(&mut acc.core, tt, value_date, amount)?;
     acc.core.transactions.push(Transaction {
         value_date,
+        action_date: value_date,
         transaction_type: crate::model::type_index(tt),
         amount,
         system_generated: system,

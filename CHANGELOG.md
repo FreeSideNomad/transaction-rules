@@ -16,6 +16,11 @@ Breaking, with no migration: products, saved accounts and pending day-ends from 
 - `InstalmentType::solve_for_zero_position` is renamed `solve_for_zero`, in code and in product
   JSON, because it can name a formula. There is no alias: product JSON with the old name is refused.
 - `AccountType` has a new public field, `named_formulas`, and `Transaction` has `reverses`.
+- **Every posting has an `action_date`,** the day it was booked; `value_date` is the day it counts
+  from. The engine sets it. They differ only on live accounts, for back-valued postings, what those
+  trigger, adjustments and reversals: these are booked on the open day. It is required in JSON, so
+  postings and forecast accounts saved by 0.4 are refused; a history with an action date before the
+  value date, after the open day or out of order is refused too.
 - `post_back_valued` and a back-dated `apply_changes` refuse an incomplete history with
   `Error::InvalidParams`: one whose postings do not add up to the change in the account's positions
   since the first day run again. They used to return adjustments for the difference. An application
