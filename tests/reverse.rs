@@ -572,7 +572,7 @@ fn a_history_with_a_posting_left_out_is_refused() {
         let n = history.iter().filter(|h| h.value_date == t.value_date);
         let (n, date) = (n.count(), t.value_date);
         format!(
-            "not what was issued for value date {date}: it has {} of {n} postings, 1 missing",
+            "not what was issued for value date {date}: {n} postings were issued and it has {} (1 missing)",
             n - 1
         )
     };

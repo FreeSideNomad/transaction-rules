@@ -92,7 +92,7 @@ fn a_missing_posting_is_seen_though_a_type_sets_the_position() {
     let rt = runtime();
     let (acc, mut stored) = account(&rt);
     stored.remove(2);
-    let reason = "02: it has 1 of 2 postings, 1 missing";
+    let reason = "02: 2 postings were issued and it has 1 (1 missing)";
     refused(&rt, &acc, &stored, reason);
 }
 
@@ -102,8 +102,18 @@ fn missing_postings_that_cancel_out_are_seen() {
     let (acc, mut stored) = account(&rt);
     // the deposit of 1000, its withdrawal and the fee
     stored.retain(|t| ![2, 4, 5].contains(&t.sequence));
-    refused(&rt, &acc, &stored, "02: it has 1 of 2 postings, 1 missing");
-    refused(&rt, &acc, &[], "01: it has 0 of 2 postings, 2 missing");
+    refused(
+        &rt,
+        &acc,
+        &stored,
+        "02: 2 postings were issued and it has 1 (1 missing)",
+    );
+    refused(
+        &rt,
+        &acc,
+        &[],
+        "01: 2 postings were issued and it has 0 (2 missing)",
+    );
 }
 
 #[test]
@@ -111,9 +121,19 @@ fn a_posting_too_many_is_seen() {
     let rt = runtime();
     let (acc, mut stored) = account(&rt);
     stored.push(stored[7].clone());
-    refused(&rt, &acc, &stored, "04: it has 2 of 1 postings, 1 too many");
+    refused(
+        &rt,
+        &acc,
+        &stored,
+        "04: 1 postings were issued and it has 2 (1 too many)",
+    );
     stored[8].value_date = d(2027, 1, 5); // nothing was issued for it
-    refused(&rt, &acc, &stored, "05: it has 1 of 0 postings, 1 too many");
+    refused(
+        &rt,
+        &acc,
+        &stored,
+        "05: 0 postings were issued and it has 1 (1 too many)",
+    );
 }
 
 #[test]
@@ -129,7 +149,12 @@ fn the_smallest_amount_counts() {
         .unwrap();
     rt.take_postings(&mut acc).unwrap();
     rt.advance(&mut acc, d(2027, 1, 2)).unwrap();
-    refused(&rt, &acc, &[], "01: it has 0 of 1 postings, 1 missing");
+    refused(
+        &rt,
+        &acc,
+        &[],
+        "01: 1 postings were issued and it has 0 (1 missing)",
+    );
 }
 
 #[test]
@@ -152,12 +177,17 @@ fn every_field_that_matters_is_compared() {
         let mut history = stored.clone();
         edit(&mut history[5]); // the fee of 1 on 3 January
         assert_ne!(history, stored, "{n}");
-        let reason = "03: it has 3 of 3 postings, at least one changed";
+        let reason = "03: 3 postings were issued and it has 3 (at least one changed)";
         refused(&rt, &acc, &history, reason);
     }
     let mut early = stored;
     early[2].value_date = d(2027, 1, 1);
-    refused(&rt, &acc, &early, "01: it has 3 of 2 postings, 1 too many");
+    refused(
+        &rt,
+        &acc,
+        &early,
+        "01: 2 postings were issued and it has 3 (1 too many)",
+    );
 }
 
 /// Two changes on one day do not hide each other, such as two amounts exchanged.
@@ -166,7 +196,7 @@ fn exchanged_amounts_are_seen() {
     let rt = runtime();
     let (acc, mut stored) = account(&rt);
     (stored[4].amount, stored[5].amount) = (stored[5].amount, stored[4].amount);
-    let reason = "03: it has 3 of 3 postings, at least one changed";
+    let reason = "03: 3 postings were issued and it has 3 (at least one changed)";
     refused(&rt, &acc, &stored, reason);
 }
 
@@ -348,7 +378,7 @@ fn days_posted_under_other_position_rules_cannot_be_run_again() {
             &v2,
             &acc,
             &stored[1..],
-            "01: it has 1 of 2 postings, 1 missing",
+            "01: 2 postings were issued and it has 1 (1 missing)",
         );
         upgraded.push((v2, acc));
     }

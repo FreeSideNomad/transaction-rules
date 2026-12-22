@@ -164,8 +164,8 @@ pub fn check(
                 std::cmp::Ordering::Equal => "at least one changed".into(),
             };
             return invalid(format!(
-                "the history is not what was issued for value date {date}: it has {passed} of \
-                 {issued} postings, {what}. Pass every posting that `take_postings` returned with \
+                "the history is not what was issued for value date {date}: {issued} postings were \
+                 issued and it has {passed} ({what}). Pass every posting that `take_postings` returned with \
                  a value date from {from} on, exactly as it was"
             ));
         }
