@@ -36,8 +36,8 @@ Clean constructors and `Default` implementations are available on configuration 
 A **runtime** ([`AccountTypeRuntime`](crate::AccountTypeRuntime)) is a product with every formula
 compiled, plus whatever functions, variables, objects and rate-table methods the application
 registers via [`AccountTypeRuntime::builder`](crate::AccountTypeRuntime::builder)
-([`RuntimeBuilder`](crate::RuntimeBuilder)). Building one checks every name in every formula, so
-a typo fails here and not in the middle of a forecast. `RuntimeBuilder` supports:
+([`RuntimeBuilder`](crate::RuntimeBuilder)). Building one checks every name and type in every formula,
+so a typo fails here and not in the middle of a forecast. `RuntimeBuilder` supports:
 
 * [`variable`](crate::RuntimeBuilder::variable): top-level variables computed from `&AccountCore`.
 * [`function`](crate::RuntimeBuilder::function): standalone functions.
@@ -165,6 +165,15 @@ read:
 | `accountType.<rate>.get_daily_fee(n, date)` | the monthly fee for `n` spread over the month's days   |
 | `accountRate.<rate>.<method>(...)`     | in account-rule expressions only, an account-added rate table (`accountRate` is reserved) |
 | `transaction.amount`                   | in a triggered transaction, the triggering amount           |
+
+Formulas are type-checked when the runtime is built. `account.start_date + 1` is refused there, and
+so is an amount that gives a date: amounts, intervals and numbers of repeats must be numbers,
+schedule dates must be dates, and validations and constraints must be bools. Account rules are
+checked the same way when they are attached. Names registered with
+[`variable`](crate::RuntimeBuilder::variable), [`function`](crate::RuntimeBuilder::function) and
+[`rate_method`](crate::RuntimeBuilder::rate_method) have no declared type, so their use is checked
+when the formula runs. To declare one, register it through
+[`environment`](crate::RuntimeBuilder::environment) with `typed_variable` or `typed_function`.
 
 In 0.3, `account.<property>` and `account.<date>` implicitly read the value in effect on
 `value_date` (whether scalar/plain or value-dated), while `account.<name>[date]` lets formulas
@@ -1281,7 +1290,7 @@ such as [`Error::StalePending`](crate::Error::StalePending) (with
 
 | Stage                         | Variants | Examples                                                                  |
 |-------------------------------|----------|---------------------------------------------------------------------------|
-| building the runtime          | `Formula`, `InvalidProduct` | unknown names or wrong argument counts in a formula; duplicate rule names; invalid, duplicate or unregistered calendar names, conflicting defaults, or adjusted schedule with no calendars registered; reserved `accountRate` namespace; reserved `start_date` name; a trigger cycle |
+| building the runtime          | `Formula`, `InvalidProduct` | unknown names, wrong argument counts or type errors in a formula; duplicate rule names; invalid, duplicate or unregistered calendar names, conflicting defaults, or adjusted schedule with no calendars registered; reserved `accountRate` namespace; reserved `start_date` name; a trigger cycle |
 | opening an account            | `InvalidParams`, `InvalidRule`, `InvalidProduct`, `Formula` | missing `start_date` or property; unknown property or date; a schedule interval below 1; unknown account calendar, unresolved adjusted schedule, opening occurrence shifting before `start_date`, or shifted maturity cutoff exceeding horizon; invalid `OpenParams::rules` |
 | live accounts                 | `InvalidParams`, `UntakenPostings`, `OutsideBackValueWindow`, `StalePending`, `AccountMismatch`, `InvalidRule`, `Arithmetic` | a value date that isn't the open day (`post`) or is outside the back-valuation window; postings not taken before `post_back_valued`, `apply_changes` or `save_state`; a stale `Pending` in `roll` (`PendingStaleReason::DayMismatch(day)` etc.); a state whose `open_day` is before `start_date`, saved under another product, version, shape, mismatched `calendar_hash` or incompatible rules; instalment slots after the open day that don't match the product; solving, fixing or unfixing an instalment on or before the open day (`InvalidParams`) |
 | account changes               | `InvalidRule`, `InvalidParams`, `UntakenPostings`, `OutsideBackValueWindow`, `UnsolvablePayment` | overlapping rule periods; unknown target rule, calendar or `accountRate` table; uncovered `accountRate` reader; trigger cycle or kind conflict; unsolvable loan batch |

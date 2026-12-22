@@ -3,7 +3,7 @@ use crate::account::AccountCore;
 use crate::error::Error;
 use crate::model::AccountType;
 use crate::plan::Expr;
-use safe_expr::{Environment, Program, ProgramCache, Value, parse_decimal_literal};
+use safe_expr::{Environment, Program, ProgramCache, Type, Value, parse_decimal_literal};
 use std::collections::HashMap;
 
 /// Every expression of a product, compiled once against an [`Environment<AccountCore>`].
@@ -24,6 +24,17 @@ impl std::fmt::Debug for Expressions {
     }
 }
 
+/// Refuse a formula whose result is known to be of another type than `needs`. An unknown type is
+/// left to evaluation.
+fn check_result(ty: Option<Type>, needs: Type) -> Result<(), safe_expr::Error> {
+    match ty {
+        Some(ty) if ty != needs => Err(safe_expr::Error::new(format!(
+            "the result must be a {needs}, not a {ty}"
+        ))),
+        _ => Ok(()),
+    }
+}
+
 impl Expressions {
     /// Compile every product expression against `env` (built-ins plus application registrations).
     pub(crate) fn prepare_with(
@@ -32,15 +43,23 @@ impl Expressions {
     ) -> Result<Self, Error> {
         let mut ids = HashMap::new();
         let mut programs = Vec::new();
-        for src in product.expressions() {
-            if ids.contains_key(src) {
-                continue; // identical source compiles once
-            }
-            let p = env.compile(src).map_err(|e| {
-                Error::Formula(safe_expr::Error::new(format!("in expression `{src}`: {e}")))
-            })?;
-            ids.insert(src.to_string(), programs.len());
-            programs.push(p);
+        for used in product.formula_uses() {
+            let src = used.source;
+            let in_use = |e: safe_expr::Error| {
+                Error::Formula(safe_expr::Error::new(format!(
+                    "in expression `{src}` of {} '{}': {e}",
+                    used.kind, used.name
+                )))
+            };
+            // identical source compiles once
+            let id = if let Some(&id) = ids.get(src) {
+                id
+            } else {
+                programs.push(env.compile(src).map_err(in_use)?);
+                ids.insert(src.to_string(), programs.len() - 1);
+                programs.len() - 1
+            };
+            check_result(programs[id].result_type(), used.needs).map_err(in_use)?;
         }
         Ok(Self {
             ids,
@@ -105,6 +124,17 @@ impl AccountExpressions {
             Error::Formula(safe_expr::Error::new(format!("in expression `{src}`: {e}")))
         })?;
         Ok(Expr::Program(program))
+    }
+
+    /// Compile `src` (cached) and check that it gives a `needs`, as far as its type is known.
+    pub(crate) fn check(&self, src: &str, needs: Type) -> Result<(), Error> {
+        let ty = match self.get(src)? {
+            Expr::Program(program) => program.result_type(),
+            _ => Some(Type::Number),
+        };
+        check_result(ty, needs).map_err(|e| {
+            Error::Formula(safe_expr::Error::new(format!("in expression `{src}`: {e}")))
+        })
     }
 
     pub(crate) fn compile(

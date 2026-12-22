@@ -1,8 +1,19 @@
 # Changelog
 
-## Unreleased
+## 0.5.0 (Unreleased)
+
+- **Moves to `safe-expr` 0.3**: rounding modes (`round(x, 2, 'half_up')`), lambdas over
+  collections an application registers, and type checks when a formula is compiled.
 
 Behaviour changes:
+- Formulas are type-checked when the runtime is built, and account rules when they are checked or
+  attached. The built-in names have declared types, so `account.start_date + 1` or
+  `value_date + account.balance` is refused there and not on the first day it runs. So is a formula
+  whose result cannot fit its place: amounts, intervals and numbers of repeats must be numbers,
+  schedule dates must be dates, validations and constraints must be bools. A name the application
+  registers without a type is checked when the formula runs, as before.
+- An error compiling a product formula says what uses it:
+  ``in expression `...` of scheduled transaction 'interest': ...``.
 - A product is refused with `Error::InvalidProduct` when a frozen transaction type is posted by
   both the instalment and a scheduled transaction at a different timing (one at start of day, the
   other at end of day). A back-dated re-run reposted that day's stored postings in both phases,

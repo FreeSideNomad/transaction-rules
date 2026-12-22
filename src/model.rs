@@ -3,6 +3,7 @@ use crate::error::Error;
 use business_calendar::{BusinessDayCalculation, EndType, Frequency};
 use jiff::civil::Date;
 use rust_decimal::Decimal;
+use safe_expr::Type;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -336,6 +337,28 @@ impl ScheduleType {
         self.number_of_repeats_expression = Some(expression.into());
         self
     }
+
+    /// The schedule's expressions, each with the type it must give.
+    pub(crate) fn expressions(&self) -> impl Iterator<Item = (&str, Type)> {
+        [
+            (Some(&self.interval_expression), Type::Number),
+            (Some(&self.start_date_expression), Type::Date),
+            (self.end_date_expression.as_ref(), Type::Date),
+            (self.number_of_repeats_expression.as_ref(), Type::Number),
+        ]
+        .into_iter()
+        .filter_map(|(source, needs)| Some((source?.as_str(), needs)))
+    }
+}
+
+/// One use of an expression in a product.
+pub struct FormulaUse<'a> {
+    pub(crate) source: &'a str,
+    /// The type the expression must give.
+    pub(crate) needs: Type,
+    /// What uses it, e.g. `scheduled transaction`, and that thing's name.
+    pub(crate) kind: &'static str,
+    pub(crate) name: &'a str,
 }
 
 /// A transaction posted on every date of a schedule, with an amount from an expression.
@@ -531,27 +554,46 @@ impl AccountType {
     /// Every expression string in the product (compiled up front by a backend).
     #[must_use]
     pub fn expressions(&self) -> Vec<&str> {
-        let mut v: Vec<&str> = Vec::new();
+        self.formula_uses().into_iter().map(|u| u.source).collect()
+    }
+
+    /// Every expression in the product, with where it is used and the type it must give.
+    pub(crate) fn formula_uses(&self) -> Vec<FormulaUse<'_>> {
+        let mut v = Vec::new();
         for s in &self.schedule_types {
-            v.push(&s.interval_expression);
-            v.push(&s.start_date_expression);
-            v.extend(s.end_date_expression.as_deref());
-            v.extend(s.number_of_repeats_expression.as_deref());
+            v.extend(s.expressions().map(|(source, needs)| FormulaUse {
+                source,
+                needs,
+                kind: "schedule",
+                name: &s.name,
+            }));
         }
-        v.extend(
-            self.scheduled_transactions
-                .iter()
-                .map(|s| s.amount_expression.as_str()),
-        );
-        v.extend(
-            self.triggered_transactions
-                .iter()
-                .map(|s| s.amount_expression.as_str()),
-        );
+        v.extend(self.scheduled_transactions.iter().map(|s| FormulaUse {
+            source: &s.amount_expression,
+            needs: Type::Number,
+            kind: "scheduled transaction",
+            name: &s.name,
+        }));
+        v.extend(self.triggered_transactions.iter().map(|t| FormulaUse {
+            source: &t.amount_expression,
+            needs: Type::Number,
+            kind: "triggered transaction",
+            name: &t.name,
+        }));
         for t in &self.transaction_types {
-            v.extend(t.validations.iter().map(|r| r.expression.as_str()));
+            v.extend(t.validations.iter().map(|r| FormulaUse {
+                source: &r.expression,
+                needs: Type::Bool,
+                kind: "a validation of transaction type",
+                name: &t.name,
+            }));
         }
-        v.extend(self.constraints.iter().map(|r| r.expression.as_str()));
+        v.extend(self.constraints.iter().map(|r| FormulaUse {
+            source: &r.expression,
+            needs: Type::Bool,
+            kind: "constraint",
+            name: &r.name,
+        }));
         v
     }
     /// The name of the transaction type at `index`, e.g. of a posted [`Transaction`].

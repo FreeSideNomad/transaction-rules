@@ -7,7 +7,7 @@ use crate::state::Fnv;
 use business_calendar::BusinessDayCalculation;
 use business_calendar::Schedule;
 use business_calendar::{BusinessDayCalculator, Calendar, CalendarIndex};
-use safe_expr::{Arity, ObjectNamespace, Value};
+use safe_expr::{Arity, ObjectNamespace, Type, Value};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::{Arc, Mutex, Weak};
 
@@ -538,21 +538,26 @@ pub fn calendar_namespace(
     calculator: Arc<dyn BusinessDayCalculator>,
 ) -> ObjectNamespace<AccountCore, Arc<dyn BusinessDayCalculator>> {
     ObjectNamespace::shared(root, Arc::new(calculator))
-        .method("is_business_day", Arity::Exact(1), |c, a| {
+        .typed_method("is_business_day", Arity::Exact(1), Type::Bool, |c, a| {
             Ok(Value::Bool(c.is_business_day(a[0].as_date()?)))
         })
-        .method("next_business_day", Arity::Exact(1), |c, a| {
+        .typed_method("next_business_day", Arity::Exact(1), Type::Date, |c, a| {
             let d = c
                 .try_get_next_business_day(a[0].as_date()?)
                 .map_err(|e| safe_expr::Error::new(e.to_string()))?;
             Ok(Value::Date(d))
         })
-        .method("previous_business_day", Arity::Exact(1), |c, a| {
-            let d = c
-                .try_get_previous_business_day(a[0].as_date()?)
-                .map_err(|e| safe_expr::Error::new(e.to_string()))?;
-            Ok(Value::Date(d))
-        })
+        .typed_method(
+            "previous_business_day",
+            Arity::Exact(1),
+            Type::Date,
+            |c, a| {
+                let d = c
+                    .try_get_previous_business_day(a[0].as_date()?)
+                    .map_err(|e| safe_expr::Error::new(e.to_string()))?;
+                Ok(Value::Date(d))
+            },
+        )
 }
 
 #[cfg(test)]

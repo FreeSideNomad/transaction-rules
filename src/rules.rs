@@ -13,6 +13,7 @@ use crate::runtime::AccountTypeRuntime;
 use business_calendar::Schedule;
 use jiff::civil::Date;
 use rust_decimal::Decimal;
+use safe_expr::Type;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -421,19 +422,18 @@ impl RuleKind {
 }
 
 impl RuleBody {
-    fn expressions(&self) -> impl Iterator<Item = &str> {
-        let expressions = match self {
-            Self::Schedule { definition, .. } => [
-                Some(definition.interval_expression.as_str()),
-                Some(definition.start_date_expression.as_str()),
-                definition.end_date_expression.as_deref(),
-                definition.number_of_repeats_expression.as_deref(),
-            ],
-            Self::ScheduledTransaction(s) => [Some(s.amount_expression.as_str()), None, None, None],
-            Self::Trigger(t) => [Some(t.amount_expression.as_str()), None, None, None],
-            Self::Rate { .. } => [None; 4],
+    /// The body's expressions, each with the type it must give.
+    fn expressions(&self) -> impl Iterator<Item = (&str, Type)> {
+        let (schedule, amount) = match self {
+            Self::Schedule { definition, .. } => (Some(definition), None),
+            Self::ScheduledTransaction(s) => (None, Some(&s.amount_expression)),
+            Self::Trigger(t) => (None, Some(&t.amount_expression)),
+            Self::Rate { .. } => (None, None),
         };
-        expressions.into_iter().flatten()
+        schedule
+            .into_iter()
+            .flat_map(ScheduleType::expressions)
+            .chain(amount.map(|src| (src.as_str(), Type::Number)))
     }
 }
 
@@ -500,8 +500,8 @@ fn check_rule(c: &CheckCtx<'_>, rule: &AccountRule, groups: &RuleGroups<'_>) -> 
             evaluated,
         } => check_schedule_rule(c, rule, definition, evaluated.as_ref())?,
     }
-    for src in body.expressions() {
-        compile_account_expr(c.rt, src)?;
+    for (src, needs) in body.expressions() {
+        c.rt.account_expressions.check(src, needs)?;
     }
     Ok(())
 }
@@ -797,7 +797,7 @@ fn check_added_rate_readers(rt: &AccountTypeRuntime, rules: &[AccountRule]) -> R
     env.namespace(namespace);
     for rule in rules {
         let Some(body) = rule.body() else { continue };
-        for src in body.expressions() {
+        for (src, _) in body.expressions() {
             if safe_expr::parse_decimal_literal(src).is_some() {
                 continue;
             }

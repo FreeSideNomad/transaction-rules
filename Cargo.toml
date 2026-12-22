@@ -1,6 +1,6 @@
 [package]
 name = "transaction-rules"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 rust-version = "1.85"
 description = "Configurable transaction accounts (savings, loans, mortgages): daily forecasts, rule-driven postings and payment solving, with product formulas in safe-expr"
@@ -17,7 +17,7 @@ exclude = [".github/", ".cargo/", "deny.toml", "mutants.out*"]
 targets = ["x86_64-unknown-linux-gnu"]
 
 [dependencies]
-safe-expr = "0.2"
+safe-expr = "0.3"
 business-calendar = { version = "0.2", features = ["serde"] }
 rust_decimal = { version = "1.43", default-features = false, features = ["std", "maths", "serde-with-str"] }
 jiff = { version = "1.1", default-features = false, features = ["std", "serde"] }

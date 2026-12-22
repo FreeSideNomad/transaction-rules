@@ -341,9 +341,10 @@ impl RuntimeBuilder {
     where
         F: Fn(&RateType, &[Value]) -> Result<Value, Error> + Send + Sync + 'static,
     {
-        self.rate_methods.register(name, arity, move |rate, args| {
-            f(rate, args).map_err(Error::into_safe_expr)
-        });
+        self.rate_methods
+            .register(name, arity, None, move |rate, args| {
+                f(rate, args).map_err(Error::into_safe_expr)
+            });
         self
     }
 
@@ -367,8 +368,10 @@ impl RuntimeBuilder {
     ///
     /// # Errors
     ///
-    /// A formula does not parse, uses an unknown name or calls something with the wrong number
-    /// of arguments. Duplicate names within a kind of rule, invalid or unresolved calendar
+    /// A formula does not parse, uses an unknown name, calls something with the wrong number of
+    /// arguments, or has a type error: it misuses a value (`account.start_date + 1`), or gives
+    /// something other than what its place needs (a number for an amount, interval or number of
+    /// repeats, a date for a schedule date, a bool for a validation or constraint). Duplicate names within a kind of rule, invalid or unresolved calendar
     /// registrations, trigger cycles and registration of the reserved `accountRate` namespace also
     /// cause errors.
     pub fn build(self) -> Result<AccountTypeRuntime, Error> {

@@ -58,8 +58,8 @@ credit, treasury bonds, escrow & brokerage margin).
   Combine calendars with `CalendarIndex::intersection` or `CalendarIndex::from_calculators`.
 - **Extensible without forking:** register functions, variables, shared objects, per-account
   objects and rate-table methods on `AccountTypeRuntime::builder`.
-- **Checked up front:** unknown names and wrong argument counts in product formulas, and trigger
-  cycles, fail when the runtime is built, not in the middle of a forecast.
+- **Checked up front:** unknown names, wrong argument counts and type errors (such as
+  `account.start_date + 1`) in product formulas, and trigger cycles, fail when the runtime is built, not in the middle of a forecast.
 - **Persistent accounts:** separate `ForecastAccount` and `LiveAccount` types over a shared
   `AccountCore` expression context expose read-only getters, serialise with serde and are reopened
   (or loaded from compact `AccountState`) against their product. Transaction-rules 0.3 rejects

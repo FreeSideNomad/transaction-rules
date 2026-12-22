@@ -12,30 +12,50 @@ use crate::error::Error;
 use crate::model::{AccountType, RateType};
 use safe_expr::{
     Arity, Environment, IndexReader, MethodCall, MethodRegistry, Namespace, ObjectNamespace,
-    Reader, Value,
+    Reader, Type, Value,
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 /// Methods callable on rate tables: `accountType.<rate>.<method>(..)`.
-pub type RateMethods = MethodRegistry<RateType>;
+#[derive(Clone, Default)]
+pub struct RateMethods {
+    methods: MethodRegistry<RateType>,
+    types: HashMap<String, Type>,
+}
+
+impl RateMethods {
+    /// Register (or replace) a method. Without a result type, uses of its result are checked
+    /// when a formula runs, not when it is compiled.
+    pub(crate) fn register<F>(&mut self, name: &str, arity: Arity, ty: Option<Type>, f: F)
+    where
+        F: Fn(&RateType, &[Value]) -> Result<Value, safe_expr::Error> + Send + Sync + 'static,
+    {
+        self.methods.register(name, arity, f);
+        match ty {
+            Some(ty) => self.types.insert(name.into(), ty),
+            None => self.types.remove(name),
+        };
+    }
+}
 
 /// The built-in rate-table methods: `get_rate`, `get_fee`, `get_daily_fee`.
 pub fn standard_rate_methods() -> RateMethods {
-    let mut m = RateMethods::new();
-    m.register("get_rate", Arity::Exact(2), |r, a| {
+    let mut m = RateMethods::default();
+    let number = Some(Type::Number);
+    m.register("get_rate", Arity::Exact(2), number, |r, a| {
         let rate = r
             .get_rate(a[0].as_date()?, a[1].as_num()?)
             .map_err(Error::into_safe_expr)?;
         Ok(Value::Num(rate))
     });
-    m.register("get_fee", Arity::Exact(3), |r, a| {
+    m.register("get_fee", Arity::Exact(3), number, |r, a| {
         let fee = r
             .get_fee(a[0].as_date()?, a[1].as_num()?, a[2].as_num()?)
             .map_err(Error::into_safe_expr)?;
         Ok(Value::Num(fee))
     });
-    m.register("get_daily_fee", Arity::Exact(2), |r, a| {
+    m.register("get_daily_fee", Arity::Exact(2), number, |r, a| {
         let fee = r
             .get_daily_fee(a[0].as_num()?, a[1].as_date()?)
             .map_err(Error::into_safe_expr)?;
@@ -50,7 +70,7 @@ pub fn standard_environment(
     rate_methods: RateMethods,
 ) -> Environment<AccountCore> {
     let mut env = Environment::new();
-    env.variable("value_date", |a: &AccountCore| {
+    env.typed_variable("value_date", Type::Date, |a: &AccountCore| {
         Ok(Value::Date(a.value_date()))
     });
     env.namespace(TransactionNamespace);
@@ -88,6 +108,9 @@ impl Namespace<AccountCore> for TransactionNamespace {
             })),
             _ => None,
         }
+    }
+    fn field_type(&self, rest: &[&str]) -> Option<Type> {
+        matches!(rest, ["amount"]).then_some(Type::Number)
     }
 }
 
@@ -154,6 +177,19 @@ impl Namespace<AccountCore> for AccountNamespace {
             _ => None,
         }
     }
+
+    fn field_type(&self, rest: &[&str]) -> Option<Type> {
+        let [name] = rest else { return None };
+        Some(match self.fields.get(*name)? {
+            Field::Position(_) | Field::Property(_) => Type::Number,
+            Field::Date(_) | Field::StartDate => Type::Date,
+        })
+    }
+
+    /// A value read for a given date has the type of the value read for the value date.
+    fn indexed_type(&self, rest: &[&str]) -> Option<Type> {
+        self.field_type(rest)
+    }
 }
 
 // ---- accountType -----------------------------------------------------------------------
@@ -188,13 +224,17 @@ impl Namespace<AccountCore> for AccountTypeNamespace {
         let [rate] = rest else { return None };
         let i = *self.index.get(*rate)?;
         let product = self.rates.clone();
-        let (arity, f) = self.methods.get(name)?;
+        let (arity, f) = self.methods.methods.get(name)?;
         Some((
             arity,
             Arc::new(move |acc: &AccountCore, args: &[Value]| {
                 f(acc.plan.rate_for(&product, i, acc.value_date()), args)
             }),
         ))
+    }
+
+    fn method_type(&self, _rest: &[&str], name: &str) -> Option<Type> {
+        self.methods.types.get(name).copied()
     }
 }
 
@@ -249,7 +289,7 @@ impl Namespace<AccountCore> for AccountRateNamespace {
 
     fn method(&self, rest: &[&str], name: &str) -> Option<(Arity, MethodCall<AccountCore>)> {
         let [rate] = rest else { return None };
-        let (arity, f) = self.methods.get(name)?;
+        let (arity, f) = self.methods.methods.get(name)?;
         if let Some(strict) = &self.strict {
             if !strict.names.contains(*rate) {
                 return None;
@@ -267,6 +307,10 @@ impl Namespace<AccountCore> for AccountRateNamespace {
                 f(table, args)
             }),
         ))
+    }
+
+    fn method_type(&self, _rest: &[&str], name: &str) -> Option<Type> {
+        self.methods.types.get(name).copied()
     }
 }
 
