@@ -75,9 +75,9 @@ fn posting_hash(t: &Transaction) -> u64 {
     let mantissa = amount.mantissa().to_le_bytes();
     let half = |n: usize| u64::from_le_bytes(std::array::from_fn(|i| mantissa[n + i]));
     let kind = u64::from(t.transaction_type)
-        | u64::from(t.system_generated) << 16
-        | u64::from(t.adjustment) << 17
-        | u64::from(amount.scale()) << 32;
+        + (u64::from(t.system_generated) << 16)
+        + (u64::from(t.adjustment) << 17)
+        + (u64::from(amount.scale()) << 32);
     [
         t.sequence,
         kind,
