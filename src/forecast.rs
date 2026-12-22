@@ -4,6 +4,7 @@ use crate::error::Error;
 use crate::expressions::Expressions;
 use crate::model::{AccountType, ExternalTransaction, Op, Timing, Transaction};
 use crate::plan::{Plan, eval_expr};
+use business_calendar::{HORIZON_YEARS, horizon};
 use jiff::civil::Date;
 use rust_decimal::{Decimal, RoundingStrategy};
 use std::collections::BTreeMap;
@@ -164,6 +165,13 @@ pub fn forecast_with_external(
     if resumed && to < d {
         return Err(Error::InvalidParams(format!(
             "cannot forecast to {to}: the open day is already {d}"
+        )));
+    }
+    let start = acc.core.start_date;
+    if let Some(last) = horizon(start).filter(|last| to > *last) {
+        return Err(Error::InvalidParams(format!(
+            "cannot forecast to {to}: an account opened on {start} is forecast for {HORIZON_YEARS} \
+             years, to {last}"
         )));
     }
     if let Some(early) = external.range(..d).next().map(|(d, _)| *d) {

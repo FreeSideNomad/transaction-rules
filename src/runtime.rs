@@ -1046,8 +1046,10 @@ impl AccountTypeRuntime {
     ///
     /// # Errors
     ///
-    /// The account belongs to another product or must be reopened; a formula fails on some date
-    /// (the message names the transaction type and date). The account is then left part-way.
+    /// `to` is more than [`HORIZON_YEARS`](crate::HORIZON_YEARS) after the account's start date, for
+    /// a projection too; the account belongs to another product or must be reopened. The account is
+    /// then unchanged. A formula fails on some date (the message names the transaction type and
+    /// date). The account is then left part-way.
     pub fn forecast(&self, acc: &mut ForecastAccount, to: Date) -> Result<(), Error> {
         self.check_forecast(acc)?;
         forecast::forecast(&self.product, &self.expressions, acc, to)
@@ -1252,7 +1254,8 @@ impl AccountTypeRuntime {
     /// Use it like any forecast account: [`forecast`](Self::forecast) or
     /// [`forecast_with_external`](Self::forecast_with_external) runs the open day's end-of-day
     /// processing and each following day, and solves leave the instalments on or before the open
-    /// day alone. [`ForecastAccount::forecast_from`] is the open day.
+    /// day alone. [`ForecastAccount::forecast_from`] is the open day. It can be forecast to
+    /// [`HORIZON_YEARS`](crate::HORIZON_YEARS) after the account's start date, not after the open day.
     ///
     /// [`apply_changes`](Self::apply_changes) refuses a projection: change a clone of the live
     /// account, and take a projection of that.

@@ -130,3 +130,49 @@ fn instalment_calls_keep_a_projection_on_the_live_balance() {
     rt.calculate_payment(&mut projection, true).unwrap();
     kept(&projection);
 }
+
+/// The engine processes 50 years from the start date. A forecast past them is refused, where it used
+/// to stop without a word.
+#[test]
+fn a_forecast_past_the_horizon_is_refused() {
+    let (rt, mut live) = saver();
+    let far = |year, day| Date::new(year, 1, day).unwrap();
+    let refused = |e: Error, to: Date| {
+        assert!(matches!(e, Error::InvalidParams(_)), "{e:?}");
+        assert_eq!(
+            e.message(),
+            format!(
+                "cannot forecast to {to}: an account opened on 2027-01-01 is forecast for 50 years, \
+                 to 2077-01-01"
+            )
+        );
+    };
+    let mut forecast = rt
+        .open(OpenParams::new(d(1, 1)).with_property("rate", dec!(0.01)))
+        .unwrap();
+    rt.forecast(&mut forecast, far(2077, 1)).unwrap();
+    let before = serde_json::to_string(&forecast).unwrap();
+    refused(
+        rt.forecast(&mut forecast, far(2077, 2)).unwrap_err(),
+        far(2077, 2),
+    );
+    assert_eq!(serde_json::to_string(&forecast).unwrap(), before);
+
+    // a projection has the account's horizon, not one from the open day
+    rt.advance(&mut live, far(2076, 1)).unwrap();
+    rt.take_postings(&mut live).unwrap();
+    let mut projection = rt.projection(&live).unwrap();
+    rt.forecast(&mut projection, far(2077, 1)).unwrap();
+    rt.advance(&mut live, far(2077, 1)).unwrap();
+    assert_eq!(projection.positions(), live.positions());
+    refused(
+        rt.forecast(&mut projection, far(2077, 2)).unwrap_err(),
+        far(2077, 2),
+    );
+    rt.advance(&mut live, far(2078, 1)).unwrap();
+    refused(
+        rt.forecast(&mut rt.projection(&live).unwrap(), far(2079, 1))
+            .unwrap_err(),
+        far(2079, 1),
+    );
+}
