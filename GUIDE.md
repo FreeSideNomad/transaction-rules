@@ -786,7 +786,7 @@ An upgrade may also change what a transaction type does to the positions, for ex
 credits `income` too. Days on which such a type was posted before the upgrade cannot be run again:
 `post_back_valued`, `reverse` and a back-dated `apply_changes` that would include one are refused with
 `Error::AccountMismatch`, which names the day. Running it again would change the balances without a
-posting. Other days can be run again, and from `max_back_value_days` after the upgrade all can. To
+posting. The days after them can, and `max_back_value_days` after the upgrade no such day is left. To
 correct an earlier day, post the correction on the business date. To avoid this, leave the type as it
 is and add a new one.
 
@@ -896,7 +896,8 @@ between calls ([`AccountTypeRuntime::open_live`](crate::AccountTypeRuntime::open
     after it.
 
   Only external postings can be reversed. For an instalment that the schedule posted, see
-  [Taking back an instalment](#taking-back-an-instalment). A reversal cannot itself be reversed: post the transaction again, back-valued if need be.
+  [Taking back an instalment](#taking-back-an-instalment). A reversal cannot itself be reversed: post the
+  transaction again, back-valued if need be.
 
   A posting that has not been taken yet can be reversed too. The untaken postings then need not be
   passed; they stay as they are, and the reversals follow them.
