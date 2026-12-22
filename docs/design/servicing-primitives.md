@@ -5,6 +5,8 @@
 > **Parked, 2026-12-21: no capability gap.** After the simplifications in section 10, almost every item makes something the engine can already do shorter or safer to write, rather than adding capability. Waterfalls, levies, accrual and capitalisation, aging bands, expected schedules, delinquency fees reversed on cure, and average-balance tiers can all be built with 0.4.0 products, and the host can compute expected versus actual and exact days past due from stored postings. The only genuinely new capabilities are exact days past due or age by lot inside a formula, whole-period rules with a mid-period rate change, and bounded live state through period checkpoints. None has a product that needs it, and the size of daily snapshots has not been measured as a problem.
 >
 > **Reopen when** a hand-built product shows real friction, such as mirror positions drifting or an error-prone waterfall (build the section 11 priority 0 reference lease first to find out); a product rule needs exact days past due inside a formula; or snapshot storage becomes a measured cost. Until then, effort goes to the 0.4.0 review's correctness findings (TR-002, TR-003, TR-006, TR-008). Sections 10–12 record the simplifications, plan and decisions that apply if the note is reopened.
+>
+> **Packaging decided, 2026-12-21.** Product builders and helper functions do not go into transaction-rules. They go into a separate crate, `transaction-rules-builders`, in its own directory and git repository, with Apache Fineract's published loan scenarios as the parity target. See section 13, which overrides earlier sections where they differ. All three existing crates may get new versions where that simplifies the builders (13.6), so an engine item is reopened when a builder needs it. The others stay parked.
 
 This note covers loan and lease servicing beyond the solved instalment: principal and interest splits, payment waterfalls, tax, arrears interest, age of debt, expected versus actual schedules, and how much state a live account keeps (checkpoints and period calculations). It records what is needed, what the engine does today, and the options for each new primitive, with a recommendation and a proposed order. It builds on the [0.4.0 review](../../review-0.4.0/EXECUTIVE_SUMMARY.md), especially TR-001, TR-002, TR-003, TR-006, TR-104, TR-107 and TR-108 in its [findings register](../../review-0.4.0/FINDINGS.md).
 
@@ -260,11 +262,13 @@ p.add_summary(Summary {
 1. **Frozen or re-derived.** Billing of contractual items (rental, fees, tax on them) is typically frozen, because invoices are not reissued. Accrual-driven items (arrears interest, band rolls, allocation) are typically re-derived, so a back-valued payment corrects them (R7, N3). Builders should default accordingly and document the choice. Generated types must keep the TR-001 rule: a frozen type shared with the instalment must use the instalment's timing.
 2. **Forecast admission (TR-006).** Expected schedules use engine-generated payments, so they are unaffected. Expected-versus-actual must filter internal postings, as the F5 API does.
 3. **Solver domain (TR-002).** Waterfalls that pay interest before capital keep the balance monotone and unit-sensitive once the payment exceeds interest. Validation should warn when a product's solve target depends on a levy or rebate with a discontinuity.
-4. **JSON representation.** Each builder has a serde representation that expands deterministically. Saved products keep the declaration, not the expansion, so hand-edited JSON cannot drift from the generated triggers. The generated names and their order are part of the stable output: stored postings refer to a transaction type by index (`src/model.rs:597`), and the shape hash covers the names and order of positions and transaction types (`src/state.rs:310–339`).
+4. **JSON representation** (superseded by section 13.3: the product JSON holds the expansion). Each builder has a serde representation that expands deterministically. Saved products keep the declaration, not the expansion, so hand-edited JSON cannot drift from the generated triggers. The generated names and their order are part of the stable output: stored postings refer to a transaction type by index (`src/model.rs:597`), and the shape hash covers the names and order of positions and transaction types (`src/state.rs:310–339`).
 5. **Naming.** Generated names use a `:` separator. `check_names` (`src/model.rs:631–689`) enforces uniqueness only, not characters, so a hand-defined type named `collect:due_vat` would collide. Options: reserve `:` for generated names, which breaks products that already use it in names (unlikely, but this must be checked against the catalogue and known users); or detect collisions at compile time and report them. Prefer reservation, announced in the changelog.
 6. **Retention invariant (N9).** Every collection or summary a formula can read declares its extent (8.2). A new primitive that keeps derived state must also say where that state lives at a checkpoint (F8.2).
 
 ## 6. Proposed sequence
+
+Superseded by sections 11 and 13. Kept for the original estimates.
 
 | Step | Content | Depends on | Effort (estimate) | Saved-format change |
 |---|---|---|---|---|
@@ -426,7 +430,7 @@ The proposal has eight features, four checkpoint sub-features and five language 
 | S1 | Named expressions in safe-expr (8.1), as the basis for F1 | A namespace reader is any `Fn(&C) -> Result<Value>` (safe-expr `src/namespace.rs:7`). The engine builds `account.*` from its own namespace (`src/namespaces.rs:104–126`) and compiles every product formula in one place (`src/expressions.rs:29–50`). A derived-value reader can evaluate another compiled `Program` against the same `AccountCore` | Implement F1 entirely in transaction-rules. Drop named expressions from safe-expr | Named expressions for other safe-expr hosts. None of the MUSTs need them |
 | S2 | Custom blended rate over tiers (8.2 example) and the `accountType.<rate>.tiers(date)` collection | `get_fee(date, from, to)` already charges each part of a band at its own tier's rate (`src/model.rs:123–152`), so the example equals `accountType.interest.get_fee(value_date, 0, account.balance)` | Drop the `tiers` collection | Tier logic other than "each band at its own rate". No catalogue product needs it |
 | S3 | `positions` collection with tags (8.2) | Derived values (F1) give `account.total_due` | Drop tags and the `positions` collection | Ad hoc sums over tags without declaring a derived value |
-| S4 | Day-count functions (F3 A) for daily accrual | Daily Act/365F is `/ 365`, Act/360 is `/ 360` and daily Act/Act (ISDA) is `/ days_in_year(value_date)`, all expressible today (safe-expr `LANGUAGE.md`, built-in functions) | F3 A shrinks to one engine-registered function, `year_fraction(convention, from, to)`, needed for the 30/360 family and multi-day fractions | Nothing |
+| S4 | Day-count functions (F3 A) for daily accrual | Daily Act/365F is `/ 365`, Act/360 is `/ 360` and daily Act/Act (ISDA) is `/ days_in_year(value_date)`, all expressible today (safe-expr `LANGUAGE.md`, built-in functions) | F3 A shrinks to one function, `year_fraction(convention, from, to)`, registered by the builders crate (13.2), needed for the 30/360 family and multi-day fractions | Nothing |
 | S5 | Labelled error locations in safe-expr (8.1) | Errors already carry the byte offset in the message. The engine already prefixes the source text (`src/expressions.rs:39–41`) and knows which rule it is compiling | Do TR-103 in the engine. Drop the safe-expr item | Nothing for this engine |
 | S6 | F7 B edge-triggered events | A non-frozen scheduled fee is recomputed by replay, and the engine emits an adjustment wherever its total changes (`GUIDE.md:672–676`). A flag position set by the fee's own trigger gives "once per episode", and a back-valued cure removes the fee through an adjustment | Drop F7 B. Document option A, which meets R13's acceptance condition | A shorter declaration. Option A still needs DPD or bands inside the engine |
 | S7 | `assert_equal` product invariant (F1) | `AccountTypeRuntime::evaluate` (`src/runtime.rs:1150`) evaluates any formula against an account | Check band-sum and conservation in the acceptance tests by evaluating after each posting. No product-level invariant | A debug-build check inside production products |
@@ -435,7 +439,7 @@ The proposal has eight features, four checkpoint sub-features and five language 
 
 | # | Overlap | Merge | Requirement still met | What is lost |
 |---|---|---|---|---|
-| M1 | F2, F3 B and F4 are three builders with the same shape: a declaration that expands to types, triggers and scheduled transactions | One expansion pass at product compile, shared by all builders, with one set of rules for naming, collision checks, frozen inference and ordering. Builders **never generate positions**: the author declares them and the builder refers to them by name. Generated types are appended after hand-declared ones, in declaration order | R1, R3, R5, R6, R7, N1, N7. Builders that never add positions cannot reorder `AccountState.positions`, which is positional (TR-003, `src/state.rs:32`) | Fully self-contained builders. The author lists a few positions |
+| M1 | F2, F3 B and F4 are three builders with the same shape: a declaration that expands to types, triggers and scheduled transactions | One expansion pass, run by the builders crate before the product reaches the engine (13.3) and shared by all builders, with one set of rules for naming, collision checks, frozen inference and ordering. Builders **never generate positions**: the author declares them and the builder refers to them by name. Generated types are appended after hand-declared ones, in declaration order | R1, R3, R5, R6, R7, N1, N7. Builders that never add positions cannot reorder `AccountState.positions`, which is positional (TR-003, `src/state.rs:32`) | Fully self-contained builders. The author lists a few positions |
 | M2 | F5 `expected_vs_actual` and F6 B FIFO DPD both match billed or expected amounts against allocation postings by due date | One host-side helper, `reconcile(product, expected, actual, on)`, returning per due date and component: expected, billed, paid, outstanding, days past due and age band | R8 (as a report), R9, R12. `valuation_difference` groups by value date and type (`src/diff.rs:32–45`), so on its own it books a late payment against its payment date, not its due date | Nothing. It replaces two APIs with one |
 | M3 | F2 residual policies `Keep` and `To(position)` | A waterfall is an ordered list of buckets, each with an optional cap (default: the bucket's own balance). `Keep` is no final bucket. `To(position)` is a final bucket with no cap | R3 | Nothing |
 | M4 | F2 reordering through a new `RuleBody::Allocation` | Name generated triggers by slot (`<allocation>:1`, `:2` …) and generated types by bucket. A host helper turns a new order into one `RuleAction::Replace(RuleBody::Trigger)` per slot. A replacement keeps the product trigger's position in the chain (`src/plan.rs:660–700`) | R4 | One account rule per slot instead of one per allocation. The gain: `AccountState.rules` is saved (`src/state.rs:42`), so a new `RuleBody` variant would be a saved-format addition, which section 6 step 3 does not count |
@@ -468,27 +472,33 @@ The proposal has eight features, four checkpoint sub-features and five language 
 |---|---|---|---|
 | F8.1 B checkpoints. F1 derived values. Expansion layer with F2 (buckets), F4 levies, F3 A and F3 B (`Accumulate`). F5 expected schedule. M2 reconciliation helper | F6 A bands. F7 A events. F8.4 A period interest by running totals. Closed-period behaviour | Structured checkpoints, F6 C obligations, F8.3 summaries, collections for lambdas | F8.4 B, `Reject`, pro-rata, `fold`, F3 C, F7 B |
 
-The engine needs nothing from safe-expr for 0.5 except rounding modes, and those can be bridged by an engine-registered function (`Environment::function`, safe-expr `src/program.rs:54`).
+The "Kept for 0.5" column is now split by crate: checkpoints and derived values are engine work, and the rest belongs to `transaction-rules-builders` (13.2).
+
+Nothing here waits for safe-expr any more: rounding modes shipped in safe-expr 0.3.0. transaction-rules still depends on 0.2 and has to upgrade before formulas can use them.
 
 ## 11. Implementation plan by priority
 
 Effort figures are estimates, derived from the note's own figures and adjusted for the cuts in section 10. None is measured. Scenario numbers refer to section 7.
 
-### 11.1 Engine (transaction-rules)
+### 11.1 Engine and builders
+
+Priorities 1, 2, 7 and 8 are engine work. Priorities 0 and 3–6 belong to `transaction-rules-builders`, except the TR-008 error in priority 0, which is engine work. Section 13.5 gives the order inside that crate.
 
 | Priority | Item | Goal | Scope | Depends on | Effort (estimate) | Saved-format impact | Acceptance |
 |---|---|---|---|---|---|---|---|
 | 0 | Reference lease, hand-built | An oracle before any primitive exists | The section 7 lease built on 0.4.0 with independent cash-flow assertions. Also the TR-008 storage-integrity error, which F8.1 reports | None | 3–5 days | None | Scenarios 1–3, 7, by hand. Fixes the postings every later phase must reproduce |
 | 1 | F8.1 period checkpoints | R14, the user's stated need | Product-declared checkpoint schedule. Replay from the latest checkpoint at or before *v*, for back-valued postings and account-rule changes (`src/live.rs:561–583`). Trim keeps the checkpoint at or before the window start. No schedule declared means daily snapshots, as today | 0 for the error variant | 4–7 days including equivalence tests | Same type, fewer entries. One-way: a 0.4 engine cannot back-date such a state | Scenario 9. Snapshot count bounded by the number of periods in the window. Back-dating to the first day of the window, where the checkpoint precedes it. A 0.4 state with daily snapshots loads and trims |
 | 2 | F1 derived values | Remove mirror positions and repeated sums | `account.<name>` reader evaluating a compiled program. Cycle and name-clash checks. Solver target may be a derived value (`src/solver.rs:252–266` reads a position today) | None | 3–4 days | None. Public API: derived names join the `account.*` namespace | Scenario 1 solved against `total_due` with no mirror position. Cycle and clash refused at compile |
-| 3 | Expansion layer, F2 allocation, F4 levy | R1, R3, R4, R5, N2 | One expansion pass (M1). Ordered buckets with caps (M3). Slot-named triggers and the reorder helper (M4). Levy with per-posting rounding and inherited frozen-ness. Collision checks including the `account` prefix | Rounding modes (safe-expr) or a bridging function | 7–10 days | None in state. Saved products gain declarations. Generated names and order become part of history (hard to change later) | Scenarios 3, 6, 7, 8. Postings identical to the hand-built lease. Conservation property test |
-| 4 | F3 A and B accrual | R6, R7, R15 for buildable rules | `year_fraction` registered in the engine. `add_accrual` in `Accumulate` mode only, generating an internal, maximum-precision accrual type. Settlement defaults per decision X1 | 3 | 6–9 days | None | Act/365F, Act/360 and 30/360 cases including a leap year. Scenarios 5 and 11. Scenario 10 in the form of D1: the average-balance tier computed with running totals matches an independent calculation |
+| 3 | Expansion layer, F2 allocation, F4 levy | R1, R3, R4, R5, N2 | One expansion pass (M1). Ordered buckets with caps (M3). Slot-named triggers and the reorder helper (M4). Levy with per-posting rounding and inherited frozen-ness. Collision checks including the `account` prefix | Rounding modes (safe-expr) or a bridging function | 7–10 days | None in state. Saved products hold the expansion (13.3). Generated names and order become part of history (hard to change later) | Scenarios 3, 6, 7, 8. Postings identical to the hand-built lease. Conservation property test |
+| 4 | F3 A and B accrual | R6, R7, R15 for buildable rules | `year_fraction` registered by the builders crate. `add_accrual` in `Accumulate` mode only, generating an internal, maximum-precision accrual type. Settlement defaults per decision X1 | 3 | 6–9 days | None | Act/365F, Act/360 and 30/360 cases including a leap year. Scenarios 5 and 11. Scenario 10 in the form of D1: the average-balance tier computed with running totals matches an independent calculation |
 | 5 | F5 expected schedule and reconciliation helper | R10, R11, R12, R9, R8 reporting | `expected_schedule(acc, PayAllDue \| Custom(expr))`. The M2 helper. Internal postings filtered (TR-006) | 2, 3 | 5–8 days | None. The host stores the baseline | Scenarios 1, 2, 3, 4 (FIFO DPD, partial cure) |
 | 6 | Documented patterns | Cover the deferred options honestly | F6 A bands, F7 A events with a flag position, F8.4 A, closed-period choice. Compile-checked in `PRODUCTS.md` | 3, 4 | 3–4 days | None | Scenario 5 for bands. A 30-DPD fee reversed by a back-valued cure |
 | 7 | Named state, then structured checkpoints, F6 C, F8.3 | Exact DPD and history-derived facts inside formulas | Posting origin (TR-001 phase 2) and named state (TR-003) first, then one checkpoint record holding positions, open lots and summary rings | TR-001 phase 2, TR-003, safe-expr lambdas for collections | 4–7 weeks after TR-003 | **Yes.** Hard to reverse | Scenarios 4 (in-engine), 9 with lots, 12 |
 | 8 | Collections for lambdas | Composable queries | `instalments` first (possible as soon as safe-expr 0.3 ships), then `obligations` and `summaries` with phase 7 | safe-expr lambdas | 2–4 days each | None for `instalments`, phase 7 for the others | N9: each collection gives identical results with daily snapshots and with checkpoints |
 
 ### 11.2 safe-expr
+
+**Done:** L1, L2 and L3 shipped in safe-expr 0.3.0 on 2026-12-21. The table is kept as the record of the plan.
 
 | Priority | Item | Depends on | Effort (estimate) | Acceptance |
 |---|---|---|---|---|
@@ -499,9 +509,9 @@ Effort figures are estimates, derived from the note's own figures and adjusted f
 ### 11.3 Ordering and parallelism
 
 - **Critical path for 0.5:** 0 → 1 and 0 → 3 → 4, with 2 in parallel with 3, and 5 after 2 and 3. Phase 1 is independent of every primitive and is the highest-value item for live accounts, so it goes first.
-- **Parallel tracks:** safe-expr L1 and L2 can start at once. L1 must land before phase 3 finishes, or phase 3 uses a bridging function. L2 has no engine consumer until phase 8.
+- **Parallel tracks:** the builders crate and the engine phases are released separately. L2 has no engine consumer until phase 8.
 - **Saved format:** phases 0–6 and 8 (`instalments`) change neither the `AccountState` type nor snapshots (N4). Phase 7 is the first saved-format change and ships with TR-003.
-- **Release cut:** phases 0–6 make 0.5. Phase 7 and the remaining collections belong with the saved-format redesign.
+- **Release cut:** phases 1 and 2 make engine 0.5, if reopened. Phases 0 and 3–6 are releases of the builders crate. Phase 7 and the remaining collections belong with the saved-format redesign.
 
 ## 12. Decision record
 
@@ -524,7 +534,7 @@ Decisions marked **Hard to reverse** fix a saved format, stored history or a pub
 | Q13 | Summary retention | 12, 24 or 36 months. Host-held | No summaries in 0.5. With F8.3, `retain` is declared per summary by the product, with no engine default. Facts older than the ring stay with the host | No invented default | Each product must size its rings | No target product has stated a window. The compiler check on declared extents (8.2 item 7) catches rules that outrun the ring |
 | F1 | Derived values | Macros. Computed. Engine-maintained mirrors | Computed, implemented in the engine (S1). Names clashing with positions, properties or dates are refused. No `assert_equal` (S7). **Hard to reverse** (public API) | No saved state. Removes mirror positions. Solver can target it | Solver change | Agrees with the note's B. Differs in where it is built and in dropping the invariant. Today a clash between positions, properties and dates is resolved silently by precedence (`src/namespaces.rs:107`), so refusal is needed for derived names |
 | F2 | Allocation | Builder. Native step. Hook | Builder with ordered capped buckets (M3), slot-named triggers and bucket-named types. Reordering through generated `Replace` rules (M4), not `RuleBody::Allocation`. **Hard to reverse** (generated names and order are in stored history) | No runtime change. No new saved rule variant | More rule records per reorder | Differs from the note on reordering and residual policies. A new `RuleBody` variant would be saved in `AccountState.rules` (`src/state.rs:42`) |
-| F3 | Accrual | Functions. Builder. Native periods | `year_fraction` (S4), then a builder with `Accumulate` only. Accrual type internal and maximum precision | Bounded state. Removes the hard-coded `/ 365` | No `PeriodCalculation` mode yet | Agrees with "A, then B". Differs in dropping the `PeriodCalculation` mode (D1) |
+| F3 | Accrual | Functions. Builder. Native periods | `year_fraction` (S4), then a builder with `Accumulate` only, both in the builders crate (X6). Accrual type internal and maximum precision. The builder declares whether the sub-cent remainder is carried or dropped at settlement (13.4) | Bounded state. Removes the hard-coded `/ 365` | No `PeriodCalculation` mode yet | Agrees with "A, then B". Differs in dropping the `PeriodCalculation` mode (D1) |
 | F4 | Tax and levies | `.taxed`. Generic levy | Generic levy, frozen-ness inherited from the base type, rounding declared | One mechanism for VAT, commission and stamp duty. Satisfies the frozen-trigger rule (`src/model.rs:770–785`) | Slightly abstract name | Agrees with the note, plus the frozen inference it omits |
 | F5 | Expected schedules | Recipe. Runtime API. Host-only | `expected_schedule` with `PayAllDue` and `Custom`. Variance from the M2 helper. Baseline stored by the host | Smaller API. No TR-104 dependency | No engine-owned baseline type | Differs from the note on `PayInstalmentOnly` (D3), TR-104 (D4) and variance by due date (M2) |
 | F6 | Age of debt | Bands. Host FIFO. Obligation ledger | Host FIFO helper now (merged with variance). Bands only as a pattern. Ledger in phase 7, lots in checkpoints. **Hard to reverse** for the ledger | Exact DPD without new state now | No in-engine DPD until phase 7 | Agrees on the order. Differs in making bands optional rather than the default pattern |
@@ -534,7 +544,10 @@ Decisions marked **Hard to reverse** fix a saved format, stored history or a pub
 | F8.3 | Rolling summaries | Ship with named state. Host-held | With phase 7, only once a product rule needs one | Nothing built speculatively | Rules needing history facts wait | Partly differs: the note schedules it unconditionally in step 9 |
 | F8.4 | Period calculations | Running totals. Period formula. Both | Running totals only. Period formula deferred | No `period.days` and no history at close | The rules listed in D1 | Differs from the note's C. The average-balance tier works with running totals |
 | X1 | Frozen or re-derived defaults for builders | Per note: contractual frozen, accrual-driven re-derived | As the note, with the split in Q11 | Predictable | None | Agrees |
-| X4 | JSON representation | Save declarations. Save the expansion | Save declarations. Expansion deterministic and appended after hand-declared items. **Hard to reverse** (saved product format) | Hand-edited JSON cannot drift | Changing a declaration changes the shape hash | Agrees. The order rule follows from postings storing type indices (`src/model.rs:597`) |
+| X4 | JSON representation | Save declarations. Save the expansion | **Revised 2026-12-21:** the product JSON holds the expansion. The builders crate may save the declaration beside it. Expansion deterministic and appended after hand-declared items. **Hard to reverse** (saved product format) | The engine's product format does not change and the engine does not know about builders | Hand-edited product JSON can drift from its declaration. Changing a declaration changes the shape hash | Follows from X6. Replaces the earlier decision to save declarations. The order rule follows from postings storing type indices (`src/model.rs:597`) |
+| X6 | Where builders and helpers live | Inside transaction-rules. Separate crate in the same repository. Separate crate and repository | `transaction-rules-builders`, in its own directory and git repository, holding the product builders, helper functions and Fineract parity tests | The engine stays small and jurisdiction-neutral (N6). Builders release on their own schedule. It exercises the public API as any other user would. Existing crates can still be extended (X8) | More repositories to keep in step. Products that use helpers need them registered to load | User decision, 2026-12-21. See section 13 |
+| X7 | Payment rounding in builders | Always the smallest payment that repays in full. Configurable | Configurable: the engine's result, or a supplied or nearest-cent payment with the last instalment adjusted | Matches lenders that round to nearest | One more declared choice | Four of six Fineract cases differ from the engine's solver by one cent (13.4) |
+| X8 | Extending the existing crates | Builders use only today's public APIs. Extend where it simplifies builders | safe-expr, business-calendar and transaction-rules may each get a new version when it simplifies the builders | Less generated boilerplate and fewer workarounds | Releases have to be ordered across crates | User decision, 2026-12-21. Test and candidates in 13.6 |
 | X5 | Naming of generated items | Reserve `:`. Detect collisions | Detect collisions at compile. Refuse builder names equal to `account` | No existing product breaks (N7) | A hand-named type can block a builder | Differs from the note. Reservation breaks N7 for any product that already uses `:`, and `account:` already has a meaning (10.4) |
 | L-a | Rounding modes | Add. Leave to host functions | Add as an optional third argument to `round` | General and small | None | Agrees |
 | L-b | Named expressions | Add to safe-expr. Engine-side | Engine-side (S1). Not in safe-expr | Less language surface | Other hosts lack them | Differs from the note |
@@ -542,3 +555,85 @@ Decisions marked **Hard to reverse** fix a saved format, stored history or a pub
 | L-d | Labelled error locations | safe-expr. Engine (TR-103) | Engine (S5) | No safe-expr change | None | Differs from the note |
 | L-e | Lambda model | Fixed methods. Restricted lambdas. First-class lambdas | Restricted lambdas (option B), single parameter, no `it`, nesting depth 2, declared extent mandatory, postings not a collection. **Hard to reverse** (public language) | Composable queries with bounded cost | Formula cost depends on data size | Agrees with the note |
 | L-f | Which collections | `instalments`, tiers, `positions`, `period.days`, `summaries`, `obligations` | `instalments` first. `summaries` and `obligations` with phase 7. Tiers (S2), `positions` (S3) and `period.days` (D1) dropped | Each collection has a requirement behind it | Fewer examples work in 0.5 | Differs from the note's list |
+
+## 13. Packaging and Fineract parity
+
+### 13.1 Decision
+
+Allocation, levies, accrual and re-ageing are ways of writing a product, not engine capabilities. A product (`AccountType`) is plain data, and the methods that assemble one are public (`src/model.rs:450–519`), as are those that register functions and variables (`src/runtime.rs:301`, `:316`). So a separate crate can produce ordinary products without the engine knowing.
+
+`transaction-rules-builders` depends on transaction-rules. transaction-rules never depends on it. safe-expr, business-calendar and transaction-rules are all open to extension in new versions when that makes the builders simpler (13.6). The builders themselves stay in their own crate.
+
+### 13.2 What goes where
+
+| transaction-rules-builders | transaction-rules |
+|---|---|
+| F2 allocation, including the reorder helper (M4) | F1 derived values, because formulas and the solver read them |
+| F4 levies | F8.1 checkpoints and replay |
+| F3 A `year_fraction` registration (the arithmetic may move to business-calendar, 13.6) and F3 B accrual | F6 C obligations and exact days past due inside a formula, if ever needed |
+| F5 expected schedule, and the M2 `reconcile` helper (expected versus actual, days past due, age bands) | Collections for lambdas |
+| Payment rounding policy (X7), unless the solver gains the option (13.6) | |
+| Re-ageing and re-amortising, as sets of account changes | |
+| Fineract parity tests | |
+
+Until F1 exists, builders repeat sums or use mirror positions, as hand-written products do today. That makes F1 a strong engine candidate (13.6). Whether F5 and re-ageing can be built entirely on the public API has not been tested.
+
+**Helper functions** are registered together by one call on `RuntimeBuilder`. A saved product whose formulas use a helper can only be loaded by a runtime that has registered it. The crate must document this and keep helper names and results stable, because saved products depend on them.
+
+### 13.3 Saved products
+
+The product JSON holds the expanded types, schedules and triggers. The declaration may be saved separately, to edit and regenerate from. Stored postings refer to transaction types by index and saved accounts are checked against the product's shape, so regeneration must:
+
+- produce the same names in the same order from the same declaration, in every release of the crate;
+- append new items after existing ones;
+- treat any other change of shape as a new product version or a migration.
+
+A test should compare the expansion of fixed declarations with stored copies, so that an accidental change of order fails.
+
+### 13.4 Fineract as the parity target
+
+Apache Fineract's end-to-end suite (`fineract-e2e-tests-runner/src/test/resources/features`) was read at commit `5f621b76b616ab349369b5b5263597096598110b`. It has 4,924 scenarios in Gherkin text, of which 1,894 are in files for its separate working-capital loans. Many state the loan terms, the events and the expected schedule to the cent. Savings are covered mostly by Java tests instead.
+
+**First probe, 2026-12-21.** Six cases from `EMICalculation-Part1.feature` were run in a throwaway project on transaction-rules 0.4.0, with no engine change: C3152 and C3153 (Act/Act), C3154 (30/360, using a `year_fraction` registered from outside), C3159, C3160 and C3166 (Act/365, the last every 15 days). With Fineract's payment supplied, all 36 rows matched on interest, amount due and balance. With the engine's solver choosing the payment, only C3160 and C3166 matched. The probe covered plain schedules only: no late payments, fees, rate changes or multiple disbursements.
+
+It needed three conventions, which builders must be able to declare:
+
+| Convention | Fineract, in these cases | Engine products today |
+|---|---|---|
+| Payment rounding | Level payment that can be a cent below the engine's, with a larger last instalment | Smallest whole-cent payment that repays in full |
+| Sub-cent remainder at settlement | Dropped each period | Carried in `accrued` when the rounded amount is moved out |
+| Act/Act across a year end | The night of 31 December uses the new year's length: `days_in_year(value_date + days(1))` | `days_in_year(value_date)`, as written in S4 |
+
+**Scope of parity.** The target is calculated results: schedules, interest, allocation, delinquency and balances. Out of scope are Fineract's API behaviour, journal entries, events, asset transfers and working-capital loans. Parity shows agreement with Fineract, not correctness, so it adds to the independent cash-flow assertions of section 7 and does not replace them.
+
+**How to run it.** A small reader parses the feature files and maps the steps it knows to builder calls. A scenario with an unsupported step is reported as skipped, with the step named, so that passed, failed and skipped counts measure progress. Copied scenarios are pinned to a commit and keep Fineract's Apache-2.0 licence and attribution. A deliberate difference is listed with its reason, never silently skipped.
+
+### 13.5 Order of work
+
+| Step | Content | Parity files, by name | Requirements |
+|---|---|---|---|
+| 1 | Repository, helper registration, day counts, payment and remainder rounding, level-instalment builder, scenario reader | `EMICalculation` (167 scenarios), plain schedules first | R6, R10 |
+| 2 | Allocation and levies, checked against the reference lease of section 7 | `LoanRepayment` (168) | R1–R5, N2 |
+| 3 | Reconciliation, days past due and bands | `LoanDelinquency` (69) | R8, R9, R12 |
+| 4 | Rate changes and back-dated payments | `LoanInterestRateChange` (34) | R7, N3 |
+| 5 | Re-ageing and re-amortising | `LoanReAging*`, `LoanReAmortization*` (536) | New: section 2 has no requirement for these yet |
+
+Scenario counts are totals per file group, not the number in scope: some check only out-of-scope behaviour. No effort estimate is given until step 1 shows how much of a file the reader can cover.
+
+### 13.6 Extending the existing crates
+
+A change goes into an existing crate when it removes code or a source of error from the builders **and** makes sense without them. Something only a builder would use stays in the builders crate. Changes stay additive where possible (N7), and formula or saved-format changes keep their existing rules.
+
+These are candidates, not commitments. Each is confirmed when a builder first needs it.
+
+| Crate | Candidate | What it simplifies | First needed in step |
+|---|---|---|---|
+| transaction-rules | F1 derived values | Repeated total-due sums and mirror positions | 2 |
+| transaction-rules | Payment rounding option in the solver: smallest that repays, or nearest cent | Fixing all but the last instalment and solving again, as the probe did | 1 |
+| transaction-rules | Upgrade to safe-expr 0.3 | Rounding modes and earlier type errors in generated formulas | 1 |
+| transaction-rules | Public access for F5 and re-ageing, if the API falls short | Workarounds in the host | 3, 5 |
+| business-calendar | Day-count arithmetic: 30/360, Act/360, Act/365, Act/Act, with the year-end rule explicit | A second home for date arithmetic. The builders crate would only register it as `year_fraction` | 1 |
+| business-calendar | Semi-monthly frequency, if the Fineract cases in scope need it | Two schedules, or long include lists | 1 |
+| safe-expr | None known. Rounding modes, lambdas and typing are in 0.3.0 | | |
+
+Release order follows the dependencies: safe-expr and business-calendar, then transaction-rules, then `transaction-rules-builders`.
