@@ -8,7 +8,10 @@ use std::collections::BTreeMap;
 
 /// The number of postings a live account issued for one value date, and digests of them that do not
 /// depend on their order. A re-run compares them with the history it is given.
+///
+/// In JSON it is a list of the four values, to keep saved states small.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "(Date, u64, u64, u64)", into = "(Date, u64, u64, u64)")]
 #[non_exhaustive]
 pub struct IssuedPostings {
     /// Their value date.
@@ -19,6 +22,23 @@ pub struct IssuedPostings {
     pub postings: u64,
     /// The positions their transaction types changed, and how.
     pub rules: u64,
+}
+
+impl From<(Date, u64, u64, u64)> for IssuedPostings {
+    fn from((value_date, count, postings, rules): (Date, u64, u64, u64)) -> Self {
+        Self {
+            value_date,
+            count,
+            postings,
+            rules,
+        }
+    }
+}
+
+impl From<IssuedPostings> for (Date, u64, u64, u64) {
+    fn from(i: IssuedPostings) -> Self {
+        (i.value_date, i.count, i.postings, i.rules)
+    }
 }
 
 impl IssuedPostings {
@@ -208,5 +228,9 @@ mod tests {
             rules: 4_555_058_840_086_775_766,
         };
         assert_eq!(issued, [expected]);
+        let json = serde_json::to_string(&expected).unwrap();
+        assert!(json.starts_with(r#"["2027-01-02",2,6194565015561718251,"#));
+        let read: IssuedPostings = serde_json::from_str(&json).unwrap();
+        assert_eq!(read, expected);
     }
 }

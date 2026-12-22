@@ -1,7 +1,7 @@
 //! Live accounts: kept on one day (the business date), posted to one transaction at a time and
 //! advanced one day-end at a time. See the guide, "Live accounts".
 use crate::account::{AccountCore, Instalment, LiveAccount};
-use crate::dates::{add_days, days_from};
+use crate::dates::add_days;
 use crate::error::{Error, PendingStaleReason};
 use crate::expressions::Expressions;
 use crate::forecast::{apply_rules, round_for};
@@ -320,10 +320,11 @@ fn record_issued(c: &Ctx, acc: &mut LiveAccount, first: usize) {
 
 /// Keep the snapshots and the issued postings of the business date and the `n` days before it.
 pub fn trim_snapshots(acc: &mut LiveAccount, open: Date, n: u32) {
-    acc.snapshots
-        .retain(|(d, _)| days_from(*d, open) <= i64::from(n));
-    acc.issued
-        .retain(|day| days_from(day.value_date, open) <= i64::from(n));
+    let from = add_days(open, -i64::from(n)).unwrap_or(Date::MIN);
+    let old = acc.snapshots.partition_point(|(d, _)| *d < from);
+    acc.snapshots.drain(..old);
+    let old = acc.issued.partition_point(|day| day.value_date < from);
+    acc.issued.drain(..old);
 }
 
 /// A rejection if a validation of type `tt` is false for `tx` (E5).
