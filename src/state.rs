@@ -538,6 +538,24 @@ mod tests {
         AccountTypeRuntime::new(p).unwrap()
     }
 
+    /// A host stores the hash with a [`Pending`](crate::Pending), so every frequency has its own
+    /// byte, none of them the one for a frequency this version does not know.
+    #[test]
+    fn a_schedule_is_hashed_with_its_frequency() {
+        let hash = |frequency| {
+            let mut h = Fnv::new();
+            h.schedule_kind(frequency, EndType::NoEnd, BusinessDayCalculation::AnyDay);
+            h.0
+        };
+        let bytes = |frequency: u8| {
+            let mut h = Fnv::new();
+            h.bytes(&[frequency, 0, adjustment_tag(BusinessDayCalculation::AnyDay)]);
+            h.0
+        };
+        assert_eq!(hash(Frequency::Daily), bytes(0));
+        assert_eq!(hash(Frequency::Monthly), bytes(1));
+    }
+
     #[test]
     fn terms_hash_includes_start_date_dates_and_schedules() {
         let mut p = AccountType::new("terms");

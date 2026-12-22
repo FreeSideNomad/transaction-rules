@@ -24,6 +24,9 @@ exclude_re = [
     'replace \|\| with && in covered_by',
     # resize(len, None) when slots.len() == len is a no-op, so `<` and `<=` agree on every length.
     'replace < with <= in AccountCore::dated_(properties|dates)_mut',
+    # instalment_months: on the first day of a period, the end of the period before gives the same
+    # number of months, and the fraction made from it is in lowest terms.
+    'replace > with >= in instalment_months',
     # A constant day offset makes the day loops never reach their end date: a hang, not a survivor.
     'replace AccountCore::offset -> usize with 1',
     # Not equivalent, but unreached by tests: forecast_through_eod's guard for a live projection

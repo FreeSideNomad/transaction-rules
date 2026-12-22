@@ -53,6 +53,10 @@ fn a_misused_built_in_name_is_refused_and_the_formula_named() {
         "value_date + accountType.interest.get_rate(value_date, 1)",
         "value_date + accountType.interest.get_fee(value_date, 0, 1)",
         "value_date + accountType.interest.get_daily_fee(1, value_date)",
+        // these would pass if the method's type were not declared
+        "days_between(accountType.interest.get_rate(value_date, 1), value_date)",
+        "days_between(accountType.interest.get_fee(value_date, 0, 1), value_date)",
+        "days_between(accountType.interest.get_daily_fee(1, value_date), value_date)",
     ] {
         let m = message(scheduled(bad));
         let start = format!("in expression `{bad}` of scheduled transaction 'interest': ");
@@ -211,6 +215,10 @@ fn account_rules_are_type_checked() {
         ("account.start_date + 1", ""),
         ("account.review", "the result must be a number, not a date"),
         ("value_date + accountRate.bonus.get_rate(value_date, 1)", ""),
+        (
+            "days_between(accountRate.bonus.get_rate(value_date, 1), value_date)",
+            "",
+        ),
     ] {
         let e = check(bad).unwrap_err();
         assert!(matches!(e, Error::InvalidRule(_)));

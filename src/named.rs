@@ -391,6 +391,9 @@ mod tests {
             ("a * -b * c", (3, 3)),
             ("a >= 0 && b != 1 || !c", (3, 5)),
             ("a < 0 ? b + 1 : c ? d : e", (3, 4)),
+            // the branches of a condition are operands of their own
+            ("a ? b + 1 + 1 : c + 1 + 1", (3, 5)),
+            ("a ? b : -c + 1", (3, 3)),
             ("max(a + b, c, (d))", (2, 2)),
             ("items.sum(x -> x.v * 2)", (3, 3)),
             ("a[b + 1] - round(a / 2, 2, '?-(')", (3, 5)),

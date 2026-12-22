@@ -619,6 +619,19 @@ fn named_formulas_that_nest_too_deep_are_refused() {
     }
 }
 
+/// A chain is given up at the 46th formula, before anything is compiled: the message then names the
+/// formula it began with, not the first one that is too deep.
+#[test]
+fn a_long_chain_is_not_followed_to_its_end() {
+    for length in [46, 47, 100] {
+        let m = invalid(chain(length, false, ""));
+        assert!(
+            m.starts_with(&format!("named formula 'f{length}' is too deep")),
+            "{m}"
+        );
+    }
+}
+
 /// The worst that is accepted, on a thread of Rust's default size, in a debug build too.
 #[test]
 fn the_deepest_named_formulas_do_not_exhaust_a_2_mb_stack() {
@@ -660,6 +673,30 @@ fn named_formulas_that_grow_too_large_are_refused() {
     AccountTypeRuntime::new(doubling(9)).unwrap();
     let m = invalid(doubling(10));
     assert!(m.starts_with("named formula 'f10' is too large"), "{m}");
+}
+
+/// Exactly 1,000 parts are accepted. `f9` has 766, `f7` 190 and `f4` 22; the total adds a part for
+/// each of its 21 operators and one of its own.
+#[test]
+fn a_named_formula_may_have_1_000_parts() {
+    let with = |more: usize| {
+        let mut p = AccountType::new("largest");
+        p.add_position_type("balance");
+        p.add_named_formula("f1", "account.balance");
+        for i in 2..=9 {
+            let read = format!("account.f{}", i - 1);
+            p.add_named_formula(&format!("f{i}"), &format!("{read} + {read}"));
+        }
+        let ones = " + 1".repeat(more);
+        p.add_named_formula(
+            "total",
+            &format!("account.f9 + account.f7 + account.f4{ones}"),
+        );
+        p
+    };
+    AccountTypeRuntime::new(with(19)).unwrap();
+    let m = invalid(with(20));
+    assert!(m.starts_with("named formula 'total' is too large"), "{m}");
 }
 
 #[test]
@@ -778,6 +815,19 @@ fn an_instalment_is_solved_for_a_formula_that_stays_at_zero() {
             assert!(matches!(e, Error::UnsolvablePayment(_)), "{never}: {e}");
         }
     }
+}
+
+/// The annuity is 1,000,000 / (1 - 1.01^-12) = 8,884,878.8678. Worked outside the engine, with each
+/// month's interest rounded to the cent, 8,884,878.86 leaves a debt and 8,884,878.87 repays.
+#[test]
+fn a_formula_that_stays_at_zero_is_solved_for_a_payment_of_millions() {
+    let mut p = loan_product("max(account.principal, 0)", Timing::StartOfDay, false);
+    p.scheduled_transactions[0].amount_expression = "100000000".into();
+    let rt = AccountTypeRuntime::new(p).unwrap();
+    let params = OpenParams::new(d(2027, 1, 15)).with_date("maturity", d(2028, 1, 15));
+    let mut acc = rt.open(params).unwrap();
+    let solved = rt.calculate_payment(&mut acc, false).unwrap();
+    assert_eq!(solved.payment, dec!(8884878.87));
 }
 
 #[test]
