@@ -267,7 +267,14 @@ pub fn closing_balance(
         SolveTarget::Position(i) => Ok(acc.core.positions[i]),
         SolveTarget::Formula(i) => {
             acc.core.set_frame(to, None);
-            Ok(b.named().eval(i, &acc.core)?.as_num()?)
+            b.named()
+                .eval(i, &acc.core)
+                .and_then(|v| Ok(v.as_num()?))
+                .map_err(|x| {
+                    Error::Formula(safe_expr::Error::new(format!(
+                        "error solving the instalment for {to}: {x}"
+                    )))
+                })
         }
     }
 }

@@ -345,6 +345,7 @@ fn principal_first(solve_for: &str) -> AccountTypeRuntime {
     }
     p.add_date_type("maturity");
     p.add_named_formula("total_owed", "account.principal + account.interest");
+    p.add_named_formula("bad", "0");
     p.add_transaction_type("advance", false)
         .credit("principal")
         .credit("owed");
@@ -505,5 +506,117 @@ fn an_instalment_can_only_be_solved_for_a_position_or_a_numeric_named_formula() 
             target(other),
             format!("unknown position or named formula '{other}'")
         );
+    }
+}
+
+/// `a` divides by a position that is zero, and `b` reads `a`.
+fn failing() -> AccountType {
+    let mut p = dues();
+    p.add_named_formula("b", "account.a + 1");
+    p.add_named_formula("a", "100 / account.notices");
+    p.scheduled_transactions.clear();
+    p.triggered_transactions.clear();
+    p.constraints.clear();
+    p
+}
+
+const CAUSE: &str = "in named formula 'b': in named formula 'a': division by zero";
+
+#[test]
+fn an_error_names_the_reader_and_every_named_formula_it_came_through() {
+    let start = d(2027, 1, 1);
+    let bill = external("bill_interest", dec!(1), start);
+    let check = |edit: fn(&mut AccountType), reader: &str| {
+        let mut p = failing();
+        edit(&mut p);
+        let rt = AccountTypeRuntime::new(p).unwrap();
+        let expected = format!("{reader}: {CAUSE}");
+        let mut live = rt.open_live(OpenParams::new(start)).unwrap();
+        let posted = rt
+            .post(&mut live, &bill)
+            .and_then(|_| rt.advance(&mut live, d(2027, 1, 2)));
+        assert_eq!(posted.unwrap_err().message(), expected);
+        if rt.product().constraints.is_empty() {
+            let mut forecast = rt.open(OpenParams::new(start)).unwrap();
+            let external = BTreeMap::from([(start, vec![bill.clone()])]);
+            let e = rt
+                .forecast_with_external(&mut forecast, d(2027, 1, 2), &external)
+                .unwrap_err();
+            assert_eq!(e.message(), expected);
+        }
+    };
+    check(
+        |p| p.add_scheduled_transaction("s", "daily", Timing::EndOfDay, "charge", "account.b"),
+        "error calculating charge on 2027-01-01",
+    );
+    check(
+        |p| p.add_trigger_transaction("t", "bill_interest", "notice", "account.b"),
+        "error calculating notice on 2027-01-01",
+    );
+    check(
+        |p| p.add_constraint("c", "account.b > 0", "no"),
+        "error checking constraint c on 2027-01-01: `account.b > 0`",
+    );
+
+    let rt = AccountTypeRuntime::new(failing()).unwrap();
+    let acc = rt.open(OpenParams::new(start)).unwrap();
+    let e = rt.evaluate(&acc, "account.b", start).unwrap_err();
+    assert_eq!(e.message(), CAUSE);
+
+    let mut p = failing();
+    p.schedule_types[0].interval_expression = "account.b".into();
+    let rt = AccountTypeRuntime::new(p).unwrap();
+    let e = rt.open(OpenParams::new(start)).unwrap_err();
+    assert_eq!(
+        e.message(),
+        format!("error calculating schedule 'daily': {CAUSE}")
+    );
+
+    let mut p = principal_first("bad").product().clone();
+    p.named_formulas[1].expression = "1 / (account.principal - account.principal)".into();
+    let rt = AccountTypeRuntime::new(p).unwrap();
+    let mut acc = rt.open(loan_params()).unwrap();
+    let e = rt.calculate_payment(&mut acc, false).unwrap_err();
+    assert_eq!(
+        e.message(),
+        "error solving the instalment for 2027-07-15: in named formula 'bad': division by zero"
+    );
+}
+
+/// `f1` reads a position and every other formula the one before it.
+fn chain(length: usize, forwards: bool, tail: &str) -> AccountType {
+    let mut p = AccountType::new("chain");
+    p.add_position_type("balance");
+    p.add_named_formula("f1", &format!("account.balance{tail}"));
+    for i in 2..=length {
+        p.add_named_formula(&format!("f{i}"), &format!("account.f{}{tail}", i - 1));
+    }
+    if !forwards {
+        p.named_formulas.reverse();
+    }
+    p
+}
+
+#[test]
+fn named_formulas_nest_eight_levels_deep_and_no_more() {
+    let start = d(2027, 1, 1);
+    for forwards in [true, false] {
+        let mut p = chain(8, forwards, " + 1");
+        // a second, shorter way to the same formulas does not count
+        p.add_named_formula("wide", "account.f1 + account.f7 + account.f2");
+        let rt = AccountTypeRuntime::new(p).unwrap();
+        let acc = rt.open(OpenParams::new(start)).unwrap();
+        let eval = |src| rt.evaluate(&acc, src, start).unwrap();
+        assert_eq!(eval("account.f8"), Value::Num(dec!(8)));
+        assert_eq!(eval("account.wide"), Value::Num(dec!(10)));
+
+        for length in [9, 5000] {
+            let m = invalid(chain(length, forwards, " + 1"));
+            assert!(
+                m.starts_with("named formula 'f")
+                    && m.ends_with("reads named formulas more than 8 levels deep"),
+                "{m}"
+            );
+        }
     }
 }

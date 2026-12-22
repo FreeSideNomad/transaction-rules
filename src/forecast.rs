@@ -82,7 +82,14 @@ fn create_transaction(
             continue;
         }
         acc.core.set_frame(value_date, Some(amount));
-        let amount = eval_expr(b, &entry.expr, &acc.core)?.as_num()?;
+        let amount = eval_expr(b, &entry.expr, &acc.core)
+            .and_then(|v| Ok(v.as_num()?))
+            .map_err(|x| {
+                Error::Formula(safe_expr::Error::new(format!(
+                    "error calculating {} on {value_date}: {x}",
+                    acc.core.plan.tx_names[entry.generated]
+                )))
+            })?;
         create_transaction(b, acc, entry.generated, value_date, amount, true)?;
     }
     Ok(())
