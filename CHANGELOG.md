@@ -28,8 +28,14 @@ Breaking, with no migration: products, saved accounts and pending day-ends from 
 - `apply_changes` on a projection of a live account is refused with `Error::InvalidParams`. It used
   to succeed and silently forget the live balance: forecasts then started from zero on the account's
   start date. Apply the change to a clone of the live account and take a new projection of it.
-- `adjust_last_payment` always gives a last payment in whole cents, or `Error::UnsolvablePayment`.
-  A product that kept interest and payments at maximum precision could get a fraction of a cent.
+- **`adjust_last_payment` gives a last payment in whole cents or `Error::UnsolvablePayment`.** A
+  product that capitalises unrounded interest is refused whenever the last payment would not be
+  whole cents. 0.4 refused it only if the payment's transaction type is rounded to the cent; with
+  one that keeps maximum precision it returned a payment such as 888.463199... Round the interest
+  that is capitalised to the cent to avoid the error.
+- `forecast` and `forecast_with_external` to a date more than 50 years after the account's start date
+  are refused with `Error::InvalidParams`. They used to return `Ok` with nothing posted after that
+  date, so a projection of an old live account silently stood still.
 - A product is refused with `Error::InvalidProduct` when a frozen transaction type is posted by
   both the instalment and a scheduled transaction at a different timing (one at start of day, the
   other at end of day). A back-dated re-run reposted that day's stored postings in both phases,
@@ -61,7 +67,8 @@ New:
   on 30 or 31 January. The sample mortgage uses it.
 - **Formula functions** `year_fraction(convention, from, to)` and
   `instalment_fraction(from, to, start_date, months)`. An application's function of the same name
-  replaces them.
+  replaces them. Round their interest to 12 digits before the cent, or exact half cents can go the
+  wrong way: see the guide's day-count section.
 - `DayCount`: six day-count conventions with an exact `year_fraction` between two dates
   (`YearFraction`, in integers), read from and saved as a code such as `ACT/360`.
 - `instalment_fraction`: the part of a year when each instalment period counts as 30 days a month,

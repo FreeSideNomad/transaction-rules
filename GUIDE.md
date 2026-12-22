@@ -277,10 +277,17 @@ assert_eq!(rt.evaluate(&acc, "account.in_arrears", start)?, Value::Bool(true));
 * It is compiled once, when the runtime is built, and evaluated each time it is read, on the
   positions, properties and dates as they are then. Nothing is stored on the account.
 * It may use other named formulas, declared in any order. A cycle is refused, with the names in it.
-* Two fixed limits keep a product read from JSON from exhausting the stack or the processor. Along a
-  chain of named formulas, each counts 2 and each operator, call or lambda in it 1, up to 100. And
-  with every read of another named formula written out in its place, a formula may have 1,000 parts:
-  its operators, calls and lambdas, and 1 for each formula. More is refused when the runtime is built.
+* Two fixed limits keep a product read from JSON from exhausting the stack or the processor. More is
+  refused when the runtime is built.
+  * A named formula, with those it reads, may be 90 levels deep. Each operator in a row, call or
+    lambda is a level, and each named formula two; brackets and the parts of a sum side by side are
+    not added up. So a sum of 50 products fits, and one of 100 does not. Split a long sum into
+    several named formulas that do not read each other, and add those in one more.
+  * With every read of another named formula written out in its place, it may have 1,000 parts: its
+    operators, calls and lambdas, and 1 for each formula.
+* The limit of 1,000 parts covers named formulas only. A long amount expression, validation or
+  constraint that reads a named formula hundreds of times calculates it hundreds of times, on every
+  day it runs. Read it once where you can.
 * `safe-expr` limits how many collection elements one evaluation visits. Each read of a named
   formula is an evaluation of its own, with its own limit, so do not read a named formula that goes
   through a collection inside a lambda over another collection: the work multiplies.
@@ -378,6 +385,20 @@ convention named by its code:
 account.principal * account.rate * year_fraction('30E/360', value_date, value_date + days(1))
 ```
 
+That is a daily accrual, posted at maximum precision. **Interest that is rounded to the cent, by the
+formula or when it is posted, needs a second `round`**:
+
+```text
+round(round(account.principal * account.rate
+    * year_fraction('30E/360', value_date, value_date + months(1)), 12), 2, 'half_up')
+```
+
+A month is 1/12 of a year, which has no exact decimal. The fraction is rounded to 28 digits before
+it is multiplied, so interest of exactly half a cent comes out just beside it: 1,007.00 at 6 % for a
+month is 5.035, and rounding once gives 5.03, not 5.04. Rounding to 12 digits first restores the half
+cent. Daily accruals added up can miss it on either side too: capitalise
+`round(account.accrued, 12)`, which the posting then rounds to the cent. `instalment_fraction` needs it too.
+
 In Rust, [`DayCount::year_fraction`](crate::DayCount::year_fraction) gives it exactly, as a whole
 numerator and denominator. A "night" is the time from one date to the next.
 
@@ -396,8 +417,7 @@ formulas and in Rust: `instalment_fraction(from, to, start_date, months)`. Perio
 day of a shorter month. Each counts as 30 days a month, spread evenly over its actual days. Dates
 before `start_date` are counted in periods running back from it.
 
-In formulas both give a decimal. A fraction such as 1/12 has no exact decimal and is cut at 28
-digits, so round a result before comparing it. Their results are numbers, so
+In formulas both give a decimal of at most 28 digits, so round a result before comparing it. Their results are numbers, so
 `value_date + year_fraction(...)` is refused when the runtime is built. Their arguments, an unknown
 convention included, are checked when the formula runs. A function the application registers under
 the same name replaces the built-in one.
@@ -449,8 +469,9 @@ assert_eq!((month.numerator, month.denominator), (1, 12));
   `NoEnd` stops at the horizon, [`HORIZON_YEARS`](crate::HORIZON_YEARS) (50) after the
   *schedule's* start, and so does an `EndDate` schedule without an end-date expression. A schedule
   that starts long before the account therefore stops before the account does: start it at
-  `account.start_date`, or give it an end. The other two run to their own end. Forecasts and
-  instalments cover 50 years from the account's start.
+  `account.start_date`, or give it an end. The other two run to their own end. Instalments cover 50
+  years from the account's start, and a forecast to a later date is refused, also for a projection of
+  a live account. The live account itself goes on.
 * Include and exclude dates add and remove single **posting/value dates** after business-day
   adjustment (`exclude_dates` takes precedence over both adjusted recurring dates and
   `include_dates`).
@@ -1437,7 +1458,7 @@ such as [`Error::StalePending`](crate::Error::StalePending) (with
 | opening an account            | `InvalidParams`, `InvalidRule`, `InvalidProduct`, `Formula` | missing `start_date` or property; unknown property or date; a schedule interval below 1 or day of month outside 1 to 31; unknown account calendar, unresolved adjusted schedule, opening occurrence shifting before `start_date`, or shifted maturity cutoff exceeding horizon; invalid `OpenParams::rules` |
 | live accounts                 | `InvalidParams`, `UntakenPostings`, `OutsideBackValueWindow`, `StalePending`, `AccountMismatch`, `InvalidRule`, `Arithmetic` | a value date that isn't the open day (`post`) or is outside the back-valuation window; postings not taken before `post_back_valued`, `apply_changes` or `save_state`; a stale `Pending` in `roll` (`PendingStaleReason::DayMismatch(day)` etc.); a state whose `open_day` is before `start_date`, saved under another product, version, shape, mismatched `calendar_hash` or incompatible rules; instalment slots after the open day that don't match the product; solving, fixing or unfixing an instalment on or before the open day (`InvalidParams`) |
 | account changes               | `InvalidRule`, `InvalidParams`, `UntakenPostings`, `OutsideBackValueWindow`, `UnsolvablePayment` | overlapping rule periods; unknown target rule, calendar or `accountRate` table; uncovered `accountRate` reader; trigger cycle or kind conflict; unsolvable loan batch |
-| forecasting & schedule queries| `Formula`, `InvalidParams`, `Arithmetic` | a formula fails on a date (`error calculating accrual on 2025-01-01: division by zero`), including a missing rate tier inside an expression (`Formula`; direct `RateType::get_rate`/`get_fee` returns `InvalidParams`); an external transaction of an unknown type; account schedule queries on an adjusted schedule with no calendar (`InvalidParams`); checked position/fee overflow or unadjustable calendar boundary / fully closed month (`Arithmetic`) |
+| forecasting & schedule queries| `Formula`, `InvalidParams`, `Arithmetic` | a forecast to more than 50 years after the account's start; a formula fails on a date (`error calculating accrual on 2025-01-01: division by zero`), including a missing rate tier inside an expression (`Formula`; direct `RateType::get_rate`/`get_fee` returns `InvalidParams`); an external transaction of an unknown type; account schedule queries on an adjusted schedule with no calendar (`InvalidParams`); checked position/fee overflow or unadjustable calendar boundary / fully closed month (`Arithmetic`) |
 | solving                       | `UnsolvablePayment`, `Formula` | the product has no instalment; all remaining instalments are fixed with a non-zero projected balance; adjusted solve fails to reach exact zero; Brent's method finds no sign change |
 | any runtime method            | `AccountMismatch` | the account belongs to another product or runtime, or must be reopened after loading |
 

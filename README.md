@@ -49,7 +49,8 @@ credit, treasury bonds, escrow & brokerage margin).
 - **Day of month:** monthly schedules take a day, such as `day(account.start_date)`, so a loan
   started on the 31st is due on the 31st or the last day of a shorter month. Day 31 is the month end.
 - **Day counts in formulas:** `year_fraction('30E/360', from, to)` for six conventions, and
-  `instalment_fraction` for Apache Fineract's 30/360. See the [guide](GUIDE.md#day-counts).
+  `instalment_fraction` for Apache Fineract's 30/360. See the [guide](GUIDE.md#day-counts), also for
+  how to round such interest.
 - **Exact arithmetic:** decimal throughout; every posting is rounded to the cent (banker's
   rounding) unless its transaction type keeps maximum precision.
 - **Tiered, value-dated rates, properties and account dates.**

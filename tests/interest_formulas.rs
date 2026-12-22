@@ -137,3 +137,95 @@ fn an_application_function_of_the_same_name_replaces_the_built_in_one() {
     rt.forecast(&mut acc, d(2027, 1, 2)).unwrap();
     assert_eq!(acc.positions(), [dec!(100)]);
 }
+
+/// Interest of exactly half a cent: 1/12 is rounded before it is multiplied, so rounding once can go the
+/// wrong way. Rounding to 12 digits first does not.
+#[test]
+fn a_half_cent_of_interest_needs_a_second_round() {
+    let mut p = AccountType::new("half_cents");
+    p.add_property_type("principal");
+    let rt = AccountTypeRuntime::new(p).unwrap();
+    let start = d(2024, 4, 15);
+    let interest =
+        "account.principal * 0.06 * year_fraction('30E/360', value_date, value_date + months(1))";
+    let instalment = "account.principal * 0.06 * instalment_fraction(value_date, value_date + months(1), value_date, 1)";
+    let mut wrong = [0; 2];
+    // every principal in whole and quarter units: the half cents are at odd whole ones
+    for cents in (100_000..=300_000_i64).step_by(25) {
+        let params = OpenParams::new(start).with_property("principal", Decimal::new(cents, 2));
+        let acc = rt.open_live(params).unwrap();
+        let eval = |src: String| rt.evaluate(&acc, &src, start).unwrap().as_num().unwrap();
+        // half a percent, in thousandths of a cent
+        let exact = cents * 5;
+        let (whole, rest) = (exact / 1000, exact % 1000);
+        let half_up = whole + i64::from(rest >= 500);
+        let half_even = whole + i64::from(rest > 500 || (rest == 500 && whole % 2 == 1));
+        for (i, (mode, expected)) in [("half_up", half_up), ("half_even", half_even)]
+            .into_iter()
+            .enumerate()
+        {
+            let expected = Decimal::new(expected, 2);
+            for part in [interest, instalment] {
+                let safe = eval(format!("round(round({part}, 12), 2, '{mode}')"));
+                assert_eq!(safe, expected, "{cents} {mode}");
+            }
+            let once = eval(format!("round({interest}, 2, '{mode}')"));
+            if once != expected {
+                assert_eq!((once, rest), (expected - dec!(0.01), 500));
+                wrong[i] += 1;
+            }
+        }
+    }
+    // each of the 1,000 half cents, and those of them where the even cent is the upper one
+    assert_eq!(wrong, [1000, 500]);
+}
+
+/// 30 daily accruals of exactly half a cent together, capitalised by a posting that rounds.
+#[test]
+fn accruals_that_add_up_to_a_half_cent_need_it_too() {
+    let capitalised = |amount: &str, principal: Decimal| {
+        let mut p = AccountType::new("daily");
+        p.add_position_type("accrued");
+        p.add_position_type("capitalised");
+        p.add_property_type("principal");
+        p.add_transaction_type("accrue", true).credit("accrued");
+        p.add_transaction_type("capitalise", false)
+            .credit("capitalised");
+        let daily =
+            |name, start| ScheduleType::new(name, Frequency::Daily, EndType::EndDate, "1", start);
+        p.add_schedule_type(
+            daily("nights", "account.start_date").with_end_date("account.start_date + days(29)"),
+        );
+        p.add_schedule_type(
+            daily("month", "account.start_date + months(1)")
+                .with_end_date("account.start_date + months(1)"),
+        );
+        p.add_scheduled_transaction(
+            "accrue",
+            "nights",
+            Timing::EndOfDay,
+            "accrue",
+            "account.principal * 0.06 * year_fraction('30E/360', value_date, value_date + days(1))",
+        );
+        p.add_scheduled_transaction(
+            "capitalise",
+            "month",
+            Timing::StartOfDay,
+            "capitalise",
+            amount,
+        );
+        let rt = AccountTypeRuntime::new(p).unwrap();
+        let params = OpenParams::new(d(2024, 4, 15)).with_property("principal", principal);
+        let mut acc = rt.open(params).unwrap();
+        rt.forecast(&mut acc, d(2024, 5, 15)).unwrap();
+        acc.positions()[1]
+    };
+    // 5.025, which a posting rounds to the even cent, 5.02; but 1/360 is rounded up at 28 digits
+    assert_eq!(capitalised("account.accrued", dec!(1005)), dec!(5.03));
+    for units in (1001..3000_i64).step_by(2) {
+        // half a percent is `units / 2` cents, and `units` is odd
+        let cents = units / 2 + units / 2 % 2;
+        let safe = capitalised("round(account.accrued, 12)", units.into());
+        assert_eq!(safe, Decimal::new(cents, 2), "{units}");
+    }
+}

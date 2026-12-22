@@ -28,7 +28,16 @@ pub struct Solved {
     /// The solved balance (a position or a named formula) on the solve date with these payments: zero when adjusted, else `<= 0`.
     pub balance: Decimal,
     /// Brent's root rounded to the cent, before the cent search; the payment itself where the
-    /// balance is zero for every larger one, which bisection solves.
+    /// balance is zero for every larger one, which bisection solves. The search works in binary
+    /// floating point, to within a cent, so this is no way to round the exact payment: 470.835 can
+    /// give 470.83.
+    ///
+    /// The exact payment is not returned. Where payments and interest keep full precision, so that
+    /// the balance falls evenly as the payment grows, two forecasts to the solve date give it: with
+    /// the instalments set to zero ([`apply_calculated_instalment`]) and a balance of `a`, then set
+    /// to `x` and a balance of `b`, it is `a * x / (a - b)`.
+    ///
+    /// [`apply_calculated_instalment`]: crate::AccountTypeRuntime::apply_calculated_instalment
     pub rounded: Decimal,
     /// Forecasts run: the steps of Brent's method or bisection, the cent search and the adjustment check.
     pub forecasts: usize,

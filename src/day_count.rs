@@ -57,7 +57,8 @@ pub struct YearFraction {
 }
 
 impl YearFraction {
-    /// The fraction as formulas see it, cut at 28 digits.
+    /// The fraction as formulas see it, to 28 digits. Interest that is exactly half a cent can
+    /// then fall just beside it: see [`DayCount::year_fraction`].
     fn to_decimal(self) -> Decimal {
         Decimal::from(self.numerator) / Decimal::from(self.denominator)
     }
@@ -142,6 +143,11 @@ impl DayCount {
     }
 
     /// The exact part of a year from one date to another; negative if `to` is earlier.
+    ///
+    /// Multiply by the numerator before dividing by the denominator, so that the only rounding is
+    /// that of the final division. The formula function `year_fraction` divides first: 1/12 is
+    /// rounded to 28 digits, and an exact half cent can then fall just beside it. Round its interest with
+    /// `round(round(..., 12), 2, 'half_up')`.
     #[must_use]
     pub fn year_fraction(self, from: Date, to: Date) -> YearFraction {
         let (numerator, denominator) = match self {
@@ -202,6 +208,9 @@ impl FromStr for DayCount {
 /// day of a shorter month. They run backwards from `start` in the same way, so `from` and `to` may
 /// be before it. With monthly periods from 31 January 2024, a night in the period to 29 February is
 /// worth 30/29 of a day, and one in the period to 31 March 30/31.
+///
+/// In formulas the fraction has at most 28 digits: round interest as
+/// [`DayCount::year_fraction`] says.
 ///
 /// The result is additive, as for [`DayCount`], and negative if `to` is earlier than `from`. It is
 /// in lowest terms: a whole month is 1/12.
