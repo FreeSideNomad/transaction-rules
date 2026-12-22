@@ -1,0 +1,792 @@
+//! `reverse` takes an external posting out of a live account, without deleting anything.
+mod common;
+use common::deposit::{d, deposit_product};
+use proptest::prelude::*;
+use rust_decimal::Decimal;
+use rust_decimal_macros::dec;
+use std::collections::BTreeMap;
+use transaction_rules::jiff::Span;
+use transaction_rules::*;
+
+fn ext(name: &str, amount: Decimal, value_date: Date) -> ExternalTransaction {
+    ExternalTransaction {
+        transaction_type: name.into(),
+        amount,
+        value_date,
+    }
+}
+
+fn since(ts: &[Transaction], v: Date) -> Vec<Transaction> {
+    ts.iter().filter(|t| t.value_date >= v).cloned().collect()
+}
+
+fn days(date: Date, n: i64) -> Date {
+    date.checked_add(Span::new().days(n)).unwrap()
+}
+
+/// Savings at 0.01% a day, so 1,000.00 earns 0.10. A cheque costs a fee of 1%, and the fee a tax
+/// of 10%. A card payment is frozen, and so is the fee of 2% it triggers.
+fn savings() -> AccountType {
+    let mut p = AccountType::new("savings");
+    p.max_back_value_days = 10;
+    for name in ["balance", "accrued", "fees"] {
+        p.add_position_type(name);
+    }
+    p.add_transaction_type("cash", false).credit("balance");
+    p.add_transaction_type("cheque", false).credit("balance");
+    p.add_transaction_type("fee", false)
+        .debit("balance")
+        .credit("fees");
+    p.add_transaction_type("tax", false).debit("balance");
+    p.add_transaction_type("accrual", false).credit("accrued");
+    p.add_transaction_type("card", false)
+        .debit("balance")
+        .frozen();
+    p.add_transaction_type("card_fee", false)
+        .debit("balance")
+        .credit("fees")
+        .frozen();
+    p.add_trigger_transaction("cheque_fee", "cheque", "fee", "transaction.amount * 0.01");
+    p.add_trigger_transaction("fee_tax", "fee", "tax", "transaction.amount * 0.1");
+    p.add_trigger_transaction("card_fee", "card", "card_fee", "transaction.amount * 0.02");
+    p.add_constraint("covered", "account.balance >= 0", "insufficient_funds");
+    p.add_schedule_type(ScheduleType::new(
+        "daily",
+        Frequency::Daily,
+        EndType::NoEnd,
+        "1",
+        "account.start_date",
+    ));
+    p.add_scheduled_transaction(
+        "accrual",
+        "daily",
+        Timing::EndOfDay,
+        "accrual",
+        "account.balance * 0.0001",
+    );
+    p
+}
+
+/// A live account and what its host stores. After every step it checks the rule that postings are
+/// never deleted.
+#[derive(Clone)]
+struct Host<'a> {
+    rt: &'a AccountTypeRuntime,
+    acc: LiveAccount,
+    stored: Vec<Transaction>,
+    /// Everything issued so far, stored or not taken yet.
+    issued: Vec<Transaction>,
+}
+
+impl<'a> Host<'a> {
+    fn new(rt: &'a AccountTypeRuntime, params: OpenParams) -> Self {
+        let acc = rt.open_live(params).unwrap();
+        let mut host = Self {
+            rt,
+            acc,
+            stored: Vec::new(),
+            issued: Vec::new(),
+        };
+        host.check();
+        host
+    }
+
+    /// What was issued is still there, unchanged and in its place; sequences run on without a gap;
+    /// and the postings add up to every position that no internal or setting type changes.
+    fn check(&mut self) {
+        let mut all = self.stored.clone();
+        all.extend_from_slice(self.acc.transactions());
+        assert!(all.len() >= self.issued.len(), "a posting is gone");
+        assert_eq!(all[..self.issued.len()], self.issued[..]);
+        for (n, t) in all.iter().enumerate() {
+            assert_eq!(t.sequence, n as u64);
+        }
+
+        let p = self.rt.product();
+        for (position, now) in p.positions.iter().zip(self.acc.positions()) {
+            let hidden = p.transaction_types.iter().any(|ty| {
+                let mut rules = ty.rules.iter().filter(|r| r.1 == *position);
+                rules.any(|r| ty.internal || r.0 == Op::Set)
+            });
+            if hidden {
+                continue;
+            }
+            let mut sum = Decimal::ZERO;
+            for t in &all {
+                let ty = &p.transaction_types[usize::from(t.transaction_type)];
+                for (op, _) in ty.rules.iter().filter(|r| r.1 == *position) {
+                    sum += if *op == Op::Credit {
+                        t.amount
+                    } else {
+                        -t.amount
+                    };
+                }
+            }
+            assert_eq!(sum, *now, "{position}");
+        }
+        self.issued = all;
+    }
+
+    fn take(&mut self) {
+        self.stored
+            .extend(self.rt.take_postings(&mut self.acc).unwrap());
+        self.check();
+    }
+
+    /// Post on the open day or before it. Returns the posting's sequence, if it is not rejected.
+    fn post(&mut self, name: &str, amount: Decimal, on: Date) -> Option<u64> {
+        let tx = ext(name, amount, on);
+        let outcome = if on < self.acc.open_day() {
+            self.take();
+            let history = since(&self.stored, on);
+            self.rt.post_back_valued(&mut self.acc, &tx, &history)
+        } else {
+            self.rt.post(&mut self.acc, &tx)
+        }
+        .unwrap();
+        let sequence = self.issued.len() as u64;
+        self.check();
+        (outcome == PostOutcome::Posted).then_some(sequence)
+    }
+
+    /// Reverse a posting; it need not have been taken yet.
+    fn reverse(&mut self, sequence: u64) -> Result<(), Error> {
+        let on = self.issued[usize::try_from(sequence).unwrap()].value_date;
+        if sequence < self.stored.len() as u64 {
+            self.take();
+        }
+        let history = since(&self.stored, on);
+        let result = self.rt.reverse(&mut self.acc, sequence, &history);
+        self.check();
+        result
+    }
+
+    fn advance(&mut self, to: Date) {
+        self.rt.advance(&mut self.acc, to).unwrap();
+        self.check();
+    }
+
+    fn change(&mut self, changes: &[AccountChange], from: Date) {
+        self.take();
+        let history = since(&self.stored, from);
+        self.rt
+            .apply_changes(&mut self.acc, changes, &history)
+            .unwrap();
+        self.check();
+    }
+
+    /// The saved account without its next sequence.
+    fn state(&mut self) -> serde_json::Value {
+        self.take();
+        let state = self.rt.save_state(&self.acc).unwrap();
+        let mut json = serde_json::to_value(state).unwrap();
+        let next = json.as_object_mut().unwrap().remove("next_sequence");
+        assert!(next.is_some());
+        json
+    }
+
+    /// Issued amounts per value date and type, without those that cancel out.
+    fn totals(&self) -> BTreeMap<(Date, u16), Decimal> {
+        let mut totals: BTreeMap<_, Decimal> = BTreeMap::new();
+        for t in &self.issued {
+            *totals
+                .entry((t.value_date, t.transaction_type))
+                .or_default() += t.amount;
+        }
+        totals.retain(|_, sum| !sum.is_zero());
+        totals
+    }
+
+    fn name(&self, t: &Transaction) -> &str {
+        self.rt
+            .product()
+            .transaction_type_name(t.transaction_type)
+            .unwrap()
+    }
+
+    fn position(&self, name: &str) -> Decimal {
+        self.rt.position(&self.acc, name).unwrap()
+    }
+}
+
+// ---- worked by hand ------------------------------------------------------------------------
+
+/// 1,000.00 cash on 1 January, a cheque of 500.00 on 2 January (fee 5.00, tax 0.50, so 494.50),
+/// open day 4 January, everything taken. The cheque's sequence is 2, after the cash and 1 accrual.
+fn with_cheque(rt: &AccountTypeRuntime) -> Host<'_> {
+    let mut host = Host::new(rt, OpenParams::new(d(2027, 1, 1)));
+    host.post("cash", dec!(1000), d(2027, 1, 1));
+    host.advance(d(2027, 1, 2));
+    assert_eq!(host.post("cheque", dec!(500), d(2027, 1, 2)), Some(2));
+    host.advance(d(2027, 1, 4));
+    host.take();
+    host
+}
+
+#[test]
+fn a_returned_cheque_is_reversed_with_all_it_triggered() {
+    let rt = AccountTypeRuntime::new(savings()).unwrap();
+    let mut host = with_cheque(&rt);
+    // 0.10, then twice 0.14945, each rounded to the cent
+    assert_eq!(host.position("balance"), dec!(1494.50));
+    assert_eq!(host.position("accrued"), dec!(0.40));
+
+    host.reverse(2).unwrap();
+    let returned = host.acc.transactions();
+    let seen: Vec<_> = returned
+        .iter()
+        .map(|t| (t.value_date.day(), host.name(t), t.amount, t.reverses))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            (2, "cheque", dec!(-500), Some(2)),
+            (2, "fee", dec!(-5), Some(3)),
+            (2, "tax", dec!(-0.5), Some(4)),
+            // 1,000.00 earns 0.10
+            (2, "accrual", dec!(-0.05), None),
+            (3, "accrual", dec!(-0.05), None),
+        ]
+    );
+    let first = returned[0].sequence;
+    for (n, t) in returned.iter().enumerate() {
+        assert!(t.adjustment && t.system_generated);
+        assert_eq!(t.parent, (n > 0).then_some(first));
+    }
+    assert_eq!(returned[0].positions_after, [(0, dec!(1000))]);
+    assert_eq!(host.position("balance"), dec!(1000));
+    assert_eq!(host.position("accrued"), dec!(0.30));
+    assert_eq!(host.position("fees"), dec!(0));
+}
+
+#[test]
+fn a_posting_of_the_open_day_can_be_reversed_before_and_after_it_is_taken() {
+    let rt = AccountTypeRuntime::new(savings()).unwrap();
+    for taken in [false, true] {
+        let mut host = with_cheque(&rt);
+        let mut expected = host.acc.positions().to_vec();
+        let sequence = host.post("cheque", dec!(200), d(2027, 1, 4)).unwrap();
+        host.post("cash", dec!(7), d(2027, 1, 4)).unwrap();
+        if taken {
+            host.take();
+        }
+        let before = host.issued.len();
+        host.reverse(sequence).unwrap();
+        expected[0] += dec!(7);
+        assert_eq!(host.acc.positions(), expected);
+        let reversed: Vec<_> = host.issued[before..].iter().map(|t| t.reverses).collect();
+        // the cheque, its fee and the tax
+        assert_eq!(
+            reversed,
+            [Some(sequence), Some(sequence + 1), Some(sequence + 2)]
+        );
+    }
+}
+
+/// Such a reversal leaves the positions as they were, but a pending day-end is stale after it.
+#[test]
+fn a_posting_of_zero_can_be_reversed_once() {
+    let rt = AccountTypeRuntime::new(savings()).unwrap();
+    let mut host = with_cheque(&rt);
+    let sequence = host.post("cash", dec!(0), d(2027, 1, 4)).unwrap();
+    host.take();
+    let pending = rt.pending(&host.acc).unwrap();
+    host.reverse(sequence).unwrap();
+    host.take();
+    let reversal = host.stored.last().unwrap();
+    assert_eq!(reversal.reverses, Some(sequence));
+    assert_eq!(reversal.amount.to_string(), "0");
+    assert!(matches!(
+        rt.roll(&mut host.acc, &pending),
+        Err(Error::StalePending { .. })
+    ));
+    let again = host.reverse(sequence).unwrap_err();
+    assert!(again.message().contains("is already reversed"), "{again}");
+}
+
+/// An untaken back-valued posting and its adjustments belong to earlier days than the reversed one.
+#[test]
+fn untaken_postings_of_earlier_days_do_not_matter() {
+    let rt = AccountTypeRuntime::new(savings()).unwrap();
+    let mut host = with_cheque(&rt);
+    host.post("cash", dec!(100), d(2027, 1, 3)).unwrap();
+    let sequence = host.post("cash", dec!(9), d(2027, 1, 4)).unwrap();
+    host.reverse(sequence).unwrap();
+    assert_eq!(host.position("balance"), dec!(1594.50));
+}
+
+#[test]
+fn a_frozen_posting_and_the_frozen_ones_it_triggered_are_reversed() {
+    let rt = AccountTypeRuntime::new(savings()).unwrap();
+    for reversed_on in [2, 4] {
+        let mut host = Host::new(&rt, OpenParams::new(d(2027, 1, 1)));
+        host.post("cash", dec!(1000), d(2027, 1, 1)).unwrap();
+        host.advance(d(2027, 1, 2));
+        let sequence = host.post("card", dec!(100), d(2027, 1, 2)).unwrap();
+        host.advance(d(2027, 1, reversed_on));
+        host.take();
+        host.reverse(sequence).unwrap();
+        assert_eq!(host.position("balance"), dec!(1000));
+        assert_eq!(host.position("fees"), dec!(0));
+        // and they stay out when the days are run again
+        host.advance(d(2027, 1, 5));
+        host.post("cash", dec!(1), d(2027, 1, 1)).unwrap();
+        assert_eq!(host.position("balance"), dec!(1001));
+        assert_eq!(host.position("accrued"), dec!(0.40));
+    }
+}
+
+#[test]
+fn a_constraint_never_refuses_a_reversal() {
+    let rt = AccountTypeRuntime::new(savings()).unwrap();
+    let mut host = with_cheque(&rt);
+    host.post("card", dec!(1400), d(2027, 1, 4)).unwrap();
+    host.reverse(2).unwrap();
+    assert_eq!(host.position("balance"), dec!(-428)); // 1000 - 1400 - 28
+}
+
+// ---- errors --------------------------------------------------------------------------------
+
+/// `reverse` fails with a message that contains `reason`, and the account is as it was.
+fn refused(host: &Host, sequence: u64, history: &[Transaction], reason: &str) -> Error {
+    let mut acc = host.acc.clone();
+    let before = serde_json::to_string(&acc).unwrap();
+    let e = host.rt.reverse(&mut acc, sequence, history).unwrap_err();
+    assert!(e.message().contains(reason), "{e}");
+    assert_eq!(serde_json::to_string(&acc).unwrap(), before);
+    e
+}
+
+#[test]
+fn what_cannot_be_reversed_is_refused() {
+    let rt = AccountTypeRuntime::new(savings()).unwrap();
+    let mut host = with_cheque(&rt);
+    let all = host.stored.clone();
+    refused(&host, 99, &all, "posting 99 is not in the history");
+    refused(&host, 1, &all, "was posted by the product");
+    refused(
+        &host,
+        3,
+        &all,
+        "was triggered by posting 2: reverse that one",
+    );
+    refused(
+        &host,
+        4,
+        &all,
+        "was triggered by posting 3: reverse that one",
+    );
+    refused(&host, 2, &all, "outside 2027-01-02..=2027-01-04");
+
+    host.post("cash", dec!(1), d(2027, 1, 4)).unwrap();
+    let e = refused(&host, 2, &since(&all, d(2027, 1, 2)), "take the postings");
+    assert_eq!(e, Error::UntakenPostings);
+    host.take();
+
+    host.reverse(2).unwrap();
+    host.take();
+    let all = since(&host.stored, d(2027, 1, 2));
+    let n = all.iter().find(|t| t.reverses == Some(2)).unwrap().sequence;
+    refused(&host, 2, &all, &format!("already reversed, by posting {n}"));
+    refused(&host, 3, &all, "is already reversed");
+    refused(&host, n, &all, "is an adjustment");
+}
+
+#[test]
+fn a_posting_can_be_reversed_for_max_back_value_days() {
+    let rt = AccountTypeRuntime::new(savings()).unwrap();
+    let mut host = with_cheque(&rt);
+    host.advance(d(2027, 1, 12));
+    host.clone().reverse(2).unwrap();
+    host.advance(d(2027, 1, 13));
+    host.take();
+    let too_far = |from: Date, earliest: Date| Error::OutsideBackValueWindow {
+        value_date: from,
+        earliest,
+    };
+    let e = refused(&host, 2, &since(&host.stored, d(2027, 1, 2)), "");
+    assert_eq!(e, too_far(d(2027, 1, 2), d(2027, 1, 3)));
+
+    let mut p = savings();
+    p.max_back_value_days = 0;
+    let rt = AccountTypeRuntime::new(p).unwrap();
+    let start = d(2027, 1, 1);
+    let mut host = Host::new(&rt, OpenParams::new(start));
+    host.post("cash", dec!(1000), start).unwrap();
+    host.clone().reverse(0).unwrap();
+    host.advance(d(2027, 1, 2));
+    host.take();
+    let e = refused(&host, 0, &host.stored, "");
+    assert_eq!(e, too_far(start, d(2027, 1, 2)));
+}
+
+/// Every stored posting that moves money must be passed, to `reverse` and to later re-runs.
+#[test]
+fn a_history_with_a_posting_left_out_is_refused() {
+    let rt = AccountTypeRuntime::new(savings()).unwrap();
+    let mut host = with_cheque(&rt);
+    let from = d(2027, 1, 2);
+    let without = |history: &[Transaction], sequence: u64| -> Vec<Transaction> {
+        let kept = history.iter().filter(|t| t.sequence != sequence);
+        kept.cloned().collect()
+    };
+    let incomplete = "the history does not add up to the account's";
+    let history = since(&host.stored, from);
+    for t in history.iter().filter(|t| t.sequence != 2) {
+        refused(&host, 2, &without(&history, t.sequence), incomplete);
+    }
+
+    host.reverse(2).unwrap();
+    host.take();
+    let history = since(&host.stored, from);
+    let later = |history: &[Transaction]| {
+        let tx = ext("cash", dec!(1), from);
+        rt.post_back_valued(&mut host.acc.clone(), &tx, history)
+    };
+    assert_eq!(later(&history).unwrap(), PostOutcome::Posted);
+    for t in &history {
+        let e = later(&without(&history, t.sequence)).unwrap_err();
+        let reason = match (t.sequence, t.reverses) {
+            (sequence @ 2..=4, _) => format!("reverses posting {sequence}, which is missing"),
+            (_, Some(n @ 3..=4)) => format!(
+                "history posting {n} was triggered by posting {}, which is reversed",
+                n - 1
+            ),
+            _ => incomplete.into(),
+        };
+        assert!(e.message().contains(&reason), "{e}");
+    }
+}
+
+/// A reversal must match the posting it names, and only one may name it.
+#[test]
+fn a_changed_reversal_is_refused() {
+    let rt = AccountTypeRuntime::new(savings()).unwrap();
+    let mut host = with_cheque(&rt);
+    host.reverse(2).unwrap();
+    host.take();
+    let history = since(&host.stored, d(2027, 1, 2));
+    let at = history.iter().position(|t| t.reverses == Some(2)).unwrap();
+    let later = |history: &[Transaction]| {
+        let tx = ext("cash", dec!(1), d(2027, 1, 2));
+        let e = rt
+            .post_back_valued(&mut host.acc.clone(), &tx, history)
+            .unwrap_err();
+        e.message().to_string()
+    };
+    let edits: [fn(&mut Transaction); 4] = [
+        |t| t.amount = dec!(-499),
+        |t| t.value_date = d(2027, 1, 3),
+        |t| t.transaction_type = 0,
+        |t| t.reverses = Some(t.sequence),
+    ];
+    for edit in edits {
+        let mut history = history.clone();
+        edit(&mut history[at]);
+        let m = later(&history);
+        assert!(m.contains("which it does not match"), "{m}");
+    }
+    let mut twice = history.clone();
+    twice.push(Transaction {
+        sequence: 1000,
+        ..history[at].clone()
+    });
+    let m = later(&twice);
+    assert!(m.contains("which is reversed twice"), "{m}");
+}
+
+// ---- properties ----------------------------------------------------------------------------
+
+#[derive(Debug, Clone)]
+enum Step {
+    /// Post `kind` `back` days before the open day; a mistake is reversed later.
+    Post {
+        kind: usize,
+        back: i64,
+        cents: i64,
+        mistake: bool,
+    },
+    Reverse(usize),
+    Advance(i64),
+    Take,
+    /// Change the rate from tomorrow (0) or from so many days back.
+    Rate(i64, i64),
+    /// Attach the account's own rules from tomorrow.
+    Rules,
+}
+
+fn step() -> impl Strategy<Value = Step> {
+    let post = (
+        0..3usize,
+        prop_oneof![Just(0), 0..40i64],
+        1..200_000i64,
+        any::<bool>(),
+    );
+    prop_oneof![
+        6 => post.prop_map(|(kind, back, cents, mistake)| Step::Post { kind, back, cents, mistake }),
+        3 => any::<usize>().prop_map(Step::Reverse),
+        3 => (1..12i64).prop_map(Step::Advance),
+        1 => Just(Step::Take),
+        1 => (0..20i64, 0..20i64).prop_map(|(back, rate)| Step::Rate(back, rate)),
+        1 => Just(Step::Rules),
+    ]
+}
+
+/// Everything a posting can influence, and nothing frozen: triggers that read what the ones before
+/// did, interest that is capitalised and taxed, an internal flag and a fee by it, a dated rate and,
+/// if asked for, instalments.
+fn everything(instalments: bool) -> AccountType {
+    let mut p = AccountType::new("everything");
+    p.max_back_value_days = 40;
+    for name in ["balance", "accrued", "charged", "points", "overdrawn"] {
+        p.add_position_type(name);
+    }
+    p.add_property_type("rate");
+    p.add_date_type("maturity");
+    p.add_transaction_type("deposit", false).credit("balance");
+    p.add_transaction_type("withdrawal", false).debit("balance");
+    p.add_transaction_type("transfer", false).debit("balance");
+    p.add_transaction_type("charge", false)
+        .debit("balance")
+        .credit("charged");
+    p.add_transaction_type("reward", false).credit("points");
+    p.add_transaction_type("accrual", true).credit("accrued");
+    p.add_transaction_type("capitalise", true)
+        .credit("balance")
+        .debit("accrued");
+    p.add_transaction_type("tax", false).debit("balance");
+    p.add_transaction_type("instalment", false).debit("balance");
+    p.add_transaction_type("flag", false)
+        .set("overdrawn")
+        .internal();
+    p.add_trigger_transaction(
+        "charge",
+        "withdrawal",
+        "charge",
+        "account.balance < 0 ? 5 : transaction.amount * 0.01",
+    );
+    p.add_trigger_transaction("reward", "withdrawal", "reward", "account.charged * 0.1");
+    p.add_trigger_transaction("tax", "capitalise", "tax", "transaction.amount * 0.2");
+    p.add_schedule_type(ScheduleType::new(
+        "daily",
+        Frequency::Daily,
+        EndType::NoEnd,
+        "1",
+        "account.start_date",
+    ));
+    p.add_schedule_type(
+        ScheduleType::new(
+            "monthly",
+            Frequency::Monthly,
+            EndType::EndDate,
+            "1",
+            "account.start_date + months(1)",
+        )
+        .with_end_date("account.maturity"),
+    );
+    let accrual = "round(account.balance * account.rate / 365, 10)";
+    let flag = "max(account.overdrawn, account.balance < 0 ? 1 : 0)";
+    for (schedule, timing, name, amount) in [
+        ("daily", Timing::EndOfDay, "accrual", accrual),
+        ("daily", Timing::EndOfDay, "flag", flag),
+        (
+            "monthly",
+            Timing::StartOfDay,
+            "capitalise",
+            "account.accrued",
+        ),
+        (
+            "monthly",
+            Timing::StartOfDay,
+            "charge",
+            "account.overdrawn == 1 ? 12 : 3",
+        ),
+    ] {
+        p.add_scheduled_transaction(name, schedule, timing, name, amount);
+    }
+    if !instalments {
+        return p;
+    }
+    p.add_instalment_type(InstalmentType {
+        timing: Timing::StartOfDay,
+        schedule: "monthly".into(),
+        transaction_type: "instalment".into(),
+        solve_for_zero: "balance".into(),
+        solve_for_date: "maturity".into(),
+    });
+    p
+}
+
+/// A daily reward by the balance, and a second charge on each withdrawal by the first one.
+fn own_rules(from: Date) -> [AccountChange; 2] {
+    let loyalty = RuleBody::ScheduledTransaction(ScheduledTransaction {
+        name: "loyalty".into(),
+        schedule: "daily".into(),
+        timing: Timing::EndOfDay,
+        transaction_type: "reward".into(),
+        amount_expression: "max(account.balance, 0) * 0.001".into(),
+    });
+    let surcharge = RuleBody::Trigger(TriggeredTransaction {
+        name: "surcharge".into(),
+        trigger: "withdrawal".into(),
+        generated: "charge".into(),
+        amount_expression: "account.charged * 0.01".into(),
+    });
+    [("loyalty", loyalty), ("surcharge", surcharge)].map(|(id, body)| {
+        AccountChange::Attach(AccountRule {
+            id: id.into(),
+            effective_from: from,
+            effective_to: None,
+            recorded_on: from,
+            action: RuleAction::Add(body),
+        })
+    })
+}
+
+fn assert_same(a: &mut Host, b: &mut Host) {
+    assert_eq!(a.acc.positions(), b.acc.positions());
+    assert_eq!(a.totals(), b.totals());
+    assert_eq!(a.rt.instalments(&a.acc), b.rt.instalments(&b.acc));
+    assert_eq!(a.state(), b.state());
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(48))]
+
+    /// `a` makes mistakes and reverses them; `b` never makes them. Whenever all are reversed, both have
+    /// the same balances, slots, snapshots and totals per day, and they go on in the same way.
+    ///
+    /// A change solves the instalments to come again, and a reversal does not: with instalments the
+    /// mistakes are reversed before a change.
+    #[test]
+    fn a_reversed_posting_leaves_the_account_as_if_never_made(
+        steps in prop::collection::vec(step(), 1..40),
+        instalments in any::<bool>(),
+    ) {
+        let rt = AccountTypeRuntime::new(everything(instalments)).unwrap();
+        let start = d(2027, 1, 15);
+        let mut a = Host::new(&rt, OpenParams::new(start)
+            .with_property("rate", dec!(0.05))
+            .with_date("maturity", d(2027, 12, 15)));
+        if instalments {
+            rt.calculate_payment(&mut a.acc, false).unwrap();
+            for month in 2..=10 {
+                let amount = Decimal::from(100 + month);
+                rt.fix_instalment(&mut a.acc, d(2027, month, 15), amount).unwrap();
+            }
+        }
+        let mut b = a.clone();
+        let mut mistakes: Vec<(u64, Date)> = Vec::new();
+        let mut attached = false;
+        for step in steps {
+            let open = a.acc.open_day();
+            if instalments && matches!(step, Step::Rate(..) | Step::Rules) {
+                for (sequence, _) in mistakes.drain(..) {
+                    a.reverse(sequence).unwrap();
+                }
+            }
+            match step {
+                Step::Post { kind, back, cents, mistake } => {
+                    let on = days(open, -back).max(start);
+                    let kind = ["deposit", "withdrawal", "transfer"][kind];
+                    let amount = Decimal::new(cents, 2);
+                    let sequence = a.post(kind, amount, on).unwrap();
+                    if mistake {
+                        mistakes.push((sequence, on));
+                    } else {
+                        b.post(kind, amount, on).unwrap();
+                    }
+                }
+                Step::Reverse(pick) => {
+                    if !mistakes.is_empty() {
+                        let (sequence, _) = mistakes.remove(pick % mistakes.len());
+                        a.reverse(sequence).unwrap();
+                    }
+                }
+                Step::Advance(n) => {
+                    let to = days(open, n);
+                    // the last chance for some
+                    for &(sequence, on) in &mistakes {
+                        if on < days(to, -40) {
+                            a.reverse(sequence).unwrap();
+                        }
+                    }
+                    mistakes.retain(|&(_, on)| on >= days(to, -40));
+                    a.advance(to);
+                    b.advance(to);
+                }
+                Step::Take => a.take(),
+                Step::Rate(back, rate) => {
+                    let from = days(open, if back == 0 { 1 } else { -back });
+                    if from > start {
+                        let change = [AccountChange::Property {
+                            name: "rate".into(),
+                            from,
+                            value: Decimal::new(rate, 2),
+                        }];
+                        a.change(&change, from);
+                        b.change(&change, from);
+                    }
+                }
+                Step::Rules => {
+                    if !std::mem::replace(&mut attached, true) {
+                        let from = days(open, 1);
+                        a.change(&own_rules(from), from);
+                        b.change(&own_rules(from), from);
+                    }
+                }
+            }
+            if mistakes.is_empty() {
+                assert_same(&mut a, &mut b);
+            }
+        }
+        for (sequence, _) in mistakes {
+            a.reverse(sequence).unwrap();
+        }
+        assert_same(&mut a, &mut b);
+        for host in [&mut a, &mut b] {
+            let to = days(host.acc.open_day(), 35);
+            host.advance(to);
+            host.post("withdrawal", dec!(12.34), days(to, -34)).unwrap();
+        }
+        assert_same(&mut a, &mut b);
+    }
+
+    /// For a product with frozen and internal types, a constraint and untaken postings too:
+    /// whatever is done, `Host::check` holds after every step.
+    #[test]
+    fn nothing_issued_is_ever_deleted_or_changed(
+        steps in prop::collection::vec(step(), 1..60)
+    ) {
+        let mut p = deposit_product();
+        p.add_transaction_type("card", false).debit("balance").frozen();
+        p.add_trigger_transaction("card_fee", "card", "fee", "transaction.amount * 0.02");
+        let rt = AccountTypeRuntime::new(p).unwrap();
+        let start = d(2027, 1, 20);
+        let mut host = Host::new(&rt, OpenParams::new(start));
+        for step in steps {
+            let open = host.acc.open_day();
+            match step {
+                Step::Post { kind, back, cents, .. } => {
+                    let on = days(open, -(back % 11)).max(start);
+                    let kind = ["deposit", "withdrawal", "card"][kind];
+                    let amount = if kind == "deposit" { cents * 10 } else { cents };
+                    host.post(kind, Decimal::new(amount, 2), on);
+                }
+                Step::Reverse(pick) => {
+                    let reversed = |s: u64| host.issued.iter().any(|t| t.reverses == Some(s));
+                    let external: Vec<u64> = host.issued.iter()
+                        .filter(|t| !t.system_generated && !reversed(t.sequence))
+                        .filter(|t| t.value_date >= days(open, -10))
+                        .map(|t| t.sequence)
+                        .collect();
+                    if !external.is_empty() {
+                        host.reverse(external[pick % external.len()]).unwrap();
+                    }
+                }
+                Step::Advance(n) => host.advance(days(open, n)),
+                Step::Take | Step::Rate(..) | Step::Rules => host.take(),
+            }
+        }
+    }
+}

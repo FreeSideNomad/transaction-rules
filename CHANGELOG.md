@@ -15,7 +15,11 @@ Breaking, with no migration: products, saved accounts and pending day-ends from 
     `day_of_month_expression`.
 - `InstalmentType::solve_for_zero_position` is renamed `solve_for_zero`, in code and in product
   JSON, because it can name a formula. There is no alias: product JSON with the old name is refused.
-- `AccountType` has a new public field, `named_formulas`.
+- `AccountType` has a new public field, `named_formulas`, and `Transaction` has `reverses`.
+- `post_back_valued` and a back-dated `apply_changes` refuse an incomplete history with
+  `Error::InvalidParams`: one whose postings do not add up to the change in the account's positions
+  since the first day run again. They used to return adjustments for the difference. An application
+  that deletes a posting from its store and lets a re-run correct the rest must use `reverse`.
 - Formulas are type-checked when the runtime is built, and account rules when they are checked or
   attached. The built-in names have declared types, so `account.start_date + 1` or
   `value_date + account.balance` is refused there and not on the first day it runs. So is a formula
@@ -51,6 +55,11 @@ Breaking, with no migration: products, saved accounts and pending day-ends from 
   says "the balance has the same sign ...", not "the position ...".
 
 New:
+- **`AccountTypeRuntime::reverse`** takes one external posting out of a live account, such as a returned
+  cheque or a failed direct debit, with everything it triggered, and runs the days from its value date
+  again without it. Nothing is deleted: it returns reversals, whose `reverses` names the posting they
+  take out, and adjustments. The application stores them and passes them in later histories like any
+  other posting. The guide now states the rule that postings are only ever added.
 - **Named formulas.** `AccountType::add_named_formula("total_due", "account.principal_due +
   account.interest_due")` defines a formula that others read as `account.total_due`: product
   formulas, account rules, `evaluate` and other named formulas. They are data on the product, a list

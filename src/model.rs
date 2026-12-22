@@ -701,12 +701,17 @@ pub struct Transaction {
     /// Position in the account's posting order (live accounts; 0 in forecasts).
     #[serde(default)]
     pub sequence: u64,
-    /// The sequence of the posting that triggered it; for an adjustment, the back-dated posting's.
+    /// The sequence of the posting that triggered it; for an adjustment, that of the back-dated
+    /// posting or of the first reversal.
     #[serde(default)]
     pub parent: Option<u64>,
-    /// An adjustment posting from back-valuation.
+    /// An adjustment posting from back-valuation, or a reversal from
+    /// [`reverse`](crate::AccountTypeRuntime::reverse).
     #[serde(default)]
     pub adjustment: bool,
+    /// On a reversal, the sequence of the posting it takes out. A later re-run leaves out both.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reverses: Option<u64>,
     /// Each position the posting changed, by index, with its value right after it (live accounts).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub positions_after: Vec<(u16, Decimal)>,

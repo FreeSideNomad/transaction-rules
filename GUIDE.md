@@ -846,6 +846,33 @@ between calls ([`AccountTypeRuntime::open_live`](crate::AccountTypeRuntime::open
   on adjustments reflects the post-replay open-day balances). Stored with the other postings,
   adjustments keep the stored totals equal to the account's current view, so a later back-dated
   posting adjusts only by its own effect.
+* **Postings are never deleted.** Whatever is called, the engine only adds postings: one that was
+  issued, taken or not, is never removed, changed or moved, and its `sequence` is never used again. A
+  mistake is put right by further postings. So the application stores every posting it takes and
+  deletes none, and after every call the postings, stored and untaken, add up to the account's
+  positions (except positions that a type sets or an internal type changes).
+* **Reversing a posting.** [`reverse`](crate::AccountTypeRuntime::reverse) takes out one external
+  posting: a returned cheque, a failed direct debit, a keying error. It must be on the open day or at most
+  `max_back_value_days` before it. As in back-valuation, the days from its value date are run again,
+  but without it. The next `take_postings` returns
+  * a **reversal** of the posting and of every posting it triggered, frozen ones too: the same value
+    date and type, the opposite amount, and `reverses`, the sequence of the posting it takes out;
+  * an adjustment wherever else a recomputed type's total for a value date changed.
+
+  The account is then as if the posting had never been made. What stays as it was: frozen postings
+  that it did not trigger, and instalment amounts solved while it counted (solve again if they should
+  change). A reversal is never rejected, so a constraint such as `account.balance >= 0` can be false
+  after it. A reversal cannot itself be reversed: post the transaction again, back-valued if need be.
+
+  A posting that has not been taken yet can be reversed too. The untaken postings then need not be
+  passed; they stay as they are, and the reversals follow them.
+* **What to pass as `history`.** For `post_back_valued`, `reverse` and a back-dated `apply_changes`:
+  every stored posting whose value date is on or after the first day run again, whatever it is. An
+  reversed posting and its reversal are both passed like the others; the re-run leaves out both. The
+  engine refuses a history that has only one of the two, or whose amounts do not add up to the change
+  in the account's positions since that day, so a posting left out by mistake is an error and not a
+  wrong balance. (It cannot see a missing posting that changes no position, or only positions that a
+  type sets or an internal type changes.)
 * **A day-end computed in advance.** [`pending`](crate::AccountTypeRuntime::pending) computes
   the open day's day-end now, as if nothing else is posted that day, without changing the
   account: its postings, the positions after them and the next day's snapshot, as a serialisable
@@ -906,9 +933,18 @@ rt.post_back_valued(&mut acc, &deposit(dec!(1000), date(2027, 1, 2)), &stored[2.
 let out = rt.take_postings(&mut acc)?;
 assert_eq!(out.iter().filter(|t| t.adjustment).map(|t| t.amount).collect::<Vec<_>>(), vec![dec!(0.1), dec!(0.1)]);
 
+// that deposit bounces: its reversal, then adjustments back; the host stores these too
+let stored: Vec<_> = stored.into_iter().chain(out).collect();
+let bounced = stored.iter().rfind(|t| !t.system_generated).unwrap();
+let since = |v| stored.iter().filter(|t| t.value_date >= v).cloned().collect::<Vec<_>>();
+rt.reverse(&mut acc, bounced.sequence, &since(bounced.value_date))?;
+let out = rt.take_postings(&mut acc)?;
+assert_eq!((out[0].amount, out[0].reverses), (dec!(-1000), Some(bounced.sequence)));
+assert_eq!(out[1..].iter().map(|t| t.amount).collect::<Vec<_>>(), vec![dec!(-0.1), dec!(-0.1)]);
+
 let state = rt.save_state(&acc)?;                          // store it; later:
 let acc = rt.load_state(state)?;
-assert_eq!(rt.position(&acc, "balance")?, dec!(2000));
+assert_eq!(rt.position(&acc, "balance")?, dec!(1000));
 # Ok::<(), transaction_rules::Error>(())
 ```
 
@@ -1121,7 +1157,7 @@ assert!(rt.resolved_on(&acc, date(2027, 3, 31))?.scheduled_transactions.is_empty
     back-valuation path (within `max_back_value_days`, using `history` for `A..=open_day`) and
     emits adjustment postings (with `parent: None`) wherever a non-frozen type's daily total
     changed. Product constraints never reject a change.
-* **Frozen types.** During a back-dated re-run (`apply_changes` or `post_back_valued`), a frozen
+* **Frozen types.** During a back-dated re-run (`apply_changes`, `post_back_valued` or `reverse`), a frozen
   type always re-posts exactly what `history` holds for `(day, type)` at its scheduled slot,
   whether or not the rule is still active or due on that day under the new rules. A back-dated
   waiver of a frozen fee therefore leaves already-posted fees untouched (no adjustment).
@@ -1461,14 +1497,14 @@ such as [`Error::StalePending`](crate::Error::StalePending) (with
 |-------------------------------|----------|---------------------------------------------------------------------------|
 | building the runtime          | `Formula`, `InvalidProduct` | unknown names, wrong argument counts or type errors in a formula; duplicate rule names; invalid, duplicate or unregistered calendar names, conflicting defaults, or adjusted schedule with no calendars registered; reserved `accountRate` namespace; reserved `start_date` name; a named formula whose name is taken or that is too deep or too large, or whose name cannot be read; a cycle of triggers or named formulas; a day of month on a schedule that is not monthly |
 | opening an account            | `InvalidParams`, `InvalidRule`, `InvalidProduct`, `Formula` | missing `start_date` or property; unknown property or date; a schedule interval below 1 or day of month outside 1 to 31; unknown account calendar, unresolved adjusted schedule, opening occurrence shifting before `start_date`, or shifted maturity cutoff exceeding horizon; invalid `OpenParams::rules` |
-| live accounts                 | `InvalidParams`, `UntakenPostings`, `OutsideBackValueWindow`, `StalePending`, `AccountMismatch`, `InvalidRule`, `Arithmetic` | a value date that isn't the open day (`post`) or is outside the back-valuation window; postings not taken before `post_back_valued`, `apply_changes` or `save_state`; a stale `Pending` in `roll` (`PendingStaleReason::DayMismatch(day)` etc.); a state whose `open_day` is before `start_date`, saved under another product, version, shape, mismatched `calendar_hash` or incompatible rules; instalment slots after the open day that don't match the product; solving, fixing or unfixing an instalment on or before the open day (`InvalidParams`) |
+| live accounts                 | `InvalidParams`, `UntakenPostings`, `OutsideBackValueWindow`, `StalePending`, `AccountMismatch`, `InvalidRule`, `Arithmetic` | a value date that isn't the open day (`post`) or is outside the back-valuation window; postings not taken before `post_back_valued`, `reverse`, `apply_changes` or `save_state`; reversing a posting that is unknown, already reversed or not external; an incomplete history; a stale `Pending` in `roll` (`PendingStaleReason::DayMismatch(day)` etc.); a state whose `open_day` is before `start_date`, saved under another product, version, shape, mismatched `calendar_hash` or incompatible rules; instalment slots after the open day that don't match the product; solving, fixing or unfixing an instalment on or before the open day (`InvalidParams`) |
 | account changes               | `InvalidRule`, `InvalidParams`, `UntakenPostings`, `OutsideBackValueWindow`, `UnsolvablePayment` | overlapping rule periods; unknown target rule, calendar or `accountRate` table; uncovered `accountRate` reader; trigger cycle or kind conflict; unsolvable loan batch |
 | forecasting & schedule queries| `Formula`, `InvalidParams`, `Arithmetic` | a forecast to more than 50 years after the account's start; a formula fails on a date (`error calculating accrual on 2025-01-01: division by zero`), including a missing rate tier inside an expression (`Formula`; direct `RateType::get_rate`/`get_fee` returns `InvalidParams`); an external transaction of an unknown type; account schedule queries on an adjusted schedule with no calendar (`InvalidParams`); checked position/fee overflow or unadjustable calendar boundary / fully closed month (`Arithmetic`) |
 | solving                       | `UnsolvablePayment`, `Formula` | the product has no instalment; all remaining instalments are fixed with a non-zero projected balance; adjusted solve fails to reach exact zero; Brent's method finds no sign change |
 | any runtime method            | `AccountMismatch` | the account belongs to another product or runtime, or must be reopened after loading |
 
 A failed forecast leaves the account part-way through; forecast it again after fixing the cause.
-A failed live call (`advance`, `post`, `post_back_valued`), `apply_changes` or `calculate_payment`
+A failed live call (`advance`, `post`, `post_back_valued`, `reverse`), `apply_changes` or `calculate_payment`
 leaves the account unchanged.
 
 ## What's new in 0.3.0 / Upgrading from 0.2.0

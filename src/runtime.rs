@@ -766,7 +766,8 @@ impl AccountTypeRuntime {
     ///
     /// Not a live account of this runtime; postings of an earlier call not taken yet; the value
     /// date is not before the open day, is before the start date or is too far back; a `history`
-    /// posting is outside the re-run or of an unknown type; a formula fails.
+    /// posting is outside the re-run or of an unknown type; the history is incomplete, as far as the
+    /// balances show it; a formula fails.
     pub fn post_back_valued(
         &self,
         acc: &mut LiveAccount,
@@ -776,6 +777,46 @@ impl AccountTypeRuntime {
         self.check_live(acc)?;
         self.check_external(tx)?;
         live::post_back_valued(&self.ctx(), acc, tx, history)
+    }
+
+    /// Reverse one external posting, such as a returned cheque, a failed direct debit or a keying
+    /// error, and everything it triggered: run the days from its value date again without it.
+    /// That date is the open day or at most `max_back_value_days` before it. `history` is every
+    /// stored posting from that date on, the posting itself included, as for
+    /// [`post_back_valued`](Self::post_back_valued).
+    ///
+    /// The next [`take_postings`](Self::take_postings) returns
+    /// - a reversal of the posting and of each one it triggered: the same date and type, the
+    ///   opposite amount, and [`reverses`](Transaction::reverses) set to the sequence it takes out;
+    /// - an adjustment per (value date, recomputed type) that changed otherwise.
+    ///
+    /// **Store these too, and delete nothing.** Pass a posting and its reversal in later histories
+    /// like all others: a re-run leaves out both. Passing only one of them is an error.
+    ///
+    /// The account is then as if the posting had never been made, except that:
+    /// - frozen postings that it did not trigger stay as they were;
+    /// - instalment amounts solved while it counted stay: solve again if they should change;
+    /// - the days run again use today's terms, as in every re-run;
+    /// - a reversal is never rejected, so a product constraint can be false afterwards.
+    ///
+    /// A posting that has not been taken yet can be reversed. Untaken postings then count as history
+    /// without being passed; they stay untaken, and the reversals follow them.
+    ///
+    /// # Errors
+    ///
+    /// Not a live account of this runtime; there are untaken postings and `sequence` is not one of
+    /// them; `sequence` is not in the history, is already reversed, or is a scheduled, triggered or
+    /// adjustment posting; its value date is too far back; the history is not valid, or is
+    /// incomplete, as far as the balances show it; a formula fails. An error leaves the account
+    /// unchanged.
+    pub fn reverse(
+        &self,
+        acc: &mut LiveAccount,
+        sequence: u64,
+        history: &[Transaction],
+    ) -> Result<(), Error> {
+        self.check_live(acc)?;
+        live::reverse(&self.ctx(), acc, sequence, history)
     }
 
     /// Apply a batch of changes atomically to a [`LiveAccount`] or [`ForecastAccount`].
@@ -798,7 +839,8 @@ impl AccountTypeRuntime {
     /// # Errors
     ///
     /// The account belongs to another product or runtime or must be reopened, earlier postings
-    /// have not been taken on a live account, the account is a projection and the batch is not
+    /// have not been taken on a live account, the history of a
+    /// back-dated batch is incomplete, the account is a projection and the batch is not
     /// empty, the batch is invalid, or recomputation fails or
     /// requires a missing snapshot; on a forecast account, the loan cannot be repaid by its
     /// maturity with the instalments on or after the affected date, or the re-solve fails. Any
