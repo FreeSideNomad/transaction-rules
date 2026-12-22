@@ -12,7 +12,7 @@ use business_calendar::CalendarIndex;
 use business_calendar::Schedule;
 use jiff::civil::Date;
 use rust_decimal::Decimal;
-use safe_expr::{Program, Value};
+use safe_expr::{Program, Type, Value};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
@@ -69,6 +69,13 @@ pub enum Expr {
 pub enum SchedRef {
     Product(usize),
     Account(usize),
+}
+
+/// The balance an instalment brings to zero, by index.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SolveTarget {
+    Position(usize),
+    Formula(usize),
 }
 
 #[derive(Debug, Clone)]
@@ -139,8 +146,8 @@ pub struct Plan {
     pub(crate) scheduled_sod: Vec<ScheduledEntry>,
     pub(crate) scheduled_eod: Vec<ScheduledEntry>,
     pub(crate) triggers: Vec<Vec<TriggerEntry>>,
-    // Timing, transaction type, position and solve date index.
-    pub(crate) instalment: Option<(Timing, usize, usize, usize)>,
+    // Timing, transaction type, what to solve for and solve date index.
+    pub(crate) instalment: Option<(Timing, usize, SolveTarget, usize)>,
     pub(crate) instalment_sched: Option<usize>,
     pub(crate) validations: Vec<Vec<Expr>>,
     pub(crate) constraints: Vec<Expr>,
@@ -829,6 +836,27 @@ fn product_scheduled(
     Ok((start_of_day, end_of_day))
 }
 
+/// The position or named formula called `name`. A named formula must give a number, as far as its
+/// type is known.
+fn solve_target(p: &AccountType, b: &Expressions, name: &str) -> Result<SolveTarget, Error> {
+    if let Some(i) = p.positions.iter().position(|n| n == name) {
+        return Ok(SolveTarget::Position(i));
+    }
+    let i = p
+        .named_formulas
+        .iter()
+        .position(|f| f.name == name)
+        .ok_or_else(|| {
+            Error::InvalidProduct(format!("unknown position or named formula '{name}'"))
+        })?;
+    match b.named().result_type(i) {
+        Some(ty) if ty != Type::Number => Err(Error::InvalidProduct(format!(
+            "the instalment is solved for named formula '{name}', which must be a number, not a {ty}"
+        ))),
+        _ => Ok(SolveTarget::Formula(i)),
+    }
+}
+
 pub fn build_product_plan(
     p: &AccountType,
     b: &Expressions,
@@ -861,7 +889,7 @@ pub fn build_product_plan(
             Some(i) => Some((
                 i.timing,
                 p.product_transaction_type(&i.transaction_type)?,
-                product_index_of(&p.positions, &i.solve_for_zero_position, "position")?,
+                solve_target(p, b, &i.solve_for_zero)?,
                 product_index_of(&p.dates, &i.solve_for_date, "date")?,
             )),
         },

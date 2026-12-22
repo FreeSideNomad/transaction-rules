@@ -15,12 +15,13 @@ A **product** ([`AccountType`](crate::AccountType)) is plain data that describes
 | positions               | named balances, e.g. `principal`, `accrued`; all start at zero             |
 | properties              | numbers supplied per account, plain or value-dated, e.g. `advance`        |
 | dates                   | dates supplied per account, plain or value-dated, e.g. `end_date` (default: the start date) |
+| named formulas          | formulas other formulas read by name, e.g. `total_due`                     |
 | rate tables             | tiered rates, value-dated, e.g. `interest`                                |
 | transaction types       | how an amount moves positions: credit (add), debit (subtract) or set     |
 | schedules               | recurring dates, computed from expressions when an account opens         |
 | scheduled transactions  | a transaction type posted on every date of a schedule                    |
 | triggered transactions  | a transaction type posted whenever another one is                        |
-| instalment              | a payment on a schedule, solved so a position reaches zero on a date     |
+| instalment              | a payment on a schedule, solved so a position or a named formula reaches zero on a date |
 
 Clean constructors and `Default` implementations are available on configuration and input types:
 [`AccountType::new`](crate::AccountType::new), [`TransactionType::new`](crate::TransactionType::new)
@@ -160,6 +161,7 @@ read:
 | `account.<property>`, `account.<date>` | the value in effect on `value_date`                         |
 | `account.<property>[date]`, `account.<date>[date]` | the value in effect on the specified date         |
 | `account.start_date`                   | the account's opening date (reserved across positions, properties and dates) |
+| `account.<named formula>`              | the [named formula](#named-formulas), evaluated now         |
 | `accountType.<rate>.get_rate(date, amount)` | the rate of the tier containing `amount` on `date`     |
 | `accountType.<rate>.get_fee(date, from, to)` | the fee for the band `from..to`, tier by tier         |
 | `accountType.<rate>.get_daily_fee(n, date)` | the monthly fee for `n` spread over the month's days   |
@@ -237,6 +239,53 @@ assert_eq!(
 );
 # Ok::<(), transaction_rules::Error>(())
 ```
+
+### Named formulas
+
+A sum that several formulas need can be defined once, with
+[`add_named_formula`](crate::AccountType::add_named_formula), and read as `account.<name>` wherever
+`account.*` can be read: in any product formula, in account rules and in
+[`evaluate`](crate::AccountTypeRuntime::evaluate).
+
+```rust
+use transaction_rules::*;
+use rust_decimal_macros::dec;
+
+let start = Date::new(2027, 1, 1).unwrap();
+let mut product = AccountType::new("arrears");
+product.add_position_type("principal_due");
+product.add_position_type("interest_due");
+product.add_named_formula("total_due", "account.principal_due + account.interest_due");
+product.add_named_formula("in_arrears", "account.total_due > 0");
+product.add_transaction_type("bill_principal", false).credit("principal_due");
+product.add_transaction_type("bill_interest", false).credit("interest_due");
+product.add_constraint("limit", "account.total_due <= 500", "over the limit");
+
+let rt = AccountTypeRuntime::new(product)?;
+let mut acc = rt.open_live(OpenParams::new(start))?;
+for (kind, amount) in [("bill_principal", dec!(80)), ("bill_interest", dec!(20))] {
+    let tx = ExternalTransaction { transaction_type: kind.into(), amount, value_date: start };
+    rt.post(&mut acc, &tx)?;
+}
+assert_eq!(rt.evaluate(&acc, "account.total_due", start)?, Value::Num(dec!(100)));
+assert_eq!(rt.evaluate(&acc, "account.in_arrears", start)?, Value::Bool(true));
+# Ok::<(), transaction_rules::Error>(())
+```
+
+* It is compiled once, when the runtime is built, and evaluated each time it is read, on the
+  positions, properties and dates as they are then. Nothing is stored on the account.
+* It may use other named formulas, declared in any order. A cycle is refused, with the names in it.
+* Its name must differ from every position, property, date and other named formula, and from
+  `start_date`.
+* `value_date`, and with it `account.<property>`, is that of the formula reading it.
+* It cannot read `transaction`: it describes the account, and is read where there is no
+  transaction. Write `transaction.amount` in the formula that uses it.
+* It has no `[date]` form.
+* Its type is that of its result, so `value_date + account.total_due` is refused when the runtime is
+  built.
+* An instalment can be solved for one that gives a number: see [Solving a payment](#solving-a-payment).
+* It is saved with the product but, like every formula, is not part of the product's shape: saved
+  accounts still load after it changes. Raise the product's `version` to keep old accounts out.
 
 ## A day in a forecast
 
@@ -423,7 +472,7 @@ loan.add_instalment_type(InstalmentType {
     timing: Timing::EndOfDay,
     schedule: "settlement".into(),
     transaction_type: "repay".into(),
-    solve_for_zero_position: "principal".into(),
+    solve_for_zero: "principal".into(),
     solve_for_date: "maturity".into(),
 });
 
@@ -463,14 +512,16 @@ and `try_get_calculated_business_day` methods return a `CalendarError` if adjust
 ## Solving a payment
 
 [`calculate_payment`](crate::AccountTypeRuntime::calculate_payment) finds the instalment that
-brings the instalment's position to zero on its solve date:
+brings the balance in [`solve_for_zero`](crate::InstalmentType::solve_for_zero) to zero on its solve
+date. That is a position, or a [named formula](#named-formulas) such as the total of principal and
+interest owed. It must not grow as the payment grows.
 
 1. Brent's method searches between −100,000,000 and 100,000,000, running a full forecast for each
    guess (13 or so for a 30-year mortgage).
 2. The root is rounded to the cent, and a whole-cent search with exact forecasts picks the
-   **smallest payment that repays in full** (position `<= 0`).
+   **smallest payment that repays in full** (balance `<= 0`).
 3. With `adjust_last_payment`, the final unfixed instalment on or before the solve date is reduced by
-   the overpayment, repeating up to 5 times if interim interest shifts by a cent, so the position
+   the overpayment, repeating up to 5 times if interim interest shifts by a cent, so the balance
    ends at **exact zero** (or fails atomically with `Error::UnsolvablePayment` if exact zero cannot
    be reached).
 
@@ -522,7 +573,7 @@ p.add_instalment_type(InstalmentType {
     timing: Timing::EndOfDay,
     schedule: "slots".into(),
     transaction_type: "repay".into(),
-    solve_for_zero_position: "principal".into(),
+    solve_for_zero: "principal".into(),
     solve_for_date: "maturity".into(),
 });
 
@@ -1290,7 +1341,7 @@ such as [`Error::StalePending`](crate::Error::StalePending) (with
 
 | Stage                         | Variants | Examples                                                                  |
 |-------------------------------|----------|---------------------------------------------------------------------------|
-| building the runtime          | `Formula`, `InvalidProduct` | unknown names, wrong argument counts or type errors in a formula; duplicate rule names; invalid, duplicate or unregistered calendar names, conflicting defaults, or adjusted schedule with no calendars registered; reserved `accountRate` namespace; reserved `start_date` name; a trigger cycle |
+| building the runtime          | `Formula`, `InvalidProduct` | unknown names, wrong argument counts or type errors in a formula; duplicate rule names; invalid, duplicate or unregistered calendar names, conflicting defaults, or adjusted schedule with no calendars registered; reserved `accountRate` namespace; reserved `start_date` name; a named formula whose name is taken; a cycle of triggers or named formulas |
 | opening an account            | `InvalidParams`, `InvalidRule`, `InvalidProduct`, `Formula` | missing `start_date` or property; unknown property or date; a schedule interval below 1; unknown account calendar, unresolved adjusted schedule, opening occurrence shifting before `start_date`, or shifted maturity cutoff exceeding horizon; invalid `OpenParams::rules` |
 | live accounts                 | `InvalidParams`, `UntakenPostings`, `OutsideBackValueWindow`, `StalePending`, `AccountMismatch`, `InvalidRule`, `Arithmetic` | a value date that isn't the open day (`post`) or is outside the back-valuation window; postings not taken before `post_back_valued`, `apply_changes` or `save_state`; a stale `Pending` in `roll` (`PendingStaleReason::DayMismatch(day)` etc.); a state whose `open_day` is before `start_date`, saved under another product, version, shape, mismatched `calendar_hash` or incompatible rules; instalment slots after the open day that don't match the product; solving, fixing or unfixing an instalment on or before the open day (`InvalidParams`) |
 | account changes               | `InvalidRule`, `InvalidParams`, `UntakenPostings`, `OutsideBackValueWindow`, `UnsolvablePayment` | overlapping rule periods; unknown target rule, calendar or `accountRate` table; uncovered `accountRate` reader; trigger cycle or kind conflict; unsolvable loan batch |

@@ -186,7 +186,7 @@ fn live_accounts_support_instalments() {
         timing: Timing::StartOfDay,
         schedule: "month_end".into(),
         transaction_type: "withdrawal".into(),
-        solve_for_zero_position: "balance".into(),
+        solve_for_zero: "balance".into(),
         solve_for_date: "end".into(),
     });
     p.add_date_type("end");

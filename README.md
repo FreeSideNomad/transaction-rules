@@ -37,11 +37,15 @@ credit, treasury bonds, escrow & brokerage margin).
 
 - **Daily forecast engine:** start-of-day and end-of-day scheduled transactions, triggered
   transactions (e.g. withholding tax on interest), external transactions, instalments.
-- **Payment solving:** Brent's method finds the instalment that brings a position to zero on a
-  date (including end-of-day maturity instalments); the result is the smallest whole-cent payment
+- **Payment solving:** Brent's method finds the instalment that brings a position, or a named total
+  of several, to zero on a date (including end-of-day maturity instalments); the result is the smallest whole-cent payment
   that repays in full, optionally with the final instalment adjusted atomically to exact zero.
   Callers can fix or unfix individual slots with `fix_instalment` and `unfix_instalment`, and
   re-solve from a future date with `calculate_payment_from`.
+- **Named formulas:** define `total_due` once with `AccountType::add_named_formula`, and read it as
+  `account.total_due` in every other formula, in account rules and in `evaluate`. It is saved with
+  the product, compiled once, evaluated on each read, and an instalment can be solved for it. See
+  the [guide](GUIDE.md#named-formulas).
 - **Exact arithmetic:** decimal throughout; every posting is rounded to the cent (banker's
   rounding) unless its transaction type keeps maximum precision.
 - **Tiered, value-dated rates, properties and account dates.**
@@ -83,7 +87,7 @@ credit, treasury bonds, escrow & brokerage margin).
 ## Performance
 
 Solving the payment of a 30-year mortgage (500,000 at 5.25 %, daily accrual, monthly
-capitalisation; 15 full daily forecasts): **15 ms** on Apple Silicon
+capitalisation; 15 full daily forecasts): **16 ms** on Apple Silicon
 (`cargo run --release --example bench_mortgage`).
 
 ## Origin

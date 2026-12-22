@@ -4,6 +4,7 @@ use crate::error::Error;
 use crate::expressions::Expressions;
 use crate::forecast::{forecast, forecast_through_eod};
 use crate::model::{AccountType, Timing};
+use crate::plan::SolveTarget;
 use jiff::civil::Date;
 use rust_decimal::prelude::*;
 use std::str::FromStr;
@@ -16,12 +17,12 @@ fn unsolvable<T>(msg: impl Into<String>) -> Result<T, Error> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Solved {
-    /// The regular payment: the smallest whole cent that repays the position in full.
+    /// The regular payment: the smallest whole cent that repays the solved balance in full.
     pub payment: Decimal,
     /// The final instalment on or before the solve date (including user-fixed slots), or the
     /// solved `payment` if the last slot is calculated without adjustment.
     pub last_payment: Decimal,
-    /// The position on the solve date with these payments: zero when adjusted, else `<= 0`.
+    /// The solved balance (a position or a named formula) on the solve date with these payments: zero when adjusted, else `<= 0`.
     pub balance: Decimal,
     /// Brent's root rounded to the cent, before the cent search.
     pub rounded: Decimal,
@@ -30,9 +31,9 @@ pub struct Solved {
 }
 
 /// Solve the instalment, then a whole-cent search: Brent's method finds the instalment that
-/// brings the configured position to zero on the configured date; the payment is then the smallest
-/// cent that repays in full (position `<= 0`). With `adjust_last_payment` the final instalment is
-/// reduced by the overpayment so the position ends at exactly zero.
+/// brings the configured balance ([`SolveTarget`]) to zero on the configured date; the payment is then the smallest
+/// cent that repays in full (balance `<= 0`). With `adjust_last_payment` the final instalment is
+/// reduced by the overpayment so the balance ends at exactly zero.
 ///
 /// Only the instalment slots on or after `from` are solved; earlier slots keep
 /// their amounts (R7.2). The target date is the maturity: the latest value of the solve date
@@ -64,7 +65,7 @@ fn solve_from(
     from: Date,
     adjust_last_payment: bool,
 ) -> Result<Solved, Error> {
-    let (timing, _, pos, date_idx) = acc
+    let (timing, _, target, date_idx) = acc
         .core
         .plan
         .instalment
@@ -99,7 +100,7 @@ fn solve_from(
     let mut forecasts = 0;
     let mut run = |acc: &mut ForecastAccount| -> Result<Decimal, Error> {
         forecasts += 1;
-        closing_balance(p, b, acc, to, timing, pos)
+        closing_balance(p, b, acc, to, timing, target)
     };
     if !has_unfixed {
         let balance = run(acc)?;
@@ -248,21 +249,27 @@ fn adjust_last(
     Ok((last_payment, balance))
 }
 
-/// Forecast to `to` (including end-of-day on `to` when instalments post at end-of-day) and return `pos`.
+/// Forecast to `to` (including end-of-day on `to` when instalments post at end-of-day) and return `target`'s balance.
 pub fn closing_balance(
     p: &AccountType,
     b: &Expressions,
     acc: &mut ForecastAccount,
     to: Date,
     timing: Timing,
-    pos: usize,
+    target: SolveTarget,
 ) -> Result<Decimal, Error> {
     if timing == Timing::EndOfDay {
         forecast_through_eod(p, b, acc, to)?;
     } else {
         forecast(p, b, acc, to)?;
     }
-    Ok(acc.core.positions[pos])
+    match target {
+        SolveTarget::Position(i) => Ok(acc.core.positions[i]),
+        SolveTarget::Formula(i) => {
+            acc.core.set_frame(to, None);
+            Ok(b.named().eval(i, &acc.core)?.as_num()?)
+        }
+    }
 }
 
 /// The smallest whole-cent payment, searching from `start`, for which `balance(payment) <= 0`,
@@ -329,7 +336,7 @@ pub fn brentq(f: &mut dyn FnMut(f64) -> f64, xa: f64, xb: f64, xtol: f64) -> Res
         return Ok(xcur);
     }
     if fpre.is_sign_negative() == fcur.is_sign_negative() {
-        return unsolvable("the position has the same sign at both ends of the search range");
+        return unsolvable("the balance has the same sign at both ends of the search range");
     }
     for _ in 0..100 {
         if fpre != 0.0 && fcur != 0.0 && fpre.is_sign_negative() != fcur.is_sign_negative() {
@@ -511,7 +518,7 @@ mod solver_tests {
         );
         assert_eq!(
             msg(solve(|x| x * x + 1.0, -1.0, 1.0, 0.01)),
-            "the position has the same sign at both ends of the search range"
+            "the balance has the same sign at both ends of the search range"
         );
         let jump = |x: f64| if x < 0.3 { -1.0 } else { 1.0 };
         assert_eq!(

@@ -50,7 +50,7 @@ fn eod_or_sod_loan(
         timing,
         schedule: "payments".into(),
         transaction_type: "payment".into(),
-        solve_for_zero_position: "principal".into(),
+        solve_for_zero: "principal".into(),
         solve_for_date: "maturity".into(),
     });
     let rt = AccountTypeRuntime::new(product).unwrap();
@@ -220,7 +220,7 @@ fn persisted_fixed_instalments_and_supplied_schedules_keep_their_meaning() {
         timing: Timing::StartOfDay,
         schedule: "slots".into(),
         transaction_type: "payment".into(),
-        solve_for_zero_position: "principal".into(),
+        solve_for_zero: "principal".into(),
         solve_for_date: "maturity".into(),
     });
     let rt = AccountTypeRuntime::new(p).unwrap();
@@ -528,7 +528,7 @@ fn s5_paid_off_loan_can_suppress_remaining_instalment_slots() {
         timing: Timing::StartOfDay,
         schedule: "repayment".into(),
         transaction_type: "instalment".into(),
-        solve_for_zero_position: "principal".into(),
+        solve_for_zero: "principal".into(),
         solve_for_date: "maturity".into(),
     });
 

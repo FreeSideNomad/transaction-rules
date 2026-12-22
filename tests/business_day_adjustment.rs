@@ -154,7 +154,7 @@ fn adjusted_loan_product(
         timing,
         schedule: "repayment".into(),
         transaction_type: "payment".into(),
-        solve_for_zero_position: "principal".into(),
+        solve_for_zero: "principal".into(),
         solve_for_date: "maturity".into(),
     });
     p

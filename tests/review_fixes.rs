@@ -94,7 +94,7 @@ fn m4_load_state_refuses_a_state_that_does_not_fit_a_product_with_an_instalment(
         timing: p2.scheduled_transactions[0].timing,
         schedule: p2.scheduled_transactions[0].schedule.clone(),
         transaction_type: "withdrawal".into(),
-        solve_for_zero_position: "balance".into(),
+        solve_for_zero: "balance".into(),
         solve_for_date: "end_date".into(),
     });
     p2.dates.push("end_date".into());

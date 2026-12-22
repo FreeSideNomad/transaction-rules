@@ -309,7 +309,9 @@ pub fn live_terms_hash(
 
 impl AccountType {
     /// A hash of the product's shape: the names and order of positions, properties, dates,
-    /// schedules and transaction types, and which types are frozen or internal. A saved
+    /// schedules and transaction types, and which types are frozen or internal. Formulas, named
+    /// ones included, are not part of it: an account stores nothing for them, so changing one is
+    /// a matter for [`version`](Self::version). A saved
     /// [`AccountState`] loads only into a product with the same shape (or one that declares the
     /// state's version compatible).
     #[must_use]

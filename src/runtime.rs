@@ -18,6 +18,7 @@ use crate::expressions::{AccountExpressions, Expressions};
 use crate::forecast;
 use crate::live::{self, Pending, PostOutcome};
 use crate::model::{self, AccountType, ExternalTransaction, RateType, Transaction};
+use crate::named::NamedFormulas;
 use crate::namespaces::{
     ACCOUNT_RATE_ROOT, AccountRateNamespace, RateMethods, reserved_rate_root_error,
     standard_environment, standard_rate_methods,
@@ -371,7 +372,9 @@ impl RuntimeBuilder {
     /// A formula does not parse, uses an unknown name, calls something with the wrong number of
     /// arguments, or has a type error: it misuses a value (`account.start_date + 1`), or gives
     /// something other than what its place needs (a number for an amount, interval or number of
-    /// repeats, a date for a schedule date, a bool for a validation or constraint). Duplicate names within a kind of rule, invalid or unresolved calendar
+    /// repeats, a date for a schedule date, a bool for a validation or constraint). Duplicate names within a kind of rule, a named formula that
+    /// shares a name with another `account.*` name, reads `transaction` or depends on itself, an
+    /// instalment solved for something that is not a number, invalid or unresolved calendar
     /// registrations, trigger cycles and registration of the reserved `accountRate` namespace also
     /// cause errors.
     pub fn build(self) -> Result<AccountTypeRuntime, Error> {
@@ -380,7 +383,9 @@ impl RuntimeBuilder {
             CalendarRegistry::build(self.calendars, self.default_calendars, &self.product)?;
         model::check_trigger_cycles(&self.product)?;
         model::check_kinds(&self.product)?;
-        let mut product_env = standard_environment(&self.product, self.rate_methods.clone());
+        let named = NamedFormulas::new(&self.product);
+        let mut product_env =
+            standard_environment(&self.product, self.rate_methods.clone(), named.clone());
         for r in self.registrations {
             r(&mut product_env);
         }
@@ -389,7 +394,7 @@ impl RuntimeBuilder {
         }
         let mut account_env = product_env.clone();
         account_env.namespace(AccountRateNamespace::permissive(self.rate_methods.clone()));
-        let expressions = Expressions::prepare_with(&self.product, product_env)?;
+        let expressions = Expressions::prepare_with(&self.product, product_env, named)?;
         let runtime_id = NEXT_RUNTIME_ID.fetch_add(1, Ordering::Relaxed);
         let plan = Arc::new(build_product_plan(&self.product, &expressions, runtime_id)?);
         let shape_hash = self.product.shape_hash();
@@ -898,7 +903,7 @@ impl AccountTypeRuntime {
                 if moved {
                     return Err(unsolvable());
                 } else if old_cutoff >= a {
-                    let (timing, _, pos, _) = next
+                    let (timing, _, target, _) = next
                         .core
                         .plan
                         .instalment
@@ -909,7 +914,7 @@ impl AccountTypeRuntime {
                         next,
                         cutoff,
                         timing,
-                        pos,
+                        target,
                     )?;
                     if balance.abs() >= Decimal::new(1, 2) {
                         return Err(unsolvable());
@@ -925,7 +930,7 @@ impl AccountTypeRuntime {
                     false,
                 )?);
             } else {
-                let (timing, _, pos, _) = next
+                let (timing, _, target, _) = next
                     .core
                     .plan
                     .instalment
@@ -936,7 +941,7 @@ impl AccountTypeRuntime {
                     next,
                     cutoff,
                     timing,
-                    pos,
+                    target,
                 )?;
                 if balance.abs() >= Decimal::new(1, 2) {
                     return Err(unsolvable());
@@ -1048,7 +1053,8 @@ impl AccountTypeRuntime {
         forecast::forecast_with_external(&self.product, &self.expressions, acc, to, external)
     }
 
-    /// Solve the regular instalment so the instalment's position reaches zero on its date.
+    /// Solve the regular instalment so the instalment's position or named formula reaches zero on
+    /// its date.
     ///
     /// Brent's method (scipy's algorithm) finds the payment; a whole-cent search then picks the
     /// smallest payment that repays in full (position `<= 0`). With `adjust_last_payment` the
@@ -1075,7 +1081,7 @@ impl AccountTypeRuntime {
     }
 
     /// Solve one level payment for every instalment slot on or after `from`, keeping every
-    /// earlier slot at its current amount, so the instalment's position reaches zero on the
+    /// earlier slot at its current amount, so what the instalment is solved for reaches zero on the
     /// maturity (the latest value of the instalment's date). The account is changed only on
     /// success: on failure it keeps its instalments and positions.
     ///

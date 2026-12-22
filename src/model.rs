@@ -400,10 +400,23 @@ pub struct InstalmentType {
     pub schedule: String,
     /// The transaction type posted.
     pub transaction_type: String,
-    /// The position that must reach zero (e.g. `principal`).
-    pub solve_for_zero_position: String,
+    /// What must reach zero: a position (e.g. `principal`) or a named formula that gives a number
+    /// (e.g. `total_due`). It must not grow as the payment grows.
+    pub solve_for_zero: String,
     /// The account date by which it must reach zero (e.g. `end_date`).
     pub solve_for_date: String,
+}
+
+/// A formula with a name, read by other formulas as `account.<name>`.
+///
+/// It is evaluated each time it is read, on the account as it is then: it is never stored.
+/// `value_date` is that of the formula reading it. It cannot read `transaction`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NamedFormula {
+    /// Unique among the product's positions, properties, dates and named formulas.
+    pub name: String,
+    /// The formula, e.g. `"account.principal_due + account.interest_due"`.
+    pub expression: String,
 }
 
 /// A product configuration: pure data, serialisable with serde (e.g. JSON).
@@ -419,6 +432,9 @@ pub struct AccountType {
     pub properties: Vec<String>,
     /// Date names, supplied per account (e.g. `end_date`).
     pub dates: Vec<String>,
+    /// Formulas that others read as `account.<name>`.
+    #[serde(default)]
+    pub named_formulas: Vec<NamedFormula>,
     /// Rate tables.
     pub rates: Vec<RateType>,
     /// Transaction types.
@@ -480,6 +496,14 @@ impl AccountType {
     /// Add a date.
     pub fn add_date_type(&mut self, name: &str) {
         self.dates.push(name.into());
+    }
+    /// Add a named formula: other formulas read it as `account.<name>`, and the instalment can be
+    /// solved for it.
+    pub fn add_named_formula(&mut self, name: &str, expression: &str) {
+        self.named_formulas.push(NamedFormula {
+            name: name.into(),
+            expression: expression.into(),
+        });
     }
     /// Add a transaction type and return it for `credit`/`debit`/`set` rules.
     pub fn add_transaction_type(
@@ -554,10 +578,15 @@ impl AccountType {
     /// Every expression string in the product (compiled up front by a backend).
     #[must_use]
     pub fn expressions(&self) -> Vec<&str> {
-        self.formula_uses().into_iter().map(|u| u.source).collect()
+        self.named_formulas
+            .iter()
+            .map(|f| f.expression.as_str())
+            .chain(self.formula_uses().into_iter().map(|u| u.source))
+            .collect()
     }
 
-    /// Every expression in the product, with where it is used and the type it must give.
+    /// Every expression in the product except the named formulas, with where it is used and the
+    /// type it must give.
     pub(crate) fn formula_uses(&self) -> Vec<FormulaUse<'_>> {
         let mut v = Vec::new();
         for s in &self.schedule_types {
@@ -697,20 +726,41 @@ pub fn check_names(p: &AccountType) -> Result<(), Error> {
             u16::MAX
         )));
     }
-    for (kind, names) in [
+    let kinds = [
         ("position", &p.positions),
         ("property", &p.properties),
         ("date", &p.dates),
-    ] {
+    ];
+    let reserved = |kind: &str| {
+        Err(Error::InvalidProduct(format!(
+            "{kind} name 'start_date' is reserved for the account's opening date"
+        )))
+    };
+    for (kind, names) in kinds {
         if names.iter().any(|n| n == "start_date") {
-            return Err(Error::InvalidProduct(format!(
-                "{kind} name 'start_date' is reserved for the account's opening date"
-            )));
+            return reserved(kind);
         }
     }
     unique("positions", p.positions.iter().map(String::as_str))?;
     unique("properties", p.properties.iter().map(String::as_str))?;
     unique("dates", p.dates.iter().map(String::as_str))?;
+    unique(
+        "named formulas",
+        p.named_formulas.iter().map(|f| f.name.as_str()),
+    )?;
+    for f in &p.named_formulas {
+        if f.name == "start_date" {
+            return reserved("named formula");
+        }
+        for (kind, names) in kinds {
+            if names.contains(&f.name) {
+                return Err(Error::InvalidProduct(format!(
+                    "named formula '{}' has the same name as a {kind}",
+                    f.name
+                )));
+            }
+        }
+    }
     unique(
         "transaction types",
         p.transaction_types.iter().map(|t| t.name.as_str()),

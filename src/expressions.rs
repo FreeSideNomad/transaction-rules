@@ -2,6 +2,7 @@
 use crate::account::AccountCore;
 use crate::error::Error;
 use crate::model::AccountType;
+use crate::named::NamedFormulas;
 use crate::plan::Expr;
 use safe_expr::{Environment, Program, ProgramCache, Type, Value, parse_decimal_literal};
 use std::collections::HashMap;
@@ -14,6 +15,7 @@ use std::collections::HashMap;
 pub struct Expressions {
     ids: HashMap<String, usize>,
     programs: Vec<Program<AccountCore>>,
+    named: NamedFormulas,
     env: Environment<AccountCore>,
     adhoc: ProgramCache<AccountCore>,
 }
@@ -36,11 +38,14 @@ fn check_result(ty: Option<Type>, needs: Type) -> Result<(), safe_expr::Error> {
 }
 
 impl Expressions {
-    /// Compile every product expression against `env` (built-ins plus application registrations).
+    /// Compile every product expression against `env` (built-ins plus application registrations),
+    /// whose `account` namespace shares `named`.
     pub(crate) fn prepare_with(
         product: &AccountType,
         env: Environment<AccountCore>,
+        named: NamedFormulas,
     ) -> Result<Self, Error> {
+        named.compile(product, &env)?;
         let mut ids = HashMap::new();
         let mut programs = Vec::new();
         for used in product.formula_uses() {
@@ -64,9 +69,14 @@ impl Expressions {
         Ok(Self {
             ids,
             programs,
+            named,
             env,
             adhoc: ProgramCache::new(),
         })
+    }
+
+    pub(crate) const fn named(&self) -> &NamedFormulas {
+        &self.named
     }
 
     pub(crate) const fn environment(&self) -> &Environment<AccountCore> {

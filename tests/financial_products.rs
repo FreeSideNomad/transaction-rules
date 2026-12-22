@@ -1142,7 +1142,7 @@ fn product_07_io_then_amortising_mortgage() {
         timing: Timing::StartOfDay,
         schedule: "redemption".into(),
         transaction_type: "redemption".into(),
-        solve_for_zero_position: "principal".into(),
+        solve_for_zero: "principal".into(),
         solve_for_date: "end_date".into(),
     });
 
@@ -1372,7 +1372,7 @@ fn product_09_personal_instalment_loan_with_origination_and_holiday() {
         timing: Timing::EndOfDay,
         schedule: "repay".into(),
         transaction_type: "repay".into(),
-        solve_for_zero_position: "principal".into(),
+        solve_for_zero: "principal".into(),
         solve_for_date: "maturity".into(),
     });
 
@@ -1536,7 +1536,7 @@ fn product_10_auto_equipment_lease_with_residual() {
         timing: Timing::StartOfDay,
         schedule: "monthly".into(),
         transaction_type: "rental".into(),
-        solve_for_zero_position: "lease_receivable".into(),
+        solve_for_zero: "lease_receivable".into(),
         solve_for_date: "maturity".into(),
     });
 
@@ -1706,7 +1706,7 @@ fn product_11_deferred_interest_promo_financing() {
         timing: Timing::StartOfDay,
         schedule: "monthly".into(),
         transaction_type: "repay".into(),
-        solve_for_zero_position: "principal".into(),
+        solve_for_zero: "principal".into(),
         solve_for_date: "maturity".into(),
     });
 
@@ -1895,7 +1895,7 @@ fn product_12_student_loan_grace_and_capitalisation() {
         timing: Timing::StartOfDay,
         schedule: "repay".into(),
         transaction_type: "repay".into(),
-        solve_for_zero_position: "principal".into(),
+        solve_for_zero: "principal".into(),
         solve_for_date: "maturity".into(),
     });
 

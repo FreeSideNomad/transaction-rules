@@ -47,7 +47,7 @@
 //!     timing: Timing::StartOfDay,
 //!     schedule: "redemption".into(),
 //!     transaction_type: "redemption".into(),
-//!     solve_for_zero_position: "principal".into(),
+//!     solve_for_zero: "principal".into(),
 //!     solve_for_date: "end_date".into(),
 //! });
 //!
@@ -71,7 +71,8 @@
 //!
 //! Product formulas can use `value_date`, `transaction.amount` (in triggered transactions),
 //! `account.<position | property | date>`, `account.<property | date>[date]` for explicit lookups,
-//! `account.start_date`, and rate-table methods `accountType.<rate>.get_rate(date, amount)`,
+//! `account.start_date`, the product's named formulas as `account.<name>`
+//! ([`AccountType::add_named_formula`]), and rate-table methods `accountType.<rate>.get_rate(date, amount)`,
 //! `get_fee(date, from, to)` and `get_daily_fee(users, date)`, plus the [`safe_expr`] built-ins.
 //!
 //! Applications add their own names with [`AccountTypeRuntime::builder`]: functions, variables,
@@ -127,6 +128,7 @@ mod expressions;
 mod forecast;
 mod live;
 mod model;
+mod named;
 mod namespaces;
 mod plan;
 mod rules;
@@ -146,8 +148,8 @@ pub use expressions::Expressions;
 pub use forecast::group_by_date;
 pub use live::{Pending, PostOutcome};
 pub use model::{
-    AccountType, ExternalTransaction, InstalmentType, Op, RateTier, RateType, Rule, ScheduleType,
-    ScheduledTransaction, Timing, Transaction, TransactionType, TriggeredTransaction,
+    AccountType, ExternalTransaction, InstalmentType, NamedFormula, Op, RateTier, RateType, Rule,
+    ScheduleType, ScheduledTransaction, Timing, Transaction, TransactionType, TriggeredTransaction,
 };
 pub use namespaces::per_account;
 pub use plan::Period;

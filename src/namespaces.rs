@@ -5,11 +5,12 @@
 //! |---------------|------------------------------------------------------------------|
 //! | `value_date`  | the date being processed                                          |
 //! | `transaction` | `transaction.amount` in triggered transactions                    |
-//! | `account`     | positions, properties (`[date]` for value-dated), dates, `start_date` |
+//! | `account`     | positions, properties (`[date]` for value-dated), dates, `start_date`, named formulas |
 //! | `accountType` | rate tables, with methods from a [`RateMethods`] registry         |
 use crate::account::AccountCore;
 use crate::error::Error;
 use crate::model::{AccountType, RateType};
+use crate::named::NamedFormulas;
 use safe_expr::{
     Arity, Environment, IndexReader, MethodCall, MethodRegistry, Namespace, ObjectNamespace,
     Reader, Type, Value,
@@ -64,17 +65,19 @@ pub fn standard_rate_methods() -> RateMethods {
     m
 }
 
-/// Standard functions plus the built-in namespaces for `product`.
+/// Standard functions plus the built-in namespaces for `product`. `account` reads its named
+/// formulas from `named`.
 pub fn standard_environment(
     product: &AccountType,
     rate_methods: RateMethods,
+    named: NamedFormulas,
 ) -> Environment<AccountCore> {
     let mut env = Environment::new();
     env.typed_variable("value_date", Type::Date, |a: &AccountCore| {
         Ok(Value::Date(a.value_date()))
     });
     env.namespace(TransactionNamespace);
-    env.namespace(AccountNamespace::new(product));
+    env.namespace(AccountNamespace::new(product, named));
     env.namespace(AccountTypeNamespace::new(product, rate_methods));
     env
 }
@@ -122,15 +125,18 @@ enum Field {
     Property(usize),
     Date(usize),
     StartDate,
+    Formula(usize),
 }
 
 struct AccountNamespace {
     fields: HashMap<String, Field>,
+    named: NamedFormulas,
 }
 
 impl AccountNamespace {
-    fn new(p: &AccountType) -> Self {
-        // precedence when names clash: positions, then properties, then dates
+    fn new(p: &AccountType, named: NamedFormulas) -> Self {
+        // precedence when names clash: positions, then properties, then dates; a named formula
+        // that clashes is refused by `check_names`
         let mut fields = HashMap::new();
         fields.insert("start_date".to_string(), Field::StartDate);
         for (i, n) in p.dates.iter().enumerate() {
@@ -142,7 +148,10 @@ impl AccountNamespace {
         for (i, n) in p.positions.iter().enumerate() {
             fields.insert(n.clone(), Field::Position(i));
         }
-        Self { fields }
+        for (i, f) in p.named_formulas.iter().enumerate() {
+            fields.insert(f.name.clone(), Field::Formula(i));
+        }
+        Self { fields, named }
     }
 }
 
@@ -159,6 +168,7 @@ impl Namespace<AccountCore> for AccountNamespace {
                 Arc::new(move |a: &AccountCore| Ok(Value::Date(a.date_at(i, a.value_date()))))
             }
             Field::StartDate => Arc::new(|a: &AccountCore| Ok(Value::Date(a.start_date))),
+            Field::Formula(i) => self.named.reader(i),
             Field::Property(i) => {
                 Arc::new(move |a: &AccountCore| Ok(Value::Num(a.property_at(i, a.value_date())?)))
             }
@@ -183,6 +193,7 @@ impl Namespace<AccountCore> for AccountNamespace {
         Some(match self.fields.get(*name)? {
             Field::Position(_) | Field::Property(_) => Type::Number,
             Field::Date(_) | Field::StartDate => Type::Date,
+            Field::Formula(i) => return self.named.result_type(*i),
         })
     }
 

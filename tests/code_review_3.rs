@@ -41,7 +41,7 @@ fn product(scheduled: Timing, instalment: Timing, same_type: bool) -> AccountTyp
         timing: instalment,
         schedule: "repay".into(),
         transaction_type: "repay".into(),
-        solve_for_zero_position: "principal".into(),
+        solve_for_zero: "principal".into(),
         solve_for_date: "maturity".into(),
     });
     p

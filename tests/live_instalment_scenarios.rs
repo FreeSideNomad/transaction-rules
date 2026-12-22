@@ -78,7 +78,7 @@ fn runtime() -> AccountTypeRuntime {
         timing: Timing::EndOfDay,
         schedule: "monthly".into(),
         transaction_type: "repay".into(),
-        solve_for_zero_position: "principal".into(),
+        solve_for_zero: "principal".into(),
         solve_for_date: "maturity".into(),
     });
     p.max_back_value_days = 40;

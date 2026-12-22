@@ -180,7 +180,7 @@ fn solving_fails_when_the_instalment_does_not_move_the_position() {
         timing: Timing::StartOfDay,
         schedule: "monthly".into(),
         transaction_type: "payment".into(), // moves `paid`, not `balance`
-        solve_for_zero_position: "balance".into(),
+        solve_for_zero: "balance".into(),
         solve_for_date: "end_date".into(),
     });
     let rt = AccountTypeRuntime::new(p).unwrap();
@@ -191,7 +191,7 @@ fn solving_fails_when_the_instalment_does_not_move_the_position() {
     assert!(matches!(err, Error::UnsolvablePayment(_)));
     assert_eq!(
         err.message(),
-        "the position has the same sign at both ends of the search range"
+        "the balance has the same sign at both ends of the search range"
     );
 }
 

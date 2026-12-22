@@ -243,7 +243,7 @@ fn r1_4_build_checks_duplicates_u16_limits_and_eager_plan() {
         timing: Timing::StartOfDay,
         schedule: "missing".into(),
         transaction_type: "pay".into(),
-        solve_for_zero_position: "b".into(),
+        solve_for_zero: "b".into(),
         solve_for_date: "end".into(),
     });
     assert!(matches!(

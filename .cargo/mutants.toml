@@ -11,13 +11,13 @@ exclude_re = [
     'replace < with <= in RateType::get_fee',
     # brentq (Brent's method in scipy's brentq.c form, pinned on 11 functions in solver_tests):
     # exact float ties in the convergence and step-size tests...
-    'solver\.rs:351:.*replace < with <= in brentq',
-    'solver\.rs:354:.*replace (&& with \|\||> with >=|< with <=) in brentq',
-    'solver\.rs:375:.*replace > with >= in brentq',
+    'solver\.rs:358:.*replace < with <= in brentq',
+    'solver\.rs:361:.*replace (&& with \|\||> with >=|< with <=) in brentq',
+    'solver\.rs:382:.*replace > with >= in brentq',
     # ...the interpolation safeguard: a rejected step falls back to bisection, same root...
-    'solver\.rs:362:.*(replace (< with <=|- with \+|- with /)|delete -) in brentq',
+    'solver\.rs:369:.*(replace (< with <=|- with \+|- with /)|delete -) in brentq',
     # ...and `sbis > 0` is never reached with sbis == 0 (that returns at the convergence test).
-    'solver\.rs:377:.*replace > with >= in brentq',
+    'solver\.rs:384:.*replace > with >= in brentq',
     # ExceptOne(p) is a no-alloc specialisation of Except(vec![p]); Activity::on agrees on every date.
     "delete match arm \\[only\\] in RuleSlots<'a>::posting_entries",
     # covered_by early-exit on sorted periods: continuing past a match or gap cannot change the result.

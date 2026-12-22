@@ -664,7 +664,7 @@ p.add_instalment_type(InstalmentType {
     timing: Timing::StartOfDay,
     schedule: "redemption".into(),
     transaction_type: "redemption".into(),
-    solve_for_zero_position: "principal".into(),
+    solve_for_zero: "principal".into(),
     solve_for_date: "end_date".into(),
 });
 
@@ -822,7 +822,7 @@ p.add_instalment_type(InstalmentType {
     timing: Timing::EndOfDay,
     schedule: "repay".into(),
     transaction_type: "repay".into(),
-    solve_for_zero_position: "principal".into(),
+    solve_for_zero: "principal".into(),
     solve_for_date: "maturity".into(),
 });
 
@@ -925,7 +925,7 @@ p.add_instalment_type(InstalmentType {
     timing: Timing::StartOfDay,
     schedule: "monthly".into(),
     transaction_type: "rental".into(),
-    solve_for_zero_position: "lease_receivable".into(),
+    solve_for_zero: "lease_receivable".into(),
     solve_for_date: "maturity".into(),
 });
 
@@ -1023,7 +1023,7 @@ p.add_instalment_type(InstalmentType {
     timing: Timing::StartOfDay,
     schedule: "monthly".into(),
     transaction_type: "repay".into(),
-    solve_for_zero_position: "principal".into(),
+    solve_for_zero: "principal".into(),
     solve_for_date: "maturity".into(),
 });
 
@@ -1127,7 +1127,7 @@ p.add_instalment_type(InstalmentType {
     timing: Timing::StartOfDay,
     schedule: "repay".into(),
     transaction_type: "repay".into(),
-    solve_for_zero_position: "principal".into(),
+    solve_for_zero: "principal".into(),
     solve_for_date: "maturity".into(),
 });
 

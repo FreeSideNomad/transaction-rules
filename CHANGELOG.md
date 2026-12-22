@@ -5,6 +5,18 @@
 - **Moves to `safe-expr` 0.3**: rounding modes (`round(x, 2, 'half_up')`), lambdas over
   collections an application registers, and type checks when a formula is compiled.
 
+- **Named formulas.** `AccountType::add_named_formula("total_due", "account.principal_due +
+  account.interest_due")` defines a formula that others read as `account.total_due`: product
+  formulas, account rules, `evaluate` and other named formulas. They are data on the product
+  (`AccountType::named_formulas`, a list of `NamedFormula`), compiled once when the runtime is built
+  and evaluated on each read. Nothing is stored on the account, and `shape_hash` does not cover
+  them, as it covers no other formula. Cycles, names already taken by a position, property, date,
+  `start_date` or another named formula, and any use of `transaction` are refused when the runtime
+  is built.
+- **An instalment can be solved for a named formula**, such as the total of two positions.
+  `InstalmentType::solve_for_zero_position` is renamed `solve_for_zero`, in code and in product
+  JSON. There is no alias: product JSON with the old name is refused.
+
 Behaviour changes:
 - Formulas are type-checked when the runtime is built, and account rules when they are checked or
   attached. The built-in names have declared types, so `account.start_date + 1` or
@@ -14,6 +26,8 @@ Behaviour changes:
   registers without a type is checked when the formula runs, as before.
 - An error compiling a product formula says what uses it:
   ``in expression `...` of scheduled transaction 'interest': ...``.
+- The solver's error for a search range without a sign change says "the balance has the same sign
+  ...", not "the position ...".
 - A product is refused with `Error::InvalidProduct` when a frozen transaction type is posted by
   both the instalment and a scheduled transaction at a different timing (one at start of day, the
   other at end of day). A back-dated re-run reposted that day's stored postings in both phases,

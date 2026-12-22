@@ -129,7 +129,7 @@ pub fn product() -> AccountType {
             timing: Timing::StartOfDay,
             schedule: "redemption".into(),
             transaction_type: "redemption".into(),
-            solve_for_zero_position: "principal".into(),
+            solve_for_zero: "principal".into(),
             solve_for_date: "end_date".into(),
         }),
         ..Default::default()
