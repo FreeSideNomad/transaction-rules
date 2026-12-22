@@ -2,6 +2,9 @@
 //! instalment periods.
 use crate::Error;
 use jiff::civil::Date;
+use rust_decimal::Decimal;
+use rust_decimal::prelude::ToPrimitive;
+use safe_expr::{Arity, Environment, Type, Value};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::str::FromStr;
@@ -51,6 +54,67 @@ pub struct YearFraction {
     pub numerator: i64,
     /// The length of the year, scaled so that the fraction is exact. Always positive.
     pub denominator: i64,
+}
+
+impl YearFraction {
+    /// The fraction as formulas see it, cut at 28 digits.
+    fn to_decimal(self) -> Decimal {
+        Decimal::from(self.numerator) / Decimal::from(self.denominator)
+    }
+}
+
+/// Register the formula functions `year_fraction` and `instalment_fraction`.
+pub fn register_functions<C: 'static>(env: &mut Environment<C>) {
+    env.typed_function(
+        "year_fraction",
+        Arity::Exact(3),
+        Type::Number,
+        |args| match args {
+            [Value::Str(convention), Value::Date(from), Value::Date(to)] => {
+                let convention: DayCount = convention.parse().map_err(Error::into_safe_expr)?;
+                Ok(Value::Num(
+                    convention.year_fraction(*from, *to).to_decimal(),
+                ))
+            }
+            _ => Err(wrong_types(
+                "year_fraction(convention, from, to) takes a string, a date and a date",
+                args,
+            )),
+        },
+    );
+    env.typed_function(
+        "instalment_fraction",
+        Arity::Exact(4),
+        Type::Number,
+        |args| match args {
+            [
+                Value::Date(from),
+                Value::Date(to),
+                Value::Date(start),
+                Value::Num(months),
+            ] => {
+                let whole = months.is_integer().then(|| months.to_i16()).flatten();
+                let months = whole.filter(|m| *m >= 1).ok_or_else(|| {
+                    safe_expr::Error::new(format!(
+                        "instalment_fraction: months must be a whole number from 1 to {}, got {months}",
+                        i16::MAX
+                    ))
+                })?;
+                instalment_fraction(*from, *to, *start, months)
+                    .map(|f| Value::Num(f.to_decimal()))
+                    .map_err(Error::into_safe_expr)
+            }
+            _ => Err(wrong_types(
+                "instalment_fraction(from, to, start_date, months) takes a date, a date, a date and a number",
+                args,
+            )),
+        },
+    );
+}
+
+fn wrong_types(takes: &str, args: &[Value]) -> safe_expr::Error {
+    let got: Vec<_> = args.iter().map(Value::type_name).collect();
+    safe_expr::Error::new(format!("{takes}, got {}", got.join(", ")))
 }
 
 impl DayCount {

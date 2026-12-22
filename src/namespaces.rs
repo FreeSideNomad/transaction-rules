@@ -8,6 +8,7 @@
 //! | `account`     | positions, properties (`[date]` for value-dated), dates, `start_date`, named formulas |
 //! | `accountType` | rate tables, with methods from a [`RateMethods`] registry         |
 use crate::account::AccountCore;
+use crate::day_count::register_functions;
 use crate::error::Error;
 use crate::model::{AccountType, RateType};
 use crate::named::NamedFormulas;
@@ -65,7 +66,7 @@ pub fn standard_rate_methods() -> RateMethods {
     m
 }
 
-/// Standard functions plus the built-in namespaces for `product`. `account` reads its named
+/// Standard functions, the interest functions and the built-in namespaces for `product`. `account` reads its named
 /// formulas from `named`.
 pub fn standard_environment(
     product: &AccountType,
@@ -73,6 +74,7 @@ pub fn standard_environment(
     named: NamedFormulas,
 ) -> Environment<AccountCore> {
     let mut env = Environment::new();
+    register_functions(&mut env);
     env.typed_variable("value_date", Type::Date, |a: &AccountCore| {
         Ok(Value::Date(a.value_date()))
     });
