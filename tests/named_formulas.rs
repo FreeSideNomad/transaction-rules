@@ -309,10 +309,6 @@ fn named_formulas_are_saved_with_the_product_and_store_nothing_on_the_account() 
     ));
     let read: AccountType = serde_json::from_str(&json).unwrap();
     assert_eq!(read, product);
-    assert!(
-        read.expressions()
-            .contains(&"account.principal_due + account.interest_due")
-    );
 
     let start = d(2027, 1, 1);
     let rt = AccountTypeRuntime::new(read).unwrap();
@@ -583,7 +579,7 @@ fn an_error_names_the_reader_and_every_named_formula_it_came_through() {
     );
 }
 
-/// `f1` reads a position and every other formula the one before it.
+/// `f1` reads a position and every other formula the one before it, each followed by `tail`.
 fn chain(length: usize, forwards: bool, tail: &str) -> AccountType {
     let mut p = AccountType::new("chain");
     p.add_position_type("balance");
@@ -597,26 +593,214 @@ fn chain(length: usize, forwards: bool, tail: &str) -> AccountType {
     p
 }
 
+/// Each formula counts 2 and each operator 1, up to 100 along a chain.
 #[test]
-fn named_formulas_nest_eight_levels_deep_and_no_more() {
+fn named_formulas_that_nest_too_deep_are_refused() {
     let start = d(2027, 1, 1);
-    for forwards in [true, false] {
-        let mut p = chain(8, forwards, " + 1");
-        // a second, shorter way to the same formulas does not count
-        p.add_named_formula("wide", "account.f1 + account.f7 + account.f2");
-        let rt = AccountTypeRuntime::new(p).unwrap();
-        let acc = rt.open(OpenParams::new(start)).unwrap();
-        let eval = |src| rt.evaluate(&acc, src, start).unwrap();
-        assert_eq!(eval("account.f8"), Value::Num(dec!(8)));
-        assert_eq!(eval("account.wide"), Value::Num(dec!(10)));
+    // tail, the longest chain, and what its last formula gives
+    for (tail, longest, value) in [
+        ("", 50, dec!(0)),
+        (" + 1", 33, dec!(33)),
+        (" >= 0 ? 7 : max(1, 2)", 20, dec!(7)),
+    ] {
+        for forwards in [true, false] {
+            let rt = AccountTypeRuntime::new(chain(longest, forwards, tail)).unwrap();
+            let acc = rt.open(OpenParams::new(start)).unwrap();
+            let last = format!("account.f{longest}");
+            assert_eq!(rt.evaluate(&acc, &last, start).unwrap(), Value::Num(value));
+            for length in [longest + 1, 5000] {
+                let m = invalid(chain(length, forwards, tail));
+                assert!(
+                    m.starts_with("named formula 'f") && m.contains("too deep"),
+                    "{m}"
+                );
+            }
+        }
+    }
+}
 
-        for length in [9, 5000] {
-            let m = invalid(chain(length, forwards, " + 1"));
-            assert!(
-                m.starts_with("named formula 'f")
-                    && m.ends_with("reads named formulas more than 8 levels deep"),
-                "{m}"
+/// The worst that is accepted, on a thread of Rust's default size, in a debug build too.
+#[test]
+fn the_deepest_named_formulas_do_not_exhaust_a_2_mb_stack() {
+    std::thread::Builder::new()
+        .stack_size(2 << 20)
+        .spawn(|| {
+            let start = d(2027, 1, 1);
+            for (length, tail) in [(50, String::new()), (1, "+0".repeat(98))] {
+                let rt = AccountTypeRuntime::new(chain(length, false, &tail)).unwrap();
+                let acc = rt.open(OpenParams::new(start)).unwrap();
+                // the tallest formula safe-expr compiles
+                let reader = format!("account.f{length}{}", "+0".repeat(254));
+                assert_eq!(
+                    rt.evaluate(&acc, &reader, start).unwrap(),
+                    Value::Num(dec!(0))
+                );
+                rt.evaluate(&acc, &(reader + "+0"), start).unwrap_err();
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+/// `f1` has 1 part, and each other formula twice the parts of the one before and 2 of its own: 1,
+/// 4, 10, 22, 46, 94, 190, 382, 766, 1534.
+#[test]
+fn named_formulas_that_grow_too_large_are_refused() {
+    let doubling = |length: usize| {
+        let mut p = AccountType::new("doubling");
+        p.add_position_type("balance");
+        p.add_named_formula("f1", "account.balance");
+        for i in 2..=length {
+            let read = format!("account.f{}", i - 1);
+            p.add_named_formula(&format!("f{i}"), &format!("{read} + {read}"));
+        }
+        p
+    };
+    AccountTypeRuntime::new(doubling(9)).unwrap();
+    let m = invalid(doubling(10));
+    assert!(m.starts_with("named formula 'f10' is too large"), "{m}");
+}
+
+#[test]
+fn a_named_formula_needs_a_name_that_can_be_read() {
+    let with = |name: &str| {
+        let mut p = dues();
+        p.add_named_formula(name, "7");
+        p
+    };
+    for name in ["", "a.b", "a b", "1x", "\u{e9}", "a-b", " a"] {
+        let m = invalid(with(name));
+        assert!(
+            m.starts_with(&format!("named formula name '{name}' cannot be read")),
+            "{m}"
+        );
+    }
+    for name in ["_", "x1", "Total_Due", "value_date", "true"] {
+        let rt = AccountTypeRuntime::new(with(name)).unwrap();
+        let acc = rt.open(OpenParams::new(d(2027, 1, 1))).unwrap();
+        let read = format!("account.{name}");
+        assert_eq!(
+            rt.evaluate(&acc, &read, d(2027, 1, 1)).unwrap(),
+            Value::Num(dec!(7))
+        );
+    }
+}
+
+#[test]
+fn every_expression_a_product_lists_has_an_id() {
+    let rt = AccountTypeRuntime::new(dues()).unwrap();
+    let listed = rt.product().expressions();
+    assert!(!listed.is_empty());
+    for source in listed {
+        assert!(rt.expressions().expr_id(source).is_some(), "{source}");
+    }
+}
+
+/// 10,000 at 1 % a month over 12 months, solved for `target`.
+fn solve_loan(target: &str, timing: Timing, adjust: bool, exact: bool) -> Result<Solved, Error> {
+    let mut p = AccountType::new("loan");
+    p.add_position_type("principal");
+    p.add_date_type("maturity");
+    p.add_named_formula("target", target);
+    p.add_transaction_type("advance", false).credit("principal");
+    p.add_transaction_type("interest", exact)
+        .credit("principal");
+    p.add_transaction_type("payment", exact).debit("principal");
+    p.add_schedule_type(
+        ScheduleType::new(
+            "opening",
+            Frequency::Daily,
+            EndType::EndDate,
+            "1",
+            "account.start_date",
+        )
+        .with_end_date("account.start_date"),
+    );
+    p.add_schedule_type(
+        ScheduleType::new(
+            "monthly",
+            Frequency::Monthly,
+            EndType::EndDate,
+            "1",
+            "account.start_date + months(1)",
+        )
+        .with_end_date("account.maturity"),
+    );
+    p.add_scheduled_transaction("advance", "opening", Timing::StartOfDay, "advance", "10000");
+    p.add_scheduled_transaction(
+        "interest",
+        "monthly",
+        Timing::StartOfDay,
+        "interest",
+        "account.principal * 0.01",
+    );
+    p.add_instalment_type(InstalmentType {
+        timing,
+        schedule: "monthly".into(),
+        transaction_type: "payment".into(),
+        solve_for_zero: "target".into(),
+        solve_for_date: "maturity".into(),
+    });
+    let rt = AccountTypeRuntime::new(p).unwrap();
+    let params = OpenParams::new(d(2027, 1, 15)).with_date("maturity", d(2028, 1, 15));
+    let mut acc = rt.open(params)?;
+    let before = serde_json::to_string(&acc).unwrap();
+    let solved = rt.calculate_payment(&mut acc, adjust);
+    if solved.is_err() {
+        assert_eq!(serde_json::to_string(&acc).unwrap(), before);
+    }
+    solved
+}
+
+#[test]
+fn an_instalment_is_solved_for_a_formula_that_stays_at_zero() {
+    // the annuity is 100 / (1 - 1.01^-12) = 888.4879
+    for timing in [Timing::StartOfDay, Timing::EndOfDay] {
+        for target in [
+            "account.principal",
+            "max(account.principal, 0)",
+            "account.principal > 0 ? account.principal : 0",
+        ] {
+            let solved = solve_loan(target, timing, false, false).unwrap();
+            assert_eq!(solved.payment, dec!(888.49), "{target}");
+        }
+        // the overpayment is not in the balance, so there is nothing to adjust by
+        let e = solve_loan("max(account.principal, 0)", timing, true, false).unwrap_err();
+        assert!(matches!(e, Error::UnsolvablePayment(_)));
+        assert!(e.message().contains("does not show an overpayment"), "{e}");
+        for never in ["0", "min(account.principal, 0)"] {
+            let e = solve_loan(never, timing, false, false).unwrap_err();
+            assert!(matches!(e, Error::UnsolvablePayment(_)), "{never}: {e}");
+        }
+    }
+}
+
+#[test]
+fn an_adjusted_last_payment_is_always_whole_cents() {
+    for timing in [Timing::StartOfDay, Timing::EndOfDay] {
+        // The last payment is worked outside the engine, with interest rounded to the cent each month
+        for target in ["account.principal", "account.principal * 0.95"] {
+            let solved = solve_loan(target, timing, true, false).unwrap();
+            let expected = (dec!(888.49), dec!(888.47), dec!(0));
+            assert_eq!(
+                (solved.payment, solved.last_payment, solved.balance),
+                expected
             );
         }
+        // twice the overpayment is taken off, then added back, for ever
+        let e = solve_loan("account.principal * 2", timing, true, false).unwrap_err();
+        assert!(
+            e.message()
+                .contains("last-payment adjustment did not reach zero"),
+            "{e}"
+        );
+        // with interest and payments kept at full precision no whole cent ends at zero
+        let e = solve_loan("account.principal", timing, true, true).unwrap_err();
+        assert!(
+            e.message()
+                .contains("last-payment adjustment did not reach zero"),
+            "{e}"
+        );
     }
 }

@@ -276,11 +276,18 @@ assert_eq!(rt.evaluate(&acc, "account.in_arrears", start)?, Value::Bool(true));
 
 * It is compiled once, when the runtime is built, and evaluated each time it is read, on the
   positions, properties and dates as they are then. Nothing is stored on the account.
-* It may use other named formulas, declared in any order and up to 8 levels deep. A cycle is
-  refused, with the names in it.
+* It may use other named formulas, declared in any order. A cycle is refused, with the names in it.
+* Two fixed limits keep a product read from JSON from exhausting the stack or the processor. Along a
+  chain of named formulas, each counts 2 and each operator, call or lambda in it 1, up to 100. And
+  with every read of another named formula written out in its place, a formula may have 1,000 parts:
+  its operators, calls and lambdas, and 1 for each formula. More is refused when the runtime is built.
+* `safe-expr` limits how many collection elements one evaluation visits. Each read of a named
+  formula is an evaluation of its own, with its own limit, so do not read a named formula that goes
+  through a collection inside a lambda over another collection: the work multiplies.
 * An error while it is evaluated names it, and every named formula it was read through, after the
   formula that read it.
-* Its name must differ from every position, property, date and other named formula, and from
+* Its name is made of letters (a to z, either case), digits and `_`, and does not start with a
+  digit. It must differ from every position, property, date and other named formula, and from
   `start_date`.
 * `value_date`, and with it `account.<property>`, is that of the formula reading it.
 * It cannot read `transaction`: it describes the account, and is read where there is no
@@ -589,13 +596,17 @@ date. That is a position, or a [named formula](#named-formulas) such as the tota
 interest owed. It must not grow as the payment grows.
 
 1. Brent's method searches between −100,000,000 and 100,000,000, running a full forecast for each
-   guess (13 or so for a 30-year mortgage).
+   guess (13 or so for a 30-year mortgage). A formula that is zero for every payment that repays,
+   such as `max(account.principal, 0)`, is searched by bisection instead (about 35 forecasts).
 2. The root is rounded to the cent, and a whole-cent search with exact forecasts picks the
    **smallest payment that repays in full** (balance `<= 0`).
 3. With `adjust_last_payment`, the final unfixed instalment on or before the solve date is reduced by
    the overpayment, repeating up to 5 times if interim interest shifts by a cent, so the balance
    ends at **exact zero** (or fails atomically with `Error::UnsolvablePayment` if exact zero cannot
-   be reached).
+   be reached). The last payment is always whole cents. This needs a balance that falls by exactly
+   what is added to the last payment, below zero too, as a position or a sum of positions does. A
+   formula that stays at zero when more is paid does not show the overpayment and is refused; one
+   that falls at another rate, such as `account.principal * 2`, may not reach zero.
 
 The account keeps the solved instalments; its positions are reset, ready to forecast.
 End-of-day instalment schedules ([`Timing::EndOfDay`](crate::Timing)) evaluate through end-of-day
@@ -946,6 +957,15 @@ day-end processing posts each one on its (adjusted) date at its stored amount, a
   positions, with no postings; the live account is not changed. Forecast or solve it like any
   forecast account. [`ForecastAccount::forecast_from`](crate::ForecastAccount::forecast_from) names
   the open day it starts from.
+  A projection cannot be changed: [`apply_changes`](crate::AccountTypeRuntime::apply_changes)
+  refuses it with `Error::InvalidParams`. To see what a change would do, apply it to a clone of the
+  live account and take a projection of that clone:
+
+  ```text
+  let mut changed = live.clone();
+  rt.apply_changes(&mut changed, &changes, &history)?;
+  let mut projection = rt.projection(&changed)?;
+  ```
 * **Changes.** `apply_changes` on a live account with an instalment re-derives the slots after the
   open day under the new terms and re-solves them from the batch's earliest affected date or the
   day after the open day, whichever is later, returning the result in
@@ -1413,7 +1433,7 @@ such as [`Error::StalePending`](crate::Error::StalePending) (with
 
 | Stage                         | Variants | Examples                                                                  |
 |-------------------------------|----------|---------------------------------------------------------------------------|
-| building the runtime          | `Formula`, `InvalidProduct` | unknown names, wrong argument counts or type errors in a formula; duplicate rule names; invalid, duplicate or unregistered calendar names, conflicting defaults, or adjusted schedule with no calendars registered; reserved `accountRate` namespace; reserved `start_date` name; a named formula whose name is taken or that nests too deep; a cycle of triggers or named formulas; a day of month on a schedule that is not monthly |
+| building the runtime          | `Formula`, `InvalidProduct` | unknown names, wrong argument counts or type errors in a formula; duplicate rule names; invalid, duplicate or unregistered calendar names, conflicting defaults, or adjusted schedule with no calendars registered; reserved `accountRate` namespace; reserved `start_date` name; a named formula whose name is taken or that is too deep or too large, or whose name cannot be read; a cycle of triggers or named formulas; a day of month on a schedule that is not monthly |
 | opening an account            | `InvalidParams`, `InvalidRule`, `InvalidProduct`, `Formula` | missing `start_date` or property; unknown property or date; a schedule interval below 1 or day of month outside 1 to 31; unknown account calendar, unresolved adjusted schedule, opening occurrence shifting before `start_date`, or shifted maturity cutoff exceeding horizon; invalid `OpenParams::rules` |
 | live accounts                 | `InvalidParams`, `UntakenPostings`, `OutsideBackValueWindow`, `StalePending`, `AccountMismatch`, `InvalidRule`, `Arithmetic` | a value date that isn't the open day (`post`) or is outside the back-valuation window; postings not taken before `post_back_valued`, `apply_changes` or `save_state`; a stale `Pending` in `roll` (`PendingStaleReason::DayMismatch(day)` etc.); a state whose `open_day` is before `start_date`, saved under another product, version, shape, mismatched `calendar_hash` or incompatible rules; instalment slots after the open day that don't match the product; solving, fixing or unfixing an instalment on or before the open day (`InvalidParams`) |
 | account changes               | `InvalidRule`, `InvalidParams`, `UntakenPostings`, `OutsideBackValueWindow`, `UnsolvablePayment` | overlapping rule periods; unknown target rule, calendar or `accountRate` table; uncovered `accountRate` reader; trigger cycle or kind conflict; unsolvable loan batch |

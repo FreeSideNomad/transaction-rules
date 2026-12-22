@@ -15,14 +15,21 @@ Breaking, with no migration: products, saved accounts and pending day-ends from 
     `day_of_month_expression`.
 - `InstalmentType::solve_for_zero_position` is renamed `solve_for_zero`, in code and in product
   JSON, because it can name a formula. There is no alias: product JSON with the old name is refused.
-- `AccountType` has a new public field, `named_formulas`, and `AccountType::expressions` lists the
-  named formulas first.
+- `AccountType` has a new public field, `named_formulas`.
 - Formulas are type-checked when the runtime is built, and account rules when they are checked or
   attached. The built-in names have declared types, so `account.start_date + 1` or
   `value_date + account.balance` is refused there and not on the first day it runs. So is a formula
   whose result cannot fit its place: amounts, intervals and numbers of repeats must be numbers,
   schedule dates must be dates, validations and constraints must be bools. A name the application
-  registers without a type is checked when the formula runs, as before.
+  registers without a type is checked when the formula runs, as before. A schedule's expressions
+  are checked even if the application always replaces the schedule through
+  `OpenParams::with_schedule`, so a placeholder must have the right type: a date for the start, not
+  `"0"`.
+- `apply_changes` on a projection of a live account is refused with `Error::InvalidParams`. It used
+  to succeed and silently forget the live balance: forecasts then started from zero on the account's
+  start date. Apply the change to a clone of the live account and take a new projection of it.
+- `adjust_last_payment` always gives a last payment in whole cents, or `Error::UnsolvablePayment`.
+  A product that kept interest and payments at maximum precision could get a fraction of a cent.
 - A product is refused with `Error::InvalidProduct` when a frozen transaction type is posted by
   both the instalment and a scheduled transaction at a different timing (one at start of day, the
   other at end of day). A back-dated re-run reposted that day's stored postings in both phases,
@@ -43,10 +50,11 @@ New:
   formulas, account rules, `evaluate` and other named formulas. They are data on the product, a list
   of `NamedFormula`, compiled once when the runtime is built and evaluated on each read. Nothing is
   stored on the account, and `shape_hash` does not cover them, as it covers no other formula.
-  Refused when the runtime is built: cycles, more than 8 levels of nesting, any use of
-  `transaction`, and names already taken by a position, property, date, `start_date` or another
-  named formula. An error while one is evaluated names it and the formula that read it.
-- **An instalment can be solved for a named formula**, such as the total of two positions.
+  Refused when the runtime is built: cycles, formulas that nest too deep or grow too large with the
+  formulas they read, any use of `transaction`, names that cannot be read in a formula, and names
+  already taken by a position, property, date, `start_date` or another named formula. An error while one is evaluated names it and the formula that read it.
+- **An instalment can be solved for a named formula**, such as the total of two positions, or one
+  that stops at zero, such as `max(account.principal, 0)`.
 - **Day of month.** `ScheduleType::with_day_of_month`, an expression such as
   `day(account.start_date)`: monthly dates fall on that day, or on the last day of a shorter month.
   A loan first due at `account.start_date + months(1)` no longer drifts to the 29th when it starts

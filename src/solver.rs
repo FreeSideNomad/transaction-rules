@@ -9,6 +9,9 @@ use jiff::civil::Date;
 use rust_decimal::prelude::*;
 use std::str::FromStr;
 
+/// Payments are searched for between minus this and this.
+const SEARCH_LIMIT: i32 = 100_000_000;
+
 fn unsolvable<T>(msg: impl Into<String>) -> Result<T, Error> {
     Err(Error::UnsolvablePayment(msg.into()))
 }
@@ -24,9 +27,10 @@ pub struct Solved {
     pub last_payment: Decimal,
     /// The solved balance (a position or a named formula) on the solve date with these payments: zero when adjusted, else `<= 0`.
     pub balance: Decimal,
-    /// Brent's root rounded to the cent, before the cent search.
+    /// Brent's root rounded to the cent, before the cent search; the payment itself where the
+    /// balance is zero for every larger one, which bisection solves.
     pub rounded: Decimal,
-    /// Forecasts run: Brent's steps, the cent search and the adjustment check.
+    /// Forecasts run: the steps of Brent's method or bisection, the cent search and the adjustment check.
     pub forecasts: usize,
 }
 
@@ -120,11 +124,28 @@ fn solve_from(
         ));
     }
 
-    let rounded = brent_root(acc, from_off, to_off, &mut run)?;
+    let mut rounded = brent_root(acc, from_off, to_off, &mut run)?;
+    if rounded.abs() == Decimal::from(SEARCH_LIMIT) {
+        // zero at an end of the range, so perhaps zero for every payment that repays
+        rounded = first_repaying_cent(&mut |payment| {
+            acc.apply_calculated_instalment_range(from_off, to_off, payment, false);
+            run(acc)
+        })?;
+    }
     let (payment, mut balance) = smallest_repaying_cent(rounded, &mut |payment| {
         acc.apply_calculated_instalment_range(from_off, to_off, payment, false);
         run(acc)
     })?;
+    if adjust_last_payment && balance.is_zero() && matches!(target, SolveTarget::Formula(_)) {
+        let more = payment + Decimal::new(1, 2);
+        acc.apply_calculated_instalment_range(from_off, to_off, more, false);
+        if run(acc)?.is_zero() {
+            return unsolvable(
+                "the last payment cannot be adjusted: the formula solved for stays at zero when \
+                 more is paid, so it does not show an overpayment",
+            );
+        }
+    }
     acc.apply_calculated_instalment_range(from_off, to_off, payment, false);
 
     let mut last_payment = payment;
@@ -148,6 +169,30 @@ fn solve_from(
         rounded,
         forecasts,
     })
+}
+
+/// The first whole cent for which `balance` is zero or less, by bisection.
+fn first_repaying_cent(
+    balance: &mut dyn FnMut(Decimal) -> Result<Decimal, Error>,
+) -> Result<Decimal, Error> {
+    let cents = |n: i64| Decimal::new(n, 2);
+    let mut above = i64::from(SEARCH_LIMIT) * 100;
+    let mut below = -above;
+    if balance(cents(below))? <= Decimal::ZERO {
+        return unsolvable(format!(
+            "the balance is zero or less even with a payment of {}",
+            cents(below)
+        ));
+    }
+    while above - below > 1 {
+        let middle = below + (above - below) / 2;
+        if balance(cents(middle))? <= Decimal::ZERO {
+            above = middle;
+        } else {
+            below = middle;
+        }
+    }
+    Ok(cents(above))
 }
 
 /// Brent's root for the instalment amount in `from_off..=to_off`, rounded to the cent.
@@ -175,8 +220,8 @@ fn brent_root(
                 }
             }
         },
-        -100_000_000.0,
-        100_000_000.0,
+        -f64::from(SEARCH_LIMIT),
+        f64::from(SEARCH_LIMIT),
         0.01,
     );
     if let Some(e) = failure {
@@ -217,7 +262,7 @@ fn slots_in(
 /// return that instalment's amount and the balance it leaves.
 ///
 /// Interest on the overpayment between that instalment and the solve date can leave a cent, so
-/// this repeats, up to five times, until the balance is zero.
+/// this repeats, up to five times, until the balance is zero. The amount is always whole cents.
 fn adjust_last(
     acc: &mut ForecastAccount,
     range: std::ops::RangeInclusive<usize>,
@@ -235,8 +280,9 @@ fn adjust_last(
     let mut last_payment = payment;
     for _ in 0..5 {
         last_payment = last_payment
-            .checked_add(balance)
-            .ok_or_else(|| Error::Arithmetic("payment arithmetic overflow".into()))?; // balance < 0: overpaid
+            .checked_add(balance) // balance < 0: overpaid
+            .ok_or_else(|| Error::Arithmetic("payment arithmetic overflow".into()))?
+            .round_dp(2);
         acc.instalments[off] = Some(Instalment {
             amount: last_payment,
             is_fixed: false,

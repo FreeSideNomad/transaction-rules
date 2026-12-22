@@ -3,13 +3,16 @@ use crate::account::AccountCore;
 use crate::error::Error;
 use crate::model::AccountType;
 use safe_expr::{Environment, Namespace, Program, Reader, Type, Value};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-/// How many levels of named formulas a formula may read. It bounds the stack one evaluation needs:
-/// this many levels of the tallest expressions safe-expr accepts take about 1 MB in an optimised
-/// build.
-const MAX_NESTING: usize = 8;
+/// The greatest height of a named formula together with the formulas it reads. Evaluation takes
+/// about 5 KB of stack per unit in a debug build, so a formula of the greatest height `safe-expr`
+/// accepts can read any named formula on a thread of 2 MB, Rust's default.
+const MAX_HEIGHT: usize = 100;
+
+/// The greatest size of a named formula, counting each formula it reads once per read. It bounds
+/// the time of one evaluation.
+const MAX_SIZE: usize = 1_000;
 
 /// The compiled named formulas, by index in [`AccountType::named_formulas`]. The `account`
 /// namespace shares them, so one formula can read another once it is compiled.
@@ -18,17 +21,56 @@ pub struct NamedFormulas(Arc<Inner>);
 
 struct Inner {
     formulas: Vec<OnceLock<Arc<Compiled>>>,
-    /// Named formulas a compilation has read before they were compiled themselves.
-    missing: Mutex<Vec<usize>>,
-    /// The most levels of any compiled formula read since this was last set to zero.
-    deepest: AtomicUsize,
+    /// The formulas read by the named formula being compiled, if one is.
+    reads: Mutex<Option<Vec<usize>>>,
 }
 
 struct Compiled {
     name: String,
     program: Program<AccountCore>,
-    /// 1, plus the levels of the deepest named formula it reads.
-    levels: usize,
+    /// At least the height of its tree and of the tallest formula it reads, together.
+    height: usize,
+    /// At least the parts evaluated for one read of it.
+    size: usize,
+}
+
+/// At least the number of operators, calls, lookups and lambdas in `src`: characters inside a
+/// string count too.
+fn operators(src: &str) -> usize {
+    let (mut n, mut previous) = (0, b' ');
+    let mut bytes = src.bytes().filter(|b| !b.is_ascii_whitespace()).peekable();
+    while let Some(b) = bytes.next() {
+        let next = bytes.peek().copied().unwrap_or(b' ');
+        match b {
+            // a bracket after anything but a name only groups
+            b'(' => {
+                n += usize::from(previous.is_ascii_alphanumeric() || b"_)]".contains(&previous));
+            }
+            b'+' | b'-' | b'*' | b'/' | b'%' | b'^' | b'<' | b'>' | b'=' | b'!' | b'&' | b'|'
+            | b'?' | b'[' => {
+                n += 1;
+                if matches!(
+                    (b, next),
+                    (b'=' | b'!' | b'<' | b'>', b'=') | (b'&', b'&') | (b'|', b'|') | (b'-', b'>')
+                ) {
+                    bytes.next();
+                }
+            }
+            _ => {}
+        }
+        previous = b;
+    }
+    n
+}
+
+/// At least how often `src` reads the named formula `name`; `safe-expr` reports a name once.
+fn times_read(name: &str, src: &str) -> usize {
+    let src: String = src.split_ascii_whitespace().collect();
+    let name_goes_on = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    src.split('.')
+        .skip(1)
+        .filter(|rest| rest.split(|c| !name_goes_on(c)).next() == Some(name))
+        .count()
 }
 
 impl Compiled {
@@ -47,8 +89,7 @@ impl NamedFormulas {
                 .iter()
                 .map(|_| OnceLock::new())
                 .collect(),
-            missing: Mutex::default(),
-            deepest: AtomicUsize::new(0),
+            reads: Mutex::default(),
         }))
     }
 
@@ -70,15 +111,16 @@ impl NamedFormulas {
     }
 
     /// A reader for formula `i`. Before `i` is compiled, notes that it is needed and returns a
-    /// stand-in, so that one compilation finds every formula it depends on.
+    /// stand-in, so that one compilation finds every formula it reads.
     pub(crate) fn reader(&self, i: usize) -> Reader<AccountCore> {
+        if let Some(reads) = self.0.reads.lock().unwrap().as_mut() {
+            reads.push(i);
+        }
         let Some(formula) = self.0.formulas[i].get().cloned() else {
-            self.0.missing.lock().unwrap().push(i);
             return Arc::new(|_: &AccountCore| {
                 Err(safe_expr::Error::new("named formula not compiled"))
             });
         };
-        self.0.deepest.fetch_max(formula.levels, Ordering::Relaxed);
         Arc::new(move |acc: &AccountCore| formula.eval(acc))
     }
 
@@ -93,10 +135,6 @@ impl NamedFormulas {
             .get()
             .expect("compiled when the runtime was built");
         Ok(formula.eval(acc)?)
-    }
-
-    fn take_missing(&self) -> Vec<usize> {
-        std::mem::take(&mut *self.0.missing.lock().unwrap())
     }
 }
 
@@ -125,44 +163,70 @@ impl Compiler<'_> {
                 cycle.join(" -> ")
             )));
         }
-        if path.len() == MAX_NESTING {
-            return Err(self.too_deep(path[0]));
+        // each formula adds at least 2 to the height
+        if path.len() == MAX_HEIGHT / 2 {
+            return Err(self.too_tall(path[0]));
         }
         path.push(i);
-        let (mut program, mut levels) = self.program(i)?;
-        let missing = self.named.take_missing();
-        if !missing.is_empty() {
-            for needed in missing {
-                self.compile(needed, path)?;
+        let (mut program, reads) = self.program(i)?;
+        let compiled = |i: usize| self.named.0.formulas[i].get();
+        if reads.iter().any(|&read| compiled(read).is_none()) {
+            for &read in &reads {
+                self.compile(read, path)?;
             }
-            (program, levels) = self.program(i)?;
+            program = self.program(i)?.0;
         }
         path.pop();
-        if levels > MAX_NESTING {
-            return Err(self.too_deep(i));
+        let formula = &self.product.named_formulas[i];
+        let operators = operators(&formula.expression);
+        let (mut tallest, mut size) = (0, operators + 1);
+        for read in reads.iter().filter_map(|&read| compiled(read)) {
+            tallest = tallest.max(read.height);
+            size += read.size * times_read(&read.name, &formula.expression);
+        }
+        // a formula without operators is 1 high, and reading it takes about as much stack again
+        let height = tallest + operators + 2;
+        if height > MAX_HEIGHT {
+            return Err(self.too_tall(i));
+        }
+        if size > MAX_SIZE {
+            return Err(Error::InvalidProduct(format!(
+                "named formula '{}' is too large: with every read of another named formula written \
+                 out, it has more than {MAX_SIZE} parts",
+                formula.name
+            )));
         }
         let _ = self.named.0.formulas[i].set(Arc::new(Compiled {
-            name: self.product.named_formulas[i].name.clone(),
+            name: formula.name.clone(),
             program,
-            levels,
+            height,
+            size,
         }));
         Ok(())
     }
 
-    fn too_deep(&self, i: usize) -> Error {
+    fn too_tall(&self, i: usize) -> Error {
         Error::InvalidProduct(format!(
-            "named formula '{}' reads named formulas more than {MAX_NESTING} levels deep",
+            "named formula '{}' is too deep: along the named formulas it reads, the operators and \
+             twice the formulas come to more than {MAX_HEIGHT}",
             self.product.named_formulas[i].name
         ))
     }
 
-    /// Compile formula `i`, and count its levels from the compiled formulas it reads.
-    fn program(&self, i: usize) -> Result<(Program<AccountCore>, usize), Error> {
+    /// Compile formula `i`, and list what it reads.
+    fn program(&self, i: usize) -> Result<(Program<AccountCore>, Vec<usize>), Error> {
         let formula = &self.product.named_formulas[i];
-        self.named.0.deepest.store(0, Ordering::Relaxed);
+        *self.named.0.reads.lock().unwrap() = Some(Vec::new());
         let compiled = self.formula_env.compile(&formula.expression);
-        let levels = self.named.0.deepest.load(Ordering::Relaxed) + 1;
-        compiled.map(|program| (program, levels)).map_err(|e| {
+        let reads = self
+            .named
+            .0
+            .reads
+            .lock()
+            .unwrap()
+            .take()
+            .unwrap_or_default();
+        compiled.map(|program| (program, reads)).map_err(|e| {
             let reason = if self.env.compile(&formula.expression).is_ok() {
                 "a named formula cannot read `transaction`".to_string()
             } else {

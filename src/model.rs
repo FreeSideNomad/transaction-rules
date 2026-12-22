@@ -425,7 +425,9 @@ pub struct InstalmentType {
     /// The transaction type posted.
     pub transaction_type: String,
     /// What must reach zero: a position (e.g. `principal`) or a named formula that gives a number
-    /// (e.g. `total_due`). It must not grow as the payment grows.
+    /// (e.g. `total_due`). It must not grow as the payment grows. For `adjust_last_payment` it must
+    /// also fall by exactly what is added to the last payment, below zero too: `principal * 0.95`
+    /// or `max(principal, 0)` do not.
     pub solve_for_zero: String,
     /// The account date by which it must reach zero (e.g. `end_date`).
     pub solve_for_date: String,
@@ -599,18 +601,14 @@ impl AccountType {
         self.positions.get(usize::from(index)).map(String::as_str)
     }
 
-    /// Every expression string in the product (compiled up front by a backend).
+    /// Every expression in the product except the [named formulas](Self::named_formulas). Each
+    /// has an id in [`Expressions`](crate::Expressions).
     #[must_use]
     pub fn expressions(&self) -> Vec<&str> {
-        self.named_formulas
-            .iter()
-            .map(|f| f.expression.as_str())
-            .chain(self.formula_uses().into_iter().map(|u| u.source))
-            .collect()
+        self.formula_uses().into_iter().map(|u| u.source).collect()
     }
 
-    /// Every expression in the product except the named formulas, with where it is used and the
-    /// type it must give.
+    /// [`expressions`](Self::expressions), with where each is used and the type it must give.
     pub(crate) fn formula_uses(&self) -> Vec<FormulaUse<'_>> {
         let mut v = Vec::new();
         for s in &self.schedule_types {
@@ -775,6 +773,15 @@ pub fn check_names(p: &AccountType) -> Result<(), Error> {
     for f in &p.named_formulas {
         if f.name == "start_date" {
             return reserved("named formula");
+        }
+        let mut chars = f.name.chars();
+        let letter = |c: char| c.is_ascii_alphabetic() || c == '_';
+        if !chars.next().is_some_and(letter) || !chars.all(|c| letter(c) || c.is_ascii_digit()) {
+            return Err(Error::InvalidProduct(format!(
+                "named formula name '{}' cannot be read in a formula: use letters, digits and _, \
+                 not starting with a digit",
+                f.name
+            )));
         }
         for (kind, names) in kinds {
             if names.contains(&f.name) {
