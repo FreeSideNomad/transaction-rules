@@ -34,8 +34,3 @@ inherits = "test"
 opt-level = 3
 debug = false
 incremental = true
-
-# TEMPORARY, remove before release: business-calendar 0.3.0 is not on crates.io yet. Delete this
-# section and run `cargo update -p business-calendar` once it is.
-[patch.crates-io]
-business-calendar = { path = "/Users/igormusic/research/business-calendar" }
