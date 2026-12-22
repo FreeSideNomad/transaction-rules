@@ -215,6 +215,33 @@ fn order_trailing_zeros_and_positions_after_do_not_matter() {
     );
 }
 
+/// A seventh keeps all its digits, so a sum of several depends on the order they are added in.
+#[test]
+fn the_order_does_not_change_the_smallest_digit_of_an_adjustment() {
+    let mut p = AccountType::new("points");
+    p.max_back_value_days = 5;
+    p.add_position_type("balance");
+    p.add_position_type("points");
+    p.add_transaction_type("deposit", false).credit("balance");
+    p.add_transaction_type("reward", true).credit("points");
+    p.add_trigger_transaction("reward", "deposit", "reward", "transaction.amount / 7");
+    let rt = AccountTypeRuntime::new(p).unwrap();
+    let mut acc = rt.open_live(OpenParams::new(d(2027, 1, 1))).unwrap();
+    for amount in [dec!(1), dec!(10), dec!(100), dec!(55)] {
+        rt.post(&mut acc, &ext("deposit", amount, d(2027, 1, 1)))
+            .unwrap();
+    }
+    rt.advance(&mut acc, d(2027, 1, 3)).unwrap();
+    let stored = rt.take_postings(&mut acc).unwrap();
+    let reversed: Vec<Transaction> = stored.iter().rev().cloned().collect();
+    let issued = |history: &[Transaction]| {
+        let mut acc = acc.clone();
+        back_value(&rt, &mut acc, 1, history).unwrap();
+        rt.take_postings(&mut acc).unwrap()
+    };
+    assert_eq!(issued(&stored), issued(&reversed));
+}
+
 /// Whatever issues postings, the full history is accepted afterwards, and one without its last
 /// posting is not.
 #[test]

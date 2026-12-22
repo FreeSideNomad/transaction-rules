@@ -793,7 +793,10 @@ fn adjustments(
             add((t.value_date, t.transaction_type), t.amount)?;
         }
     }
-    for h in history {
+    // in the order they were issued, because the last digit of a sum can depend on it
+    let mut issued: Vec<&Transaction> = history.iter().collect();
+    issued.sort_by_key(|t| t.sequence);
+    for h in issued {
         let ty = kind(h.transaction_type);
         if !ty.frozen && !ty.internal {
             add((h.value_date, h.transaction_type), -h.amount)?;

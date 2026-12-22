@@ -778,7 +778,7 @@ runtime, and `reopen` / `reopen_live` / `load_state` rejects one whose product c
 whose resolved calendar bindings differ from the runtime's registered calendars.
 
 For compatible product upgrades on live accounts (`version` and `compatible_versions`), `load_state`
-loads 0.3-format states from listed product versions and re-validates attached rules against the new
+loads states from listed product versions and re-validates attached rules against the new
 product. If a compatible upgrade retired a frozen scheduled slot, replaying history over that day
 refuses atomically with `Error::AccountMismatch` so stored frozen postings are never silently dropped.
 
@@ -788,7 +788,16 @@ credits `income` too. Days on which such a type was posted before the upgrade ca
 `Error::AccountMismatch`, which names the day. Running it again would change the balances without a
 posting. The days after them can, and `max_back_value_days` after the upgrade no such day is left. To
 correct an earlier day, post the correction on the business date. To avoid this, leave the type as it
-is and add a new one.
+is and add a new one. The same rules written in another order also count as a change.
+
+Two changes are not noticed, so avoid them while days before the upgrade can still be run again:
+
+* **Other position rules on an internal type.** Its postings are never issued, so the account has no
+  record of them. A re-run of a day before the upgrade then uses the new rules, and the balances change
+  without a posting.
+* **Transaction types in another order.** Postings name their type by its place in the product. If two
+  types with equal position rules swap places, a re-run takes the postings of one for the other's, with
+  its triggers. Add new types at the end.
 
 [`valuation_difference`](crate::valuation_difference) compares two transaction lists by
 `(value_date, transaction_type)` and returns `Result<BTreeMap<Date, Vec<TransactionDifference>>, Error>`
@@ -908,6 +917,8 @@ between calls ([`AccountTypeRuntime::open_live`](crate::AccountTypeRuntime::open
   refuses any other history: with a posting missing, added, twice or changed. The message names the
   first value date that differs. So store every field exactly as it was returned, the amount with all
   its decimals. Only the order of the postings, trailing zeros and `positions_after` do not matter.
+  The digests in a saved state are whole numbers of up to 64 bits: a store that reads JSON numbers as
+  floating point, as JavaScript does, changes them, so keep the state as text there.
 * **A day-end computed in advance.** [`pending`](crate::AccountTypeRuntime::pending) computes
   the business date's day-end now, as if nothing else is posted that day, without changing the
   account: its postings, the positions after them and the next day's snapshot, as a serialisable

@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.0 (Unreleased)
+## 0.5.0 (2026-12-22)
 
 Breaking, with no migration: products, saved accounts and pending day-ends from 0.4 may be refused.
 
@@ -20,6 +20,8 @@ Breaking, with no migration: products, saved accounts and pending day-ends from 
   `business_date`, and `PendingStaleReason::DayMismatch` is `BusinessDateMismatch`, in code, saved JSON
   and messages. There are no aliases: saved states, live accounts and pending day-ends with the old
   names are refused.
+- **Requires `safe-expr` 0.3 and `business-calendar` 0.3.** Types of both are part of this crate's API,
+  so an application that also depends on either directly must move to 0.3 with it.
 - `AccountType` has a new public field, `named_formulas`, and `Transaction` has `reverses`.
 - **Every posting has an `action_date`,** the day it was booked; `value_date` is the day it counts
   from. The engine sets it. They differ only on live accounts, for back-valued postings, what those
@@ -33,7 +35,8 @@ Breaking, with no migration: products, saved accounts and pending day-ends from 
   the number and digests of the postings issued. It is required, so states and live accounts saved by
   0.4 are refused.
 - Days cannot be run again (`Error::AccountMismatch`) if a type posted on them had other position
-  rules in the product version of that time. This changed balances without a posting.
+  rules in the product version of that time. This changed balances without a posting. A change to an
+  internal type, or to the order of the types, is not noticed: see the guide's section on upgrades.
 - Formulas are type-checked when the runtime is built, and account rules when they are checked or
   attached. The built-in names have declared types, so `account.start_date + 1` or
   `value_date + account.balance` is refused there and not on the first day it runs. So is a formula
