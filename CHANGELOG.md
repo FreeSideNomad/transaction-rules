@@ -11,6 +11,12 @@ Behaviour changes:
   that used this shape must give the scheduled transaction its own frozen type; same-timing
   sharing is unaffected. Found by the 0.4.0 review (TR-001); tests in `tests/code_review_3.rs`.
 
+New:
+- `DayCount`: six day-count conventions with an exact `year_fraction` between two dates
+  (`YearFraction`, in integers), read from and saved as a code such as `ACT/360`.
+- `instalment_fraction`: the part of a year when each instalment period counts as 30 days a month,
+  spread evenly over its actual days, as in Apache Fineract.
+
 ## 0.4.0 (2026-12-15)
 
 Removes duplicate API added in the 0.3 line, and moves schedules to `business-calendar` 0.2.
