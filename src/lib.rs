@@ -122,6 +122,7 @@ pub mod products {}
 mod account;
 mod calendars;
 mod dates;
+mod day_count;
 mod diff;
 mod error;
 mod expressions;
@@ -142,6 +143,7 @@ pub use business_calendar::{
     EndType, Frequency, HORIZON_YEARS, HolidayDate, Occurrence, Schedule, WeekendMask, horizon,
 };
 pub use calendars::calendar_namespace;
+pub use day_count::{DayCount, YearFraction, instalment_fraction};
 pub use diff::{TransactionDifference, valuation_difference};
 pub use error::{Error, PendingStaleReason};
 pub use expressions::Expressions;

@@ -356,6 +356,44 @@ assert_eq!(runtime.position(&account, "balance")?, Decimal::new(100750, 2));
 Accrual transaction types usually keep maximum precision, so daily interest is not rounded 365
 times a year; the capitalisation that moves the accrued total is then rounded once.
 
+## Day counts
+
+Interest for part of a year depends on how its days are counted. `DayCount::year_fraction(from, to)`
+gives the exact part of a year between two dates as a whole numerator and denominator. A "night" is
+the time from one date to the next.
+
+| Code | `DayCount` | A night counts | Night of 31 December | Month ends |
+|---|---|---|---|---|
+| `ACT/360` | `Actual360` | 1/360 | 1/360 | no special rule |
+| `ACT/365F` | `Actual365Fixed` | 1/365, in leap years too | 1/365 | no special rule |
+| `ACT/ACT ISDA` | `ActualActualIsda` | 1 over the length of the year it starts in | in the old year | no special rule |
+| `ACT/ACT DAY-END` | `ActualActualDayEnd` | 1 over the length of the year it ends in | in the new year | no special rule |
+| `30E/360` | `ThirtyE360` | 1/360 | 1/360 | day 31 is taken as day 30: the night of the 30th counts 0 days before a 31st; the last night of February counts 3, or 2 in a leap year |
+| `30/360 CALENDAR-MONTH` | `Thirty360CalendarMonth` | 1/360 | 0 | the last night makes the month up to 30: the 28th counts 3 days, the 29th 2, the 30th 1, the 31st 0 |
+
+Apache Fineract's 30/360 depends on the instalment periods too, so it is a separate function,
+`instalment_fraction(from, to, start, months)`. Periods run from `start` in steps of `months`, on
+the start's day or the last day of a shorter month. Each counts as 30 days a month, spread evenly
+over its actual days. Dates before `start` are counted in periods running back from it.
+
+All of these are additive: the parts for consecutive periods add up to the part for the whole, so
+interest accrued daily adds up to the interest for the period. US 30/360 is not, and is left out.
+
+```rust
+use transaction_rules::*;
+
+let (from, to) = (Date::new(2024, 1, 31).unwrap(), Date::new(2024, 2, 29).unwrap());
+let days = |code: &str| code.parse::<DayCount>().unwrap().year_fraction(from, to).numerator;
+assert_eq!(days("ACT/360"), 29);
+assert_eq!(days("30E/360"), 29);
+assert_eq!(days("30/360 CALENDAR-MONTH"), 28);
+
+// one whole instalment month: 30 days of 360
+let month = instalment_fraction(from, to, from, 1)?;
+assert_eq!((month.numerator, month.denominator), (1, 12));
+# Ok::<(), transaction_rules::Error>(())
+```
+
 ## Schedules
 
 * A schedule starts on its start-date expression, evaluated when the account opens, and repeats
