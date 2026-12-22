@@ -2129,7 +2129,7 @@ fn c10_m9_m10_pending_equivalence_cross_runtime_mismatch_frozen_replay_and_revis
     assert_eq!(
         rt_rev.roll(&mut acc_rev, &old_pend).unwrap_err(),
         Error::StalePending {
-            day: d(2027, 2, 5),
+            business_date: d(2027, 2, 5),
             reason: PendingStaleReason::TermsChanged,
         }
     );

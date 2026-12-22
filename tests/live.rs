@@ -4,10 +4,10 @@ use rust_decimal_macros::dec;
 use transaction_rules::*;
 
 #[test]
-fn open_live_sets_the_open_day_to_the_start_date() {
+fn open_live_sets_the_business_date_to_the_start_date() {
     let rt = runtime();
     let acc = opened(&rt, d(2027, 1, 1));
-    assert_eq!(acc.open_day(), d(2027, 1, 1));
+    assert_eq!(acc.business_date(), d(2027, 1, 1));
 }
 
 #[test]
@@ -40,7 +40,7 @@ fn post_on_another_day_is_an_error() {
     assert!(matches!(e, Error::InvalidParams(_)));
     assert_eq!(
         e.message(),
-        "value date 2027-01-02 is not the open day 2027-01-01: advance first, or use post_back_valued for an earlier date"
+        "value date 2027-01-02 is not the business date 2027-01-01: advance first, or use post_back_valued for an earlier date"
     );
 }
 
@@ -51,7 +51,7 @@ fn advance_runs_day_ends_and_internal_postings_are_not_returned() {
     rt.post(&mut acc, &deposit(dec!(500), d(2027, 1, 1)))
         .unwrap();
     rt.advance(&mut acc, d(2027, 1, 4)).unwrap();
-    assert_eq!(acc.open_day(), d(2027, 1, 4));
+    assert_eq!(acc.business_date(), d(2027, 1, 4));
     let ts = rt.take_postings(&mut acc).unwrap();
     // deposit, then accruals for 1, 2, 3 January; track_breach (internal) is not returned
     assert_eq!(
@@ -67,7 +67,7 @@ fn advance_runs_day_ends_and_internal_postings_are_not_returned() {
 }
 
 #[test]
-fn advance_to_the_open_day_does_nothing_and_backwards_is_an_error() {
+fn advance_to_the_business_date_does_nothing_and_backwards_is_an_error() {
     let rt = runtime();
     let mut acc = opened(&rt, d(2027, 1, 5));
     rt.advance(&mut acc, d(2027, 1, 5)).unwrap();
@@ -76,7 +76,7 @@ fn advance_to_the_open_day_does_nothing_and_backwards_is_an_error() {
     assert!(matches!(e, Error::InvalidParams(_)));
     assert_eq!(
         e.message(),
-        "cannot advance to 2027-01-04: the open day is already 2027-01-05"
+        "cannot advance to 2027-01-04: the business date is already 2027-01-05"
     );
 }
 
@@ -166,7 +166,7 @@ fn an_error_during_advance_leaves_the_account_unchanged() {
     let mut acc = opened(&rt, d(2027, 1, 1));
     rt.post(&mut acc, &deposit(dec!(100), d(2027, 1, 1)))
         .unwrap();
-    let before = (acc.positions().to_vec(), acc.open_day());
+    let before = (acc.positions().to_vec(), acc.business_date());
     let e = rt.advance(&mut acc, d(2027, 1, 5)).unwrap_err();
     assert!(matches!(e, Error::Formula(_)));
     assert!(
@@ -175,7 +175,7 @@ fn an_error_during_advance_leaves_the_account_unchanged() {
         "{}",
         e.message()
     );
-    assert_eq!((acc.positions().to_vec(), acc.open_day()), before);
+    assert_eq!((acc.positions().to_vec(), acc.business_date()), before);
     assert_eq!(rt.take_postings(&mut acc).unwrap().len(), 1); // only the deposit
 }
 

@@ -24,8 +24,13 @@ pub struct AccountState {
     pub shape: u64,
     /// Start date.
     pub start_date: Date,
-    /// Open day.
-    pub open_day: Date,
+    /// Business date: the day the saved balances belong to.
+    ///
+    /// To bring an account that is behind up to date, load it with this date as it was saved, then
+    /// [`advance`](crate::AccountTypeRuntime::advance) it, which runs each day-end. Setting a later
+    /// date here instead skips those day-ends: their interest and instalments are lost, without an
+    /// error.
+    pub business_date: Date,
     /// Sequence of the next returned posting.
     pub next_sequence: u64,
     /// Position balances.
@@ -50,7 +55,7 @@ pub struct AccountState {
     /// Fingerprint of resolved calendar bindings.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub calendar_hash: Option<u64>,
-    /// Positions before start-of-day, for the open day and up to `max_back_value_days` before it.
+    /// Positions before start-of-day, for the business date and up to `max_back_value_days` before it.
     pub snapshots: Vec<(Date, Vec<Decimal>)>,
     /// Instalment slots in date order: date, amount and whether the amount is fixed. Empty for a
     /// product without an instalment.
@@ -352,7 +357,7 @@ pub fn save(p: &AccountType, shape_hash: u64, acc: &LiveAccount) -> Result<Accou
         version: p.version,
         shape: shape_hash,
         start_date: acc.core.start_date,
-        open_day: acc.open_day,
+        business_date: acc.business_date,
         next_sequence: acc.next_sequence,
         positions: acc.core.positions.clone(),
         properties: acc.core.properties.clone(),
@@ -434,13 +439,13 @@ pub fn load(
             p.properties.len()
         )));
     }
-    if s.open_day < s.start_date {
+    if s.business_date < s.start_date {
         return Err(Error::AccountMismatch(format!(
-            "state's open day {} is before its start date {}",
-            s.open_day, s.start_date
+            "state's business date {} is before its start date {}",
+            s.business_date, s.start_date
         )));
     }
-    check_snapshots(&s.snapshots, p.positions.len(), s.open_day, "state")?;
+    check_snapshots(&s.snapshots, p.positions.len(), s.business_date, "state")?;
     let (instalments, adjusted_last) = instalment_slots(&s)?;
     Ok(LiveAccount::from_state(
         p,
@@ -485,7 +490,7 @@ fn instalment_slots(s: &AccountState) -> Result<(Vec<Option<Instalment>>, Option
 pub fn check_snapshots(
     snapshots: &[(Date, Vec<Decimal>)],
     positions_len: usize,
-    open_day: Date,
+    business_date: Date,
     what: &str,
 ) -> Result<(), Error> {
     let mut prev: Option<Date> = None;
@@ -495,9 +500,9 @@ pub fn check_snapshots(
                 "{what}'s snapshot for {d} has the wrong number of positions"
             )));
         }
-        if *d > open_day {
+        if *d > business_date {
             return Err(Error::AccountMismatch(format!(
-                "{what}'s snapshot for {d} is after its open day {open_day}"
+                "{what}'s snapshot for {d} is after its business date {business_date}"
             )));
         }
         if prev.is_some_and(|p| *d <= p) {

@@ -50,7 +50,7 @@ mod sealed {
             changes: &[AccountChange],
             history: &[Transaction],
         ) -> Result<Applied, Error>;
-        /// The first day a solve may change: the start date, or the day after a live open day.
+        /// The first day a solve may change: the start date, or the day after a live business date.
         fn first_solvable(&self) -> Result<Date, Error>;
         fn solve_from(
             &mut self,
@@ -78,8 +78,8 @@ mod sealed {
 /// their instalments can be solved, fixed and unfixed ([`AccountTypeRuntime::calculate_payment`]
 /// and the calls next to it).
 ///
-/// On a live account, instalments on or before the open day are history: only later ones change,
-/// and solves start from the live positions on the open day.
+/// On a live account, instalments on or before the business date are history: only later ones change,
+/// and solves start from the live positions on the business date.
 ///
 /// Sealed: cannot be implemented outside this crate.
 pub trait ChangeableAccount: sealed::Sealed {}
@@ -95,7 +95,7 @@ impl sealed::Sealed for LiveAccount {
     }
 
     fn first_solvable(&self) -> Result<Date, Error> {
-        live::next_day(self.open_day)
+        live::next_day(self.business_date)
     }
 
     fn solve_from(
@@ -605,7 +605,7 @@ impl AccountTypeRuntime {
         AccountCore::open_base(self, params)
     }
 
-    /// Open a live account: its open day is its start date, and start-of-day processing for it
+    /// Open a live account: its business date is its start date, and start-of-day processing for it
     /// has run.
     ///
     /// With an instalment, the account stores its instalment slots, as [`open`](Self::open)
@@ -630,24 +630,24 @@ impl AccountTypeRuntime {
         live::open_live(&self.ctx(), core, instalments)
     }
 
-    /// Run end-of-day for the open day, then each following day, until `to` is the open day.
-    /// `advance(acc, open day + 1)` is one day-end; `to` equal to the open day does nothing.
+    /// Run end-of-day for the business date, then each following day, until `to` is the business date.
+    /// `advance(acc, business date + 1)` is one day-end; `to` equal to the business date does nothing.
     ///
     /// # Errors
     ///
-    /// Not a live account of this runtime; `to` is before the open day; a formula fails (the
+    /// Not a live account of this runtime; `to` is before the business date; a formula fails (the
     /// account is then unchanged).
     pub fn advance(&self, acc: &mut LiveAccount, to: Date) -> Result<(), Error> {
         self.check_live(acc)?;
         live::advance(&self.ctx(), acc, to)
     }
 
-    /// Post one external transaction on the open day: validations, the posting, its triggers,
+    /// Post one external transaction on the business date: validations, the posting, its triggers,
     /// then the product's constraints. A rejection or an error leaves the account unchanged.
     ///
     /// # Errors
     ///
-    /// Not a live account of this runtime; the value date isn't the open day; an unknown
+    /// Not a live account of this runtime; the value date isn't the business date; an unknown
     /// transaction type; a formula fails.
     pub fn post(
         &self,
@@ -672,12 +672,17 @@ impl AccountTypeRuntime {
     /// A live account from saved state. Attach per-account objects again with
     /// [`LiveAccount::insert_extension`].
     ///
+    /// The account is on the state's [`business_date`](AccountState::business_date), which must be
+    /// the day the saved balances belong to. If that is in the past, load the state as it was saved
+    /// and [`advance`](Self::advance) the account to today. Changing the date before loading skips the
+    /// day-ends between, and their interest and instalments are lost without an error.
+    ///
     /// # Errors
     ///
     /// Another product; another version that this one doesn't declare compatible; a different
     /// shape under the same version; lengths that don't match the product; a stored schedule uses
     /// an unsupported business-day adjustment; a stored rule is invalid under this product or a
-    /// schedule segment fails to evaluate; the stored instalment dates after the open day are not
+    /// schedule segment fails to evaluate; the stored instalment dates after the business date are not
     /// the product's.
     pub fn load_state(&self, state: AccountState) -> Result<LiveAccount, Error> {
         let mut acc = state::load(&self.product, self.shape_hash, self.plan(), state)?;
@@ -693,7 +698,7 @@ impl AccountTypeRuntime {
     /// # Errors
     ///
     /// The account belongs to another product or a version of this product with a different shape;
-    /// its instalment dates after the open day are not the product's; a snapshot has the wrong number of positions; the open day
+    /// its instalment dates after the business date are not the product's; a snapshot has the wrong number of positions; the business date
     /// is before the start date; a stored schedule uses an unsupported business-day adjustment; a
     /// stored rule is invalid; a schedule segment fails to evaluate.
     pub fn reopen_live(&self, acc: LiveAccount) -> Result<LiveAccount, Error> {
@@ -755,7 +760,7 @@ impl AccountTypeRuntime {
         Ok(())
     }
 
-    /// Post one external transaction with a value date before the open day (at most
+    /// Post one external transaction with a value date before the business date (at most
     /// `max_back_value_days` back): re-run the days from its value date with it included.
     /// `history` is every stored posting with a value date on or after `tx.value_date`
     /// (adjustments included), as returned earlier by `take_postings`. Returns `tx`, its
@@ -765,7 +770,7 @@ impl AccountTypeRuntime {
     /// # Errors
     ///
     /// Not a live account of this runtime; postings of an earlier call not taken yet; the value
-    /// date is not before the open day, is before the start date or is too far back; a `history`
+    /// date is not before the business date, is before the start date or is too far back; a `history`
     /// posting is outside the re-run or of an unknown type; the history is incomplete, as far as the
     /// balances show it; a formula fails.
     pub fn post_back_valued(
@@ -781,7 +786,7 @@ impl AccountTypeRuntime {
 
     /// Reverse one external posting, such as a returned cheque, a failed direct debit or a keying
     /// error, and everything it triggered: run the days from its value date again without it.
-    /// That date is the open day or at most `max_back_value_days` before it. `history` is every
+    /// That date is the business date or at most `max_back_value_days` before it. `history` is every
     /// stored posting from that date on, the posting itself included, as for
     /// [`post_back_valued`](Self::post_back_valued).
     ///
@@ -828,11 +833,11 @@ impl AccountTypeRuntime {
     /// A [`projection`](Self::projection) of a live account cannot be changed. To see the effect
     /// of a change, apply it to a clone of the live account and take a projection of that.
     ///
-    /// On a [`LiveAccount`], a batch effective before the open day recomputes from its earliest
-    /// affected date through the open day, excluding that day's end-of-day processing. Supply
-    /// every stored posting from the earliest affected date through the open day, including
+    /// On a [`LiveAccount`], a batch effective before the business date recomputes from its earliest
+    /// affected date through the business date, excluding that day's end-of-day processing. Supply
+    /// every stored posting from the earliest affected date through the business date, including
     /// adjustments. Resulting adjustments are available through
-    /// [`take_postings`](Self::take_postings). A batch effective on or after the open day applies
+    /// [`take_postings`](Self::take_postings). A batch effective on or after the business date applies
     /// to subsequent processing and ignores `history`. An empty batch leaves the account as it
     /// was.
     ///
@@ -869,20 +874,20 @@ impl AccountTypeRuntime {
             let mut next = LiveAccount {
                 terms_hash: 0,
                 core: next_core,
-                open_day: acc.open_day,
+                business_date: acc.business_date,
                 next_sequence: acc.next_sequence,
                 snapshots: acc.snapshots.clone(),
                 instalments: acc.instalments.clone(),
                 adjusted_last: acc.adjusted_last,
             };
-            live::apply_changes_live(&self.ctx(), &mut next, from, acc.open_day, history)?;
+            live::apply_changes_live(&self.ctx(), &mut next, from, acc.business_date, history)?;
             let mut solved = None;
             if self.product.instalment.is_some() {
-                // Re-derive the slots after the open day under the new terms and re-solve them
-                // from the recomputed open-day positions; the slots before stay as they are.
+                // Re-derive the slots after the business date under the new terms and re-solve them
+                // from the recomputed business-date positions; the slots before stay as they are.
                 let old_window = acc.forecast_view(&self.product)?.solve_window;
                 let mut view = next.forecast_view(&self.product)?;
-                let a = from.max(live::next_day(acc.open_day)?);
+                let a = from.max(live::next_day(acc.business_date)?);
                 solved = self.resolve_after_change(&mut view, old_window, a)?;
                 next.take_instalments(view);
             }
@@ -1010,7 +1015,7 @@ impl AccountTypeRuntime {
         Ok(solved)
     }
 
-    /// The open day's day-end, computed now as if nothing else is posted on the open day: its
+    /// The business date's day-end, computed now as if nothing else is posted on the business date: its
     /// postings, the positions after them and the next day's snapshot. The account is unchanged.
     /// Store the result with the account and close the day later with [`roll`](Self::roll).
     /// Compute the figures again after changing per-account extensions.
@@ -1023,7 +1028,7 @@ impl AccountTypeRuntime {
         live::pending(&self.ctx(), acc)
     }
 
-    /// Close the open day with a day-end from [`pending`](Self::pending), evaluating nothing.
+    /// Close the business date with a day-end from [`pending`](Self::pending), evaluating nothing.
     /// The account ends as [`advance`](Self::advance) to the next day would leave it, and the
     /// day-end's postings are returned by the next [`take_postings`](Self::take_postings).
     ///
@@ -1122,8 +1127,8 @@ impl AccountTypeRuntime {
     ///
     /// A forecast account is solved from its start date and left with the solved instalments
     /// applied and its positions reset. A live account (or a [`projection`](Self::projection) of
-    /// one) is solved from the day after its open day, starting from the live positions on the
-    /// open day: earlier instalments are history and keep their amounts, and a live account's
+    /// one) is solved from the day after its business date, starting from the live positions on the
+    /// business date: earlier instalments are history and keep their amounts, and a live account's
     /// positions and postings are unchanged.
     ///
     /// # Errors
@@ -1149,7 +1154,7 @@ impl AccountTypeRuntime {
     ///
     /// As [`calculate_payment`](Self::calculate_payment); there is no calculated instalment on or
     /// after `from` and on or before the maturity; on a live account, `from` is on or before the
-    /// open day.
+    /// business date.
     pub fn calculate_payment_from<A: ChangeableAccount>(
         &self,
         acc: &mut A,
@@ -1160,7 +1165,7 @@ impl AccountTypeRuntime {
     }
 
     /// Set the amount of every calculated (not fixed or adjusted-last) instalment, e.g. a known
-    /// payment. On a live account or a projection, only the instalments after the open day.
+    /// payment. On a live account or a projection, only the instalments after the business date.
     ///
     /// # Errors
     ///
@@ -1180,7 +1185,7 @@ impl AccountTypeRuntime {
     /// # Errors
     ///
     /// The account belongs to another product or runtime, or must be reopened; `date` has no
-    /// instalment slot; on a live account, `date` is on or before the open day.
+    /// instalment slot; on a live account, `date` is on or before the business date.
     pub fn fix_instalment<A: ChangeableAccount>(
         &self,
         acc: &mut A,
@@ -1289,15 +1294,15 @@ impl AccountTypeRuntime {
         acc.cutoff(self)
     }
 
-    /// A forecast account that continues a live account from its open day: its positions are the
-    /// live positions on the open day (after the postings so far) and it holds no postings. The
+    /// A forecast account that continues a live account from its business date: its positions are the
+    /// live positions on the business date (after the postings so far) and it holds no postings. The
     /// live account is not changed.
     ///
     /// Use it like any forecast account: [`forecast`](Self::forecast) or
-    /// [`forecast_with_external`](Self::forecast_with_external) runs the open day's end-of-day
-    /// processing and each following day, and solves leave the instalments on or before the open
-    /// day alone. [`ForecastAccount::forecast_from`] is the open day. It can be forecast to
-    /// [`HORIZON_YEARS`](crate::HORIZON_YEARS) after the account's start date, not after the open day.
+    /// [`forecast_with_external`](Self::forecast_with_external) runs the business date's end-of-day
+    /// processing and each following day, and solves leave the instalments on or before the business
+    /// date alone. [`ForecastAccount::forecast_from`] is the business date. It can be forecast to
+    /// [`HORIZON_YEARS`](crate::HORIZON_YEARS) after the account's start date, not after the business date.
     ///
     /// [`apply_changes`](Self::apply_changes) refuses a projection: change a clone of the live
     /// account, and take a projection of that.

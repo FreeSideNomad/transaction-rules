@@ -58,7 +58,7 @@ fn a_projection_refuses_changes_and_stays_as_it_was() {
     let mut projection = rt.projection(&live).unwrap();
     rt.forecast(&mut projection, d(3, 1)).unwrap();
     let before = serde_json::to_string(&projection).unwrap();
-    // before, on and after the open day
+    // before, on and after the business date
     for from in [d(1, 10), d(2, 1), d(2, 10)] {
         let e = rt
             .apply_changes(&mut projection, &[rate_from(from)], &[])
@@ -110,13 +110,13 @@ fn instalment_calls_keep_a_projection_on_the_live_balance() {
     rt.calculate_payment(&mut live, false).unwrap();
     rt.advance(&mut live, Date::new(2025, 3, 20).unwrap())
         .unwrap();
-    let day = Some(live.open_day());
+    let day = Some(live.business_date());
     let next = Date::new(2025, 4, 15).unwrap();
     let mut projection = rt.projection(&live).unwrap();
     let kept = |p: &ForecastAccount| {
         assert_eq!(p.forecast_from(), day);
         let mut p = p.clone();
-        rt.forecast(&mut p, live.open_day()).unwrap();
+        rt.forecast(&mut p, live.business_date()).unwrap();
         assert_eq!(p.positions(), live.positions());
     };
     rt.fix_instalment(&mut projection, next, dec!(5000))
@@ -158,7 +158,7 @@ fn a_forecast_past_the_horizon_is_refused() {
     );
     assert_eq!(serde_json::to_string(&forecast).unwrap(), before);
 
-    // a projection has the account's horizon, not one from the open day
+    // a projection has the account's horizon, not one from the business date
     rt.advance(&mut live, far(2076, 1)).unwrap();
     rt.take_postings(&mut live).unwrap();
     let mut projection = rt.projection(&live).unwrap();

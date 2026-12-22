@@ -479,7 +479,7 @@ pub struct AccountType {
     /// Earlier product versions whose states this version loads within the current persistence format.
     #[serde(default)]
     pub compatible_versions: Vec<u32>,
-    /// How far before the open day `post_back_valued` may go, in days.
+    /// How far before the business date `post_back_valued` may go, in days.
     #[serde(default)]
     pub max_back_value_days: u32,
     /// Checked after every external posting and its triggers; a false rule rejects the posting.
@@ -694,7 +694,7 @@ pub struct Transaction {
     /// The day on which the posting was booked. The engine sets it and never changes it.
     ///
     /// A posting made while its value date is processed, on a live account or in a forecast, has
-    /// that date. On a live account the later open day is the action date of a back-valued posting,
+    /// that date. On a live account the later business date is the action date of a back-valued posting,
     /// of what it triggers, and of every adjustment and reversal. So it is never before the value
     /// date, and never goes back from one `sequence` to the next.
     pub action_date: Date,

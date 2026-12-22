@@ -1,5 +1,5 @@
 //! Live accounts for products with an instalment: slots are stored with the account, posted by
-//! day-end processing as they fall due, frozen once on or before the open day, and re-solved
+//! day-end processing as they fall due, frozen once on or before the business date, and re-solved
 //! from the live positions for the days after it.
 mod common;
 use common::mortgage;
@@ -163,7 +163,7 @@ fn open_live_accepts_an_instalment_product_and_stores_its_slots() {
 }
 
 #[test]
-fn solving_on_the_open_day_matches_the_forecast_solve() {
+fn solving_on_the_business_date_matches_the_forecast_solve() {
     for (rt, params) in [
         (mortgage_rt(), mortgage_params()),
         (personal_loan_rt(), loan_params()),
@@ -182,7 +182,7 @@ fn solving_on_the_open_day_matches_the_forecast_solve() {
                 .iter()
                 .all(|t| t.value_date == live.start_date())
         );
-        assert_eq!(live.open_day(), live.start_date());
+        assert_eq!(live.business_date(), live.start_date());
     }
 }
 
@@ -225,7 +225,7 @@ fn advance_posts_end_of_day_instalments_at_day_end() {
             .iter()
             .all(|(_, n, _)| *n != "repay")
     );
-    // On the open day, an end-of-day instalment not yet posted is history all the same.
+    // On the business date, an end-of-day instalment not yet posted is history all the same.
     assert!(matches!(
         rt.fix_instalment(&mut live, d(2027, 2, 15), dec!(1)),
         Err(Error::InvalidParams(_))
@@ -263,7 +263,7 @@ fn past_instalments_are_frozen_and_future_ones_can_change() {
         rt.fix_instalment(&mut live, past, dec!(100))
             .unwrap_err()
             .message()
-            .contains("on or before the open day 2025-03-20")
+            .contains("on or before the business date 2025-03-20")
     );
 
     // Future slots can be fixed, unfixed and re-solved; past slots keep their amounts.
@@ -310,9 +310,9 @@ fn solving_starts_from_the_live_positions() {
     let solved = rt.calculate_payment(&mut live, true).unwrap();
     assert!(solved.payment < first);
     assert_eq!(solved.balance, dec!(0));
-    // Solving leaves the live positions and open day alone.
+    // Solving leaves the live positions and business date alone.
     assert_eq!(live.positions(), positions.as_slice());
-    assert_eq!(live.open_day(), d(2025, 3, 20));
+    assert_eq!(live.business_date(), d(2025, 3, 20));
 
     // The forecast from today's positions repays exactly on the maturity.
     let end = common::project(&rt, &live, mortgage::END).unwrap();
@@ -669,7 +669,7 @@ fn a_backdated_holiday_over_a_paid_instalment_keeps_it_as_history() {
     let first = rt.calculate_payment(&mut live, false).unwrap().payment;
     rt.advance(&mut live, d(2025, 3, 1)).unwrap();
     rt.take_postings(&mut live).unwrap();
-    // The open day is an instalment date: its start-of-day instalment has posted.
+    // The business date is an instalment date: its start-of-day instalment has posted.
     rt.advance(&mut live, d(2025, 3, 15)).unwrap();
     let history = rt.take_postings(&mut live).unwrap();
     assert!(names(&rt, &history).contains(&(d(2025, 3, 15), "redemption", first)));
@@ -703,7 +703,7 @@ fn a_backdated_holiday_over_a_paid_instalment_keeps_it_as_history() {
             .all(|(_, n, _)| *n != "redemption")
     );
 
-    // The paid slot on the open day survives save/load and reopen_live; the future ones match.
+    // The paid slot on the business date survives save/load and reopen_live; the future ones match.
     let state = rt.save_state(&live).unwrap();
     assert!(state.instalments.contains(&(d(2025, 3, 15), first, false)));
     let loaded = rt.load_state(state).unwrap();
@@ -786,14 +786,14 @@ fn stored_instalments_are_checked_on_load() {
 }
 
 #[test]
-fn open_day_boundaries_for_projections_and_known_payments() {
+fn business_date_boundaries_for_projections_and_known_payments() {
     let rt = mortgage_rt();
     let mut live = rt.open_live(mortgage_params()).unwrap();
     let solved = rt.calculate_payment(&mut live, true).unwrap();
     rt.advance(&mut live, d(2025, 3, 15)).unwrap();
     rt.take_postings(&mut live).unwrap();
 
-    // A projection to the open day itself is today's positions; one before it is refused.
+    // A projection to the business date itself is today's positions; one before it is refused.
     let today = common::project(&rt, &live, d(2025, 3, 15)).unwrap();
     assert_eq!(today.positions(), live.positions());
     assert!(today.transactions().is_empty());
@@ -802,7 +802,7 @@ fn open_day_boundaries_for_projections_and_known_payments() {
         Err(Error::InvalidParams(_))
     ));
 
-    // A known payment leaves the open day's slot, fixed slots and the adjusted last slot alone.
+    // A known payment leaves the business date's slot, fixed slots and the adjusted last slot alone.
     rt.fix_instalment(&mut live, d(2025, 5, 15), dec!(9_000))
         .unwrap();
     rt.apply_calculated_instalment(&mut live, dec!(2_500))
@@ -815,7 +815,7 @@ fn open_day_boundaries_for_projections_and_known_payments() {
     assert_ne!(solved.last_payment, dec!(2_500));
 }
 
-/// Solving a projection from `forecast_live` treats the open day and earlier as history, as the
+/// Solving a projection from `forecast_live` treats the business date and earlier as history, as the
 /// live calls do; a later `from` is kept.
 #[test]
 fn solving_a_projection_leaves_its_history_alone() {
@@ -837,7 +837,7 @@ fn solving_a_projection_leaves_its_history_alone() {
     assert_eq!(rt.instalments(&projected), rt.instalments(&solved_live));
     assert_eq!(&rt.instalments(&projected)[..2], &before[..2]);
 
-    // A `from` after the open day is honoured: the slots before it keep their amounts.
+    // A `from` after the business date is honoured: the slots before it keep their amounts.
     let mut later = common::project(&rt, &live, d(2025, 3, 20)).unwrap();
     let from_june = rt
         .calculate_payment_from(&mut later, d(2025, 6, 1), false)

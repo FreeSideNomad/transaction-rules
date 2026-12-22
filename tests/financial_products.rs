@@ -84,7 +84,7 @@ fn assert_runs_live(
         rt.forecast(&mut p, after).unwrap();
         p
     };
-    assert_eq!(live.open_day(), advance_to);
+    assert_eq!(live.business_date(), advance_to);
     rt.forecast(&mut f, after).unwrap();
     assert_eq!(projected.positions(), f.positions());
 

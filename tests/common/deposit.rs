@@ -188,12 +188,12 @@ pub fn opened(rt: &AccountTypeRuntime, start: Date) -> LiveAccount {
     .unwrap()
 }
 
-/// The worked examples' starting point: opened in December, open day 1 January 2027, `balance`
+/// The worked examples' starting point: opened in December, business date 1 January 2027, `balance`
 /// and nothing else.
 pub fn january(rt: &AccountTypeRuntime, balance: Decimal) -> LiveAccount {
     let acc = opened(rt, d(2026, 12, 1));
     let mut s = rt.save_state(&acc).unwrap();
-    s.open_day = d(2027, 1, 1);
+    s.business_date = d(2027, 1, 1);
     s.positions = vec![Decimal::ZERO; s.positions.len()];
     s.positions[0] = balance;
     s.snapshots = vec![(d(2027, 1, 1), s.positions.clone())];

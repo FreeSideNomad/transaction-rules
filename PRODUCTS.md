@@ -32,7 +32,7 @@ notes for production ledgers and loan origination systems.
 
 The *Mode* column names the account type each example uses. Since `0.3.2` the instalment products
 (5–12) also run as a `LiveAccount`: `open_live` stores the instalment slots, `advance` posts them
-as they fall due, `calculate_payment` solves the slots after the open day from the live
+as they fall due, `calculate_payment` solves the slots after the business date from the live
 positions, and `projection` continues a copy from today. The catalog tests run each of them both
 ways and check that the live account matches the forecast.
 

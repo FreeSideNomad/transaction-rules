@@ -31,7 +31,7 @@ exclude_re = [
     'replace AccountCore::offset -> usize with 1',
     # Not equivalent, but unreached by tests: forecast_through_eod's guard for a live projection
     # matters only when a re-solve after apply_changes needs the closing balance at a payment
-    # cutoff on or before the open day with the maturity unchanged (a shifted cutoff moved back
+    # cutoff on or before the business date with the maturity unchanged (a shifted cutoff moved back
     # by a calendar or rule change). Building that case needs a contrived calendar setup.
     'replace < with (==|<=) in forecast_through_eod',
 ]

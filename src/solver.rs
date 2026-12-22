@@ -58,7 +58,7 @@ pub fn calculate_payment_from(
     from: Date,
     adjust_last_payment: bool,
 ) -> Result<Solved, Error> {
-    // On a projection of a live account, the open day and earlier are history.
+    // On a projection of a live account, the business date and earlier are history.
     let from = match acc.forecast_from() {
         Some(open) if from <= open => open
             .tomorrow()

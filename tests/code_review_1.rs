@@ -291,7 +291,7 @@ fn r9_4_and_r3_10a_hardening_serde_fee_snapshots_history_and_cancelled_schedules
         Err(Error::Arithmetic(_))
     ));
 
-    // load_state snapshot validation and open_day < start_date => AccountMismatch.
+    // load_state snapshot validation and business_date < start_date => AccountMismatch.
     let fee_rt = AccountTypeRuntime::new(fee_test_product(false)).unwrap();
     let start = d(2027, 1, 1);
     let mut live = fee_rt.open_live(OpenParams::new(start)).unwrap();
@@ -300,7 +300,7 @@ fn r9_4_and_r3_10a_hardening_serde_fee_snapshots_history_and_cancelled_schedules
     let base_state = fee_rt.save_state(&live).unwrap();
 
     let mut bad_open = base_state.clone();
-    bad_open.open_day = d(2026, 12, 31);
+    bad_open.business_date = d(2026, 12, 31);
     assert!(matches!(
         fee_rt.load_state(bad_open),
         Err(Error::AccountMismatch(_))
@@ -502,7 +502,7 @@ fn r6_5a_back_valued_validation_uses_value_date_positions() {
     )
     .unwrap();
     stored2.extend(rt.take_postings(&mut acc2).unwrap());
-    // Now open_day (day3) balance is 100, but day2 balance was 0 -> withdrawal on day2 rejects!
+    // Now business_date (day3) balance is 100, but day2 balance was 0 -> withdrawal on day2 rejects!
     let h_day2: Vec<_> = stored2
         .iter()
         .filter(|t| t.value_date >= day2)

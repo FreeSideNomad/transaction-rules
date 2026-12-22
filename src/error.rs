@@ -8,8 +8,8 @@ use std::fmt;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum PendingStaleReason {
-    /// The pending day-end is for another day than the account's open day.
-    DayMismatch(Date),
+    /// The pending day-end is for another day than the account's business date.
+    BusinessDateMismatch(Date),
     /// The account's rules, dated dates or properties changed after the pending day-end was
     /// computed.
     TermsChanged,
@@ -43,8 +43,8 @@ pub enum Error {
     /// A [`Pending`](crate::Pending) day-end is stale and cannot be rolled; recompute it with
     /// [`AccountTypeRuntime::pending`](crate::AccountTypeRuntime::pending).
     StalePending {
-        /// The account's open day that failed to roll.
-        day: Date,
+        /// The account's business date that failed to roll.
+        business_date: Date,
         /// Why the pending day-end was refused.
         reason: PendingStaleReason,
     },
@@ -56,7 +56,7 @@ pub enum Error {
         /// The requested value date.
         value_date: Date,
         /// The earliest value date allowed (the later of `start_date` and
-        /// `open_day - max_back_value_days`).
+        /// `business_date - max_back_value_days`).
         earliest: Date,
     },
     /// Instalment payment solving failed.
@@ -102,35 +102,38 @@ impl fmt::Display for Error {
             | Self::AccountMismatch(msg)
             | Self::UnsolvablePayment(msg)
             | Self::Arithmetic(msg) => f.write_str(msg),
-            Self::StalePending { day, reason } => match reason {
-                PendingStaleReason::DayMismatch(pending_day) => {
+            Self::StalePending {
+                business_date,
+                reason,
+            } => match reason {
+                PendingStaleReason::BusinessDateMismatch(pending_day) => {
                     write!(
                         f,
-                        "the pending day-end is for {pending_day}, the open day is {day}"
+                        "the pending day-end is for {pending_day}, the business date is {business_date}"
                     )
                 }
                 PendingStaleReason::TermsChanged => {
                     write!(
                         f,
-                        "the pending day-end for {day} was computed under other account rules"
+                        "the pending day-end for {business_date} was computed under other account rules"
                     )
                 }
                 PendingStaleReason::ProductChanged => {
                     write!(
                         f,
-                        "the pending day-end for {day} was computed under another product version"
+                        "the pending day-end for {business_date} was computed under another product version"
                     )
                 }
                 PendingStaleReason::AccountChanged => {
                     write!(
                         f,
-                        "the pending day-end for {day} is stale: the account changed after it was computed"
+                        "the pending day-end for {business_date} is stale: the account changed after it was computed"
                     )
                 }
                 PendingStaleReason::ShapeMismatch => {
                     write!(
                         f,
-                        "the pending day-end for {day} doesn't match the account's product"
+                        "the pending day-end for {business_date} doesn't match the account's product"
                     )
                 }
             },

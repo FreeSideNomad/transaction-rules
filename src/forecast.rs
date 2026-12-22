@@ -165,7 +165,7 @@ pub fn forecast_with_external(
     let (mut d, resumed) = acc.first_day();
     if resumed && to < d {
         return Err(Error::InvalidParams(format!(
-            "cannot forecast to {to}: the open day is already {d}"
+            "cannot forecast to {to}: the business date is already {d}"
         )));
     }
     let start = acc.core.start_date;
@@ -177,14 +177,14 @@ pub fn forecast_with_external(
     }
     if let Some(early) = external.range(..d).next().map(|(d, _)| *d) {
         return Err(Error::InvalidParams(if resumed {
-            format!("external transaction value date {early} is before the open day {d}")
+            format!("external transaction value date {early} is before the business date {d}")
         } else {
             format!("external transaction value date {early} is before the start date {d}")
         }));
     }
     acc.reset();
     if !resumed {
-        // a live account's open day has had its start of day
+        // a live account's business date has had its start of day
         run_scheduled(p, b, acc, d, Timing::StartOfDay)?;
     }
     run_external(p, b, acc, d, external)?;
@@ -219,7 +219,7 @@ pub fn forecast_through_eod(
 ) -> Result<(), Error> {
     forecast(p, b, acc, to)?;
     if to < acc.first_day().0 {
-        return Ok(()); // a live account's positions on its open day, before `to`
+        return Ok(()); // a live account's positions on its business date, before `to`
     }
     run_scheduled(p, b, acc, to, Timing::EndOfDay)
 }

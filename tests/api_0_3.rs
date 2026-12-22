@@ -118,9 +118,11 @@ fn non_exhaustive_return_types_and_config_defaults() {
     assert!(solved.is_none());
 
     let Pending {
-        day, terms_hash, ..
+        business_date,
+        terms_hash,
+        ..
     } = rt.pending(&acc).unwrap();
-    assert_eq!(day, d(2027, 1, 1));
+    assert_eq!(business_date, d(2027, 1, 1));
     assert_ne!(terms_hash, 0);
 
     let Resolved {
@@ -382,35 +384,35 @@ fn error_enum_traits_and_variants() {
         (Error::AccountMismatch("mismatch".into()), "mismatch"),
         (
             Error::StalePending {
-                day,
-                reason: PendingStaleReason::DayMismatch(day),
+                business_date: day,
+                reason: PendingStaleReason::BusinessDateMismatch(day),
             },
-            "the pending day-end is for 2027-01-01, the open day is 2027-01-01",
+            "the pending day-end is for 2027-01-01, the business date is 2027-01-01",
         ),
         (
             Error::StalePending {
-                day,
+                business_date: day,
                 reason: PendingStaleReason::TermsChanged,
             },
             "the pending day-end for 2027-01-01 was computed under other account rules",
         ),
         (
             Error::StalePending {
-                day,
+                business_date: day,
                 reason: PendingStaleReason::ProductChanged,
             },
             "the pending day-end for 2027-01-01 was computed under another product version",
         ),
         (
             Error::StalePending {
-                day,
+                business_date: day,
                 reason: PendingStaleReason::AccountChanged,
             },
             "the pending day-end for 2027-01-01 is stale: the account changed after it was computed",
         ),
         (
             Error::StalePending {
-                day,
+                business_date: day,
                 reason: PendingStaleReason::ShapeMismatch,
             },
             "the pending day-end for 2027-01-01 doesn't match the account's product",

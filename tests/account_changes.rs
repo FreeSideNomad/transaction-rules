@@ -233,7 +233,7 @@ fn a_capped_standing_order_never_overdraws() {
 }
 
 #[test]
-fn a_change_on_the_open_day_applies_from_now_on() {
+fn a_change_on_the_business_date_applies_from_now_on() {
     // example 5, R5.3
     let rt = AccountTypeRuntime::new(fee_test_product(false)).unwrap();
     let (mut acc, _) = setup(&rt, d(2027, 3, 10));
@@ -596,7 +596,7 @@ fn a_forward_change_makes_pending_stale() {
     assert_eq!(
         err,
         Error::StalePending {
-            day: d(2027, 1, 30),
+            business_date: d(2027, 1, 30),
             reason: PendingStaleReason::TermsChanged,
         }
     );
@@ -760,7 +760,7 @@ fn restored_dated_dates_rebuild_segments_without_changing_supplied_schedules() {
         assert_eq!(
             err,
             Error::StalePending {
-                day: start,
+                business_date: start,
                 reason: PendingStaleReason::TermsChanged,
             }
         );
@@ -842,7 +842,7 @@ fn terms_hash_normalises_decimals_and_ignores_recorded_on() {
     assert_eq!(
         err,
         Error::StalePending {
-            day: start,
+            business_date: start,
             reason: PendingStaleReason::TermsChanged,
         }
     );
@@ -920,7 +920,7 @@ fn pending_is_refused_after_every_change_kind_and_kept_after_failed_batch() {
         assert_eq!(
             err,
             Error::StalePending {
-                day: start,
+                business_date: start,
                 reason: PendingStaleReason::TermsChanged,
             }
         );
@@ -931,8 +931,8 @@ fn pending_is_refused_after_every_change_kind_and_kept_after_failed_batch() {
 }
 
 #[test]
-fn a_change_on_the_open_day_does_not_recompute_earlier_postings() {
-    // R5.3: A == open_day ignores history and keeps postings already made today
+fn a_change_on_the_business_date_does_not_recompute_earlier_postings() {
+    // R5.3: A == business_date ignores history and keeps postings already made today
     let rt = AccountTypeRuntime::new(fee_test_product(false)).unwrap();
     let (mut acc, _) = setup(&rt, d(2027, 3, 10));
     let sched = ScheduleType::new(
@@ -974,7 +974,7 @@ fn a_change_on_the_open_day_does_not_recompute_earlier_postings() {
     rt.take_postings(&mut acc).unwrap();
     assert_eq!(rt.position(&acc, "balance").unwrap(), dec!(740));
 
-    // Close effective on the open day itself with empty history: balance stays 740.
+    // Close effective on the business date itself with empty history: balance stays 740.
     rt.apply_changes(
         &mut acc,
         &[AccountChange::Close {
@@ -1073,7 +1073,7 @@ fn pending_is_refused_when_dated_dates_or_account_schedules_change() {
     assert_eq!(
         rt.roll(&mut acc, &pending).unwrap_err(),
         Error::StalePending {
-            day: start,
+            business_date: start,
             reason: PendingStaleReason::TermsChanged,
         }
     );
@@ -1093,7 +1093,7 @@ fn pending_is_refused_when_dated_dates_or_account_schedules_change() {
     assert_eq!(
         rt.roll(&mut acc, &pending).unwrap_err(),
         Error::StalePending {
-            day: start,
+            business_date: start,
             reason: PendingStaleReason::TermsChanged,
         }
     );
@@ -1116,7 +1116,7 @@ fn pending_is_refused_when_dated_dates_or_account_schedules_change() {
     assert_eq!(
         rt.roll(&mut loaded, &pending).unwrap_err(),
         Error::StalePending {
-            day: start,
+            business_date: start,
             reason: PendingStaleReason::TermsChanged,
         }
     );
@@ -1132,7 +1132,7 @@ fn pending_is_refused_when_dated_dates_or_account_schedules_change() {
     assert_eq!(
         rt.roll(&mut loaded, &pending).unwrap_err(),
         Error::StalePending {
-            day: start,
+            business_date: start,
             reason: PendingStaleReason::TermsChanged,
         }
     );

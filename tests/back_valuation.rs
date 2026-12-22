@@ -44,7 +44,7 @@ fn the_window_is_checked() {
     assert!(matches!(on_open, Error::InvalidParams(_)));
     assert_eq!(
         on_open.message(),
-        "value date 2027-01-20 is not before the open day 2027-01-20: use post"
+        "value date 2027-01-20 is not before the business date 2027-01-20: use post"
     );
     let too_old = err(&mut acc, d(2027, 1, 9));
     assert_eq!(

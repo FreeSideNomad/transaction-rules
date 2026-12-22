@@ -76,7 +76,7 @@ struct Host<'a> {
     stored: Vec<Transaction>,
     /// Everything issued so far, stored or not taken yet.
     issued: Vec<Transaction>,
-    /// The open day after the last step.
+    /// The business date after the last step.
     open: Date,
 }
 
@@ -85,7 +85,7 @@ impl<'a> Host<'a> {
         let acc = rt.open_live(params).unwrap();
         let mut host = Self {
             rt,
-            open: acc.open_day(),
+            open: acc.business_date(),
             acc,
             stored: Vec::new(),
             issued: Vec::new(),
@@ -109,12 +109,12 @@ impl<'a> Host<'a> {
         }
         assert!(all.is_sorted_by_key(|t| t.action_date));
         for t in new {
-            assert!((self.open..=self.acc.open_day()).contains(&t.action_date));
-            if self.open < self.acc.open_day() {
+            assert!((self.open..=self.acc.business_date()).contains(&t.action_date));
+            if self.open < self.acc.business_date() {
                 assert_eq!(t.value_date, t.action_date);
             }
         }
-        self.open = self.acc.open_day();
+        self.open = self.acc.business_date();
 
         let p = self.rt.product();
         for (position, now) in p.positions.iter().zip(self.acc.positions()) {
@@ -147,10 +147,10 @@ impl<'a> Host<'a> {
         self.check();
     }
 
-    /// Post on the open day or before it. Returns the posting's sequence, if it is not rejected.
+    /// Post on the business date or before it. Returns the posting's sequence, if it is not rejected.
     fn post(&mut self, name: &str, amount: Decimal, on: Date) -> Option<u64> {
         let tx = ext(name, amount, on);
-        let outcome = if on < self.acc.open_day() {
+        let outcome = if on < self.acc.business_date() {
             self.take();
             let history = since(&self.stored, on);
             self.rt.post_back_valued(&mut self.acc, &tx, &history)
@@ -226,7 +226,7 @@ impl<'a> Host<'a> {
 // ---- worked by hand ------------------------------------------------------------------------
 
 /// 1,000.00 cash on 1 January, a cheque of 500.00 on 2 January (fee 5.00, tax 0.50, so 494.50),
-/// open day 4 January, everything taken. The cheque's sequence is 2, after the cash and 1 accrual.
+/// business date 4 January, everything taken. The cheque's sequence is 2, after the cash and 1 accrual.
 fn with_cheque(rt: &AccountTypeRuntime) -> Host<'_> {
     let mut host = Host::new(rt, OpenParams::new(d(2027, 1, 1)));
     host.post("cash", dec!(1000), d(2027, 1, 1));
@@ -275,7 +275,7 @@ fn a_returned_cheque_is_reversed_with_all_it_triggered() {
 }
 
 #[test]
-fn a_posting_of_the_open_day_can_be_reversed_before_and_after_it_is_taken() {
+fn a_posting_of_the_business_date_can_be_reversed_before_and_after_it_is_taken() {
     let rt = AccountTypeRuntime::new(savings()).unwrap();
     for taken in [false, true] {
         let mut host = with_cheque(&rt);
@@ -386,7 +386,7 @@ fn a_bounced_payment_keeps_its_value_date_and_gets_a_new_action_date() {
 }
 
 #[test]
-fn a_back_valued_posting_and_what_follows_from_it_are_booked_on_the_open_day() {
+fn a_back_valued_posting_and_what_follows_from_it_are_booked_on_the_business_date() {
     let rt = AccountTypeRuntime::new(savings()).unwrap();
     let mut host = with_cheque(&rt);
     for t in &host.stored {
@@ -464,7 +464,7 @@ fn a_history_with_impossible_action_dates_is_refused() {
     host.take();
     let from = d(2027, 1, 2);
     let last = host.stored.len() - 1;
-    // before the value date; after the open day; before that of the posting before it
+    // before the value date; after the business date; before that of the posting before it
     for (n, action) in [
         (2, d(2027, 1, 1)),
         (last, d(2027, 1, 5)),
@@ -635,7 +635,7 @@ fn a_changed_reversal_is_refused() {
 
 #[derive(Debug, Clone)]
 enum Step {
-    /// Post `kind` `back` days before the open day; a mistake is reversed later.
+    /// Post `kind` `back` days before the business date; a mistake is reversed later.
     Post {
         kind: usize,
         back: i64,
@@ -815,7 +815,7 @@ proptest! {
         let mut mistakes: Vec<(u64, Date)> = Vec::new();
         let mut attached = false;
         for step in steps {
-            let open = a.acc.open_day();
+            let open = a.acc.business_date();
             if instalments && matches!(step, Step::Rate(..) | Step::Rules) {
                 for (sequence, _) in mistakes.drain(..) {
                     a.reverse(sequence).unwrap();
@@ -881,7 +881,7 @@ proptest! {
         }
         assert_same(&mut a, &mut b);
         for host in [&mut a, &mut b] {
-            let to = days(host.acc.open_day(), 35);
+            let to = days(host.acc.business_date(), 35);
             host.advance(to);
             host.post("withdrawal", dec!(12.34), days(to, -34)).unwrap();
         }
@@ -901,7 +901,7 @@ proptest! {
         let start = d(2027, 1, 20);
         let mut host = Host::new(&rt, OpenParams::new(start));
         for step in steps {
-            let open = host.acc.open_day();
+            let open = host.acc.business_date();
             match step {
                 Step::Post { kind, back, cents, .. } => {
                     let on = days(open, -(back % 11)).max(start);

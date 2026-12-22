@@ -1,7 +1,7 @@
 //! Functional scenarios: a live loan run from disbursement to payoff, with its future instalments
 //! re-calculated after a prepayment, a forward rate change, a back-dated rate change and a payment
 //! holiday. Throughout, every posted instalment is the amount its slot held when it fell due, no
-//! instalment on or before the open day ever changes, each re-solve repays the loan exactly by
+//! instalment on or before the business date ever changes, each re-solve repays the loan exactly by
 //! maturity from that day's positions, and the stored postings reconcile with the positions.
 use rust_decimal::Decimal;
 use rust_decimal_macros::dec;
@@ -118,20 +118,20 @@ impl Ledger {
             .collect()
     }
 
-    /// Record the slots, and check that none on or before an earlier open day has changed.
+    /// Record the slots, and check that none on or before an earlier business date has changed.
     fn observe(&mut self, rt: &AccountTypeRuntime, acc: &LiveAccount) {
         let now = rt.instalments(acc);
         let by_date: BTreeMap<Date, Decimal> = now.iter().copied().collect();
-        for (open_day, earlier) in &self.seen {
-            for (date, amount) in earlier.iter().filter(|(date, _)| date <= open_day) {
+        for (business_date, earlier) in &self.seen {
+            for (date, amount) in earlier.iter().filter(|(date, _)| date <= business_date) {
                 assert_eq!(
                     by_date.get(date),
                     Some(amount),
-                    "instalment on {date}, history since {open_day}, changed"
+                    "instalment on {date}, history since {business_date}, changed"
                 );
             }
         }
-        self.seen.push((acc.open_day(), now));
+        self.seen.push((acc.business_date(), now));
     }
 
     fn amounts(&self, rt: &AccountTypeRuntime, name: &str) -> BTreeMap<Date, Decimal> {
@@ -352,7 +352,7 @@ fn an_untouched_live_loan_follows_its_forecast() {
         rt.calculate_payment(&mut live, true).unwrap(),
         rt.calculate_payment(&mut f, true).unwrap()
     );
-    let mut day = live.open_day();
+    let mut day = live.business_date();
     let (my, mm, mday) = MATURITY;
     let end = d(my, mm, mday).tomorrow().unwrap();
     while day < end {

@@ -34,7 +34,7 @@ pub struct Instalment {
     pub(crate) is_fixed: bool,
 }
 
-/// Where a forecast of a live account starts: the live open day and its positions. The forecast
+/// Where a forecast of a live account starts: the live business date and its positions. The forecast
 /// runs that day's end-of-day processing first; its start of day has already run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Resume {
@@ -232,8 +232,8 @@ pub struct ForecastAccount {
 pub struct LiveAccount {
     #[serde(flatten)]
     pub(crate) core: AccountCore,
-    /// The open day of this live account.
-    pub(crate) open_day: Date,
+    /// The business date of this live account.
+    pub(crate) business_date: Date,
     /// The sequence the next returned posting takes.
     pub(crate) next_sequence: u64,
     /// Positions before start-of-day processing, by day, oldest first.
@@ -937,7 +937,7 @@ impl ForecastAccount {
         let Some(open_off) = self.core.checked_offset(open) else {
             return;
         };
-        // `derive` sizes the slots to the horizon, which is past the open day
+        // `derive` sizes the slots to the horizon, which is past the business date
         let keep = open_off.saturating_add(1);
         for (off, slot) in self.instalments.iter_mut().enumerate().take(keep) {
             *slot = stored.get(off).copied().flatten();
@@ -997,7 +997,7 @@ impl ForecastAccount {
     }
 
     /// For a projection of a live account ([`projection`](crate::AccountTypeRuntime::projection)):
-    /// the live open day its forecasts start from, with the positions the live account had then.
+    /// the live business date its forecasts start from, with the positions the live account had then.
     /// `None` for an account opened with [`open`](crate::AccountTypeRuntime::open).
     pub fn forecast_from(&self) -> Option<Date> {
         self.resume.as_ref().map(|r| r.day)
@@ -1019,9 +1019,12 @@ impl LiveAccount {
         self.core.insert_extension(value);
     }
 
-    /// The open day of this live account.
-    pub const fn open_day(&self) -> Date {
-        self.open_day
+    /// The day this live account is on, which each new posting gets as its
+    /// [`action_date`](crate::Transaction::action_date). Each day-end
+    /// ([`advance`](crate::AccountTypeRuntime::advance), [`roll`](crate::AccountTypeRuntime::roll))
+    /// moves it forward by one day, weekends and holidays included; nothing else moves it.
+    pub const fn business_date(&self) -> Date {
+        self.business_date
     }
 
     /// Lightweight clone for `pending`: shares rules and plan, skips snapshots and untaken
@@ -1029,7 +1032,7 @@ impl LiveAccount {
     pub(crate) fn clone_for_pending(&self) -> Self {
         Self {
             core: self.core.clone_for_pending(),
-            open_day: self.open_day,
+            business_date: self.business_date,
             next_sequence: self.next_sequence,
             snapshots: Vec::new(),
             instalments: self.instalments.clone(),
@@ -1065,7 +1068,7 @@ impl LiveAccount {
                 calendar_hash: s.calendar_hash,
                 transactions: Vec::new(),
                 frame: Cell::new(Frame {
-                    value_date: s.open_day,
+                    value_date: s.business_date,
                     transaction_amount: None,
                 }),
                 transactions_read: Cell::new(false),
@@ -1073,7 +1076,7 @@ impl LiveAccount {
                 plan,
                 schedule_calendars: None,
             },
-            open_day: s.open_day,
+            business_date: s.business_date,
             next_sequence: s.next_sequence,
             snapshots: s.snapshots,
             instalments,
@@ -1086,16 +1089,21 @@ impl LiveAccount {
     pub(crate) fn reopen_live(rt: &AccountTypeRuntime, mut acc: Self) -> Result<Self, Error> {
         let p = rt.product();
         acc.core.check_reopen_shape(p, rt.shape_hash)?;
-        if acc.open_day < acc.core.start_date {
+        if acc.business_date < acc.core.start_date {
             return Err(Error::AccountMismatch(format!(
-                "account's open day {} is before its start date {}",
-                acc.open_day, acc.core.start_date
+                "account's business date {} is before its start date {}",
+                acc.business_date, acc.core.start_date
             )));
         }
-        crate::state::check_snapshots(&acc.snapshots, p.positions.len(), acc.open_day, "account")?;
+        crate::state::check_snapshots(
+            &acc.snapshots,
+            p.positions.len(),
+            acc.business_date,
+            "account",
+        )?;
         rt.restore_plan(&mut acc.core)?;
         acc.check_instalments(p)?;
-        acc.core.set_frame(acc.open_day, None);
+        acc.core.set_frame(acc.business_date, None);
         acc.terms_hash = acc.live_terms_hash();
         Ok(acc)
     }
@@ -1107,7 +1115,7 @@ impl LiveAccount {
     }
 
     /// A forecast account for this live account: its terms, its instalment slots (re-derived
-    /// after the open day, kept as stored on or before it) and a forecast start at the open day's
+    /// after the business date, kept as stored on or before it) and a forecast start at the business date's
     /// positions.
     pub(crate) fn forecast_view(&self, p: &AccountType) -> Result<ForecastAccount, Error> {
         let mut core = self.core.clone();
@@ -1118,7 +1126,7 @@ impl LiveAccount {
             instalments: self.instalments.clone(),
             adjusted_last: self.adjusted_last,
             resume: Some(Resume {
-                day: self.open_day,
+                day: self.business_date,
                 positions: self.core.positions.clone(),
             }),
             opened: false,
@@ -1126,7 +1134,7 @@ impl LiveAccount {
             solve_window: None,
         };
         view.derive(p)?;
-        view.keep_past_instalments(&self.instalments, self.open_day);
+        view.keep_past_instalments(&self.instalments, self.business_date);
         Ok(view)
     }
 
@@ -1137,7 +1145,7 @@ impl LiveAccount {
         self.terms_hash = self.live_terms_hash();
     }
 
-    /// Stored slots after the open day must be the product's instalment dates (R: a stored state
+    /// Stored slots after the business date must be the product's instalment dates (R: a stored state
     /// or account matches its terms); slots on or before it are history and kept as stored.
     pub(crate) fn check_instalments(&mut self, p: &AccountType) -> Result<(), Error> {
         if p.instalment.is_none() {
@@ -1150,8 +1158,8 @@ impl LiveAccount {
             self.instalments = Vec::new();
             return Ok(());
         }
-        // The view keeps the stored slots up to the open day and derives the later ones, so the
-        // two agree exactly when the stored dates after the open day are the product's.
+        // The view keeps the stored slots up to the business date and derives the later ones, so the
+        // two agree exactly when the stored dates after the business date are the product's.
         let view = self.forecast_view(p)?;
         let dates = |v: &[Option<Instalment>]| -> Vec<usize> {
             v.iter()
@@ -1162,8 +1170,8 @@ impl LiveAccount {
         };
         if dates(&self.instalments) != dates(&view.instalments) {
             return Err(Error::AccountMismatch(format!(
-                "account's instalment dates after its open day {} differ from product '{}' and the account's terms",
-                self.open_day, p.name
+                "account's instalment dates after its business date {} differ from product '{}' and the account's terms",
+                self.business_date, p.name
             )));
         }
         if self
@@ -1178,10 +1186,10 @@ impl LiveAccount {
         Ok(())
     }
 
-    /// Refuse a change to an instalment on or before the open day.
-    /// Set every calculated instalment after the open day to `amount`, except the adjusted last.
+    /// Refuse a change to an instalment on or before the business date.
+    /// Set every calculated instalment after the business date to `amount`, except the adjusted last.
     pub(crate) fn apply_calculated_after_open(&mut self, amount: Decimal) {
-        let from = self.core.offset(self.open_day).saturating_add(1);
+        let from = self.core.offset(self.business_date).saturating_add(1);
         set_calculated(
             &mut self.instalments,
             from,
@@ -1191,7 +1199,7 @@ impl LiveAccount {
         );
     }
 
-    /// Fix the instalment on `date`, after the open day, at `amount`.
+    /// Fix the instalment on `date`, after the business date, at `amount`.
     pub(crate) fn fix_future(&mut self, date: Date, amount: Decimal) -> Result<(), Error> {
         self.check_future(date)?;
         let off = self.core.checked_offset(date);
@@ -1204,7 +1212,7 @@ impl LiveAccount {
         )
     }
 
-    /// Clear the fixed mark on the instalment on `date`, after the open day.
+    /// Clear the fixed mark on the instalment on `date`, after the business date.
     pub(crate) fn unfix_future(&mut self, date: Date) -> Result<(), Error> {
         self.check_future(date)?;
         let off = self.core.checked_offset(date);
@@ -1213,10 +1221,10 @@ impl LiveAccount {
     }
 
     pub(crate) fn check_future(&self, date: Date) -> Result<(), Error> {
-        if date <= self.open_day {
+        if date <= self.business_date {
             return Err(Error::InvalidParams(format!(
-                "instalment on {date} is on or before the open day {}: past instalments cannot be changed",
-                self.open_day
+                "instalment on {date} is on or before the business date {}: past instalments cannot be changed",
+                self.business_date
             )));
         }
         Ok(())

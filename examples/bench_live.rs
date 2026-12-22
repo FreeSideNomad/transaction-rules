@@ -104,7 +104,7 @@ fn rules(k: usize) -> Vec<AccountRule> {
     all.into_iter().take(k).collect()
 }
 
-/// As `january`, with account rules attached at open: opened 1 December 2026, open day
+/// As `january`, with account rules attached at open: opened 1 December 2026, business date
 /// 1 January 2027, `balance` and nothing else.
 fn january_with(rt: &AccountTypeRuntime, rules: Vec<AccountRule>, balance: Decimal) -> LiveAccount {
     let acc = rt
@@ -115,7 +115,7 @@ fn january_with(rt: &AccountTypeRuntime, rules: Vec<AccountRule>, balance: Decim
         })
         .unwrap();
     let mut s = rt.save_state(&acc).unwrap();
-    s.open_day = d(2027, 1, 1);
+    s.business_date = d(2027, 1, 1);
     s.positions = vec![Decimal::ZERO; s.positions.len()];
     s.positions[0] = balance;
     s.snapshots = vec![(d(2027, 1, 1), s.positions.clone())];

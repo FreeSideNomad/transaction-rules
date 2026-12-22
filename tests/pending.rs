@@ -12,7 +12,7 @@ fn pending_leaves_the_account_unchanged() {
         .unwrap();
     let before = acc.clone();
     rt.pending(&acc).unwrap();
-    assert_eq!(acc.open_day(), before.open_day());
+    assert_eq!(acc.business_date(), before.business_date());
     assert_eq!(acc.positions(), before.positions());
     // the deposit is still untaken, and nothing else was added
     let ts = rt.take_postings(&mut acc).unwrap();
@@ -21,13 +21,13 @@ fn pending_leaves_the_account_unchanged() {
 }
 
 #[test]
-fn pending_holds_the_open_days_day_end_without_untaken_postings() {
+fn pending_holds_the_business_dates_day_end_without_untaken_postings() {
     let rt = runtime();
     let mut acc = january(&rt, dec!(1000));
     rt.post(&mut acc, &deposit(dec!(1000), d(2027, 1, 1)))
         .unwrap(); // untaken
     let p = rt.pending(&acc).unwrap();
-    assert_eq!(p.day, d(2027, 1, 1));
+    assert_eq!(p.business_date, d(2027, 1, 1));
     assert_eq!(dates(&rt, &p.postings, "accrual"), vec![d(2027, 1, 1)]);
     assert!(amounts(&rt, &p.postings, "deposit").is_empty());
     assert_eq!(p.base_positions, acc.positions());
@@ -41,7 +41,7 @@ fn a_month_ends_pending_day_end_holds_its_capitalisation_tax_and_fee() {
     rt.advance(&mut acc, d(2027, 1, 31)).unwrap();
     rt.take_postings(&mut acc).unwrap();
     let p = rt.pending(&acc).unwrap();
-    assert_eq!(p.day, d(2027, 1, 31));
+    assert_eq!(p.business_date, d(2027, 1, 31));
     assert_eq!(dates(&rt, &p.postings, "capitalise"), vec![d(2027, 1, 31)]);
     assert_eq!(
         dates(&rt, &p.postings, "withholding_tax"),
@@ -188,7 +188,7 @@ fn roll_refuses_a_stale_pending_day_end_and_leaves_the_account_unchanged() {
     assert_eq!(
         e,
         Error::StalePending {
-            day: d(2027, 1, 1),
+            business_date: d(2027, 1, 1),
             reason: PendingStaleReason::AccountChanged,
         }
     );
@@ -211,15 +211,15 @@ fn roll_refuses_a_pending_day_end_for_another_day() {
     assert_eq!(
         e,
         Error::StalePending {
-            day: d(2027, 1, 2),
-            reason: PendingStaleReason::DayMismatch(d(2027, 1, 1)),
+            business_date: d(2027, 1, 2),
+            reason: PendingStaleReason::BusinessDateMismatch(d(2027, 1, 1)),
         }
     );
     assert_eq!(
         e.message(),
-        "the pending day-end is for 2027-01-01, the open day is 2027-01-02"
+        "the pending day-end is for 2027-01-01, the business date is 2027-01-02"
     );
-    assert_eq!(acc.open_day(), d(2027, 1, 2));
+    assert_eq!(acc.business_date(), d(2027, 1, 2));
     assert_eq!(rt.save_state(&acc).unwrap(), before);
 }
 
@@ -234,7 +234,7 @@ fn roll_refuses_a_pending_day_end_whose_sequences_dont_add_up() {
     assert_eq!(
         e,
         Error::StalePending {
-            day: d(2027, 1, 1),
+            business_date: d(2027, 1, 1),
             reason: PendingStaleReason::ShapeMismatch,
         }
     );
@@ -242,7 +242,7 @@ fn roll_refuses_a_pending_day_end_whose_sequences_dont_add_up() {
         e.message(),
         "the pending day-end for 2027-01-01 doesn't match the account's product"
     );
-    assert_eq!(acc.open_day(), d(2027, 1, 1));
+    assert_eq!(acc.business_date(), d(2027, 1, 1));
     assert_eq!(rt.save_state(&acc).unwrap(), before);
 }
 
@@ -257,7 +257,7 @@ fn roll_refuses_a_pending_day_end_with_a_changed_sequence() {
     assert_eq!(
         e,
         Error::StalePending {
-            day: d(2027, 1, 1),
+            business_date: d(2027, 1, 1),
             reason: PendingStaleReason::AccountChanged,
         }
     );
@@ -280,7 +280,7 @@ fn roll_refuses_a_pending_day_end_with_the_wrong_number_of_positions() {
     assert_eq!(
         e,
         Error::StalePending {
-            day: d(2027, 1, 1),
+            business_date: d(2027, 1, 1),
             reason: PendingStaleReason::ShapeMismatch,
         }
     );
@@ -292,7 +292,7 @@ fn roll_refuses_a_pending_day_end_with_the_wrong_number_of_positions() {
     assert_eq!(
         e,
         Error::StalePending {
-            day: d(2027, 1, 1),
+            business_date: d(2027, 1, 1),
             reason: PendingStaleReason::ShapeMismatch,
         }
     );
@@ -312,7 +312,7 @@ fn roll_refuses_a_pending_day_end_from_another_product_version() {
     assert_eq!(
         e,
         Error::StalePending {
-            day: d(2027, 1, 1),
+            business_date: d(2027, 1, 1),
             reason: PendingStaleReason::ProductChanged,
         }
     );
@@ -324,7 +324,7 @@ fn roll_refuses_a_pending_day_end_from_another_product_version() {
     assert_eq!(
         e,
         Error::StalePending {
-            day: d(2027, 1, 1),
+            business_date: d(2027, 1, 1),
             reason: PendingStaleReason::ProductChanged,
         }
     );

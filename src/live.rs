@@ -1,4 +1,4 @@
-//! Live accounts: kept open on one day (the open day), posted to one transaction at a time and
+//! Live accounts: kept on one day (the business date), posted to one transaction at a time and
 //! advanced one day-end at a time. See the guide, "Live accounts".
 use crate::account::{AccountCore, Instalment, LiveAccount};
 use crate::dates::{add_days, days_from};
@@ -87,7 +87,7 @@ pub struct Rollback {
     snapshots: Option<Vec<(Date, Vec<Decimal>)>>,
     untaken: usize,
     next_sequence: u64,
-    open_day: Date,
+    business_date: Date,
 }
 
 impl Rollback {
@@ -97,7 +97,7 @@ impl Rollback {
             snapshots: with_snapshots.then(|| acc.snapshots.clone()),
             untaken: acc.core.transactions.len(),
             next_sequence: acc.next_sequence,
-            open_day: acc.open_day,
+            business_date: acc.business_date,
         }
     }
     pub(crate) fn restore(self, acc: &mut LiveAccount) {
@@ -107,7 +107,7 @@ impl Rollback {
         }
         acc.core.transactions.truncate(self.untaken);
         acc.next_sequence = self.next_sequence;
-        acc.open_day = self.open_day;
+        acc.business_date = self.business_date;
     }
 }
 
@@ -159,9 +159,9 @@ pub fn post_one(
         None
     };
     if !internal {
-        // the open day is still the day before while the start of a day is processed
+        // the business date is still the day before while the start of a day is processed
         let action_date = if mode.history.is_some() {
-            acc.open_day
+            acc.business_date
         } else {
             d
         };
@@ -308,7 +308,7 @@ pub fn start_day(c: &Ctx, acc: &mut LiveAccount, mode: &mut Mode, d: Date) -> Re
     run_scheduled(c, acc, mode, d, Timing::StartOfDay)
 }
 
-/// Keep the snapshots of the open day and the `n` days before it.
+/// Keep the snapshots of the business date and the `n` days before it.
 pub fn trim_snapshots(acc: &mut LiveAccount, open: Date, n: u32) {
     acc.snapshots
         .retain(|(d, _)| days_from(*d, open) <= i64::from(n));
@@ -376,7 +376,7 @@ pub fn open_live(
     let start = core.start_date;
     let mut acc = LiveAccount {
         core,
-        open_day: start,
+        business_date: start,
         next_sequence: 0,
         snapshots: Vec::new(),
         instalments,
@@ -389,10 +389,10 @@ pub fn open_live(
 }
 
 pub fn advance(c: &Ctx, acc: &mut LiveAccount, to: Date) -> Result<(), Error> {
-    let open = acc.open_day;
+    let open = acc.business_date;
     if to < open {
         return Err(Error::InvalidParams(format!(
-            "cannot advance to {to}: the open day is already {open}"
+            "cannot advance to {to}: the business date is already {open}"
         )));
     }
     let rollback = Rollback::take(acc, true);
@@ -412,7 +412,7 @@ fn advance_days(c: &Ctx, acc: &mut LiveAccount, open: Date, to: Date) -> Result<
         run_scheduled(c, acc, &mut mode, d, Timing::EndOfDay)?;
         d = next_day(d)?;
         start_day(c, acc, &mut mode, d)?;
-        acc.open_day = d;
+        acc.business_date = d;
         trim_snapshots(acc, d, c.p.max_back_value_days);
     }
     Ok(())
@@ -423,10 +423,10 @@ pub fn post(
     acc: &mut LiveAccount,
     tx: &ExternalTransaction,
 ) -> Result<PostOutcome, Error> {
-    let open = acc.open_day;
+    let open = acc.business_date;
     if tx.value_date != open {
         return Err(Error::InvalidParams(format!(
-            "value date {} is not the open day {open}: advance first, or use post_back_valued for an earlier date",
+            "value date {} is not the business date {open}: advance first, or use post_back_valued for an earlier date",
             tx.value_date
         )));
     }
@@ -486,7 +486,7 @@ impl History {
             if t.action_date < t.value_date.max(last_action) || t.action_date > open {
                 return Err(Error::InvalidParams(format!(
                     "history posting {} has action date {}; it cannot be before its value date {}, \
-                     before the action date of an earlier posting or after the open day {open}",
+                     before the action date of an earlier posting or after the business date {open}",
                     t.sequence, t.action_date, t.value_date
                 )));
             }
@@ -598,7 +598,11 @@ pub fn reverse(
             "was posted by the product: only an external posting can be reversed".into(),
         );
     }
-    let (open, from, n) = (acc.open_day, target.value_date, c.p.max_back_value_days);
+    let (open, from, n) = (
+        acc.business_date,
+        target.value_date,
+        c.p.max_back_value_days,
+    );
     check_replay_window(acc, from, open, n)?;
     let snapshot = replay_snapshot(acc, from)?;
     // The caller cannot leave out untaken postings of earlier days, such as an adjustment.
@@ -633,14 +637,14 @@ pub fn post_back_valued(
     tx: &ExternalTransaction,
     history: &[Transaction],
 ) -> Result<PostOutcome, Error> {
-    let open = acc.open_day;
+    let open = acc.business_date;
     let v = tx.value_date;
     if !acc.core.transactions.is_empty() {
         return Err(Error::UntakenPostings);
     }
     if v >= open {
         return Err(Error::InvalidParams(format!(
-            "value date {v} is not before the open day {open}: use post"
+            "value date {v} is not before the business date {open}: use post"
         )));
     }
     let n = c.p.max_back_value_days;
@@ -695,7 +699,7 @@ fn replay_snapshot(acc: &LiveAccount, v: Date) -> Result<Vec<Decimal>, Error> {
         .ok_or_else(|| Error::InvalidParams(format!("no snapshot for {v}")))
 }
 
-/// Recompute the changed clone when its effective date precedes the open day.
+/// Recompute the changed clone when its effective date precedes the business date.
 pub fn apply_changes_live(
     c: &Ctx,
     next: &mut LiveAccount,
@@ -799,8 +803,8 @@ pub fn rerun(
     Ok(None)
 }
 
-/// Replay each day from `from` through the open day: history's external postings, the new
-/// transaction on `from`, and the scheduled day-ends before the open day. Returns the new
+/// Replay each day from `from` through the business date: history's external postings, the new
+/// transaction on `from`, and the scheduled day-ends before the business date. Returns the new
 /// transaction's rejection, if it is rejected.
 fn replay_days(
     c: &Ctx,
@@ -903,7 +907,7 @@ fn adjustments(
             add((t.value_date, t.transaction_type), -amount)?;
         }
         returned.push(Transaction {
-            action_date: acc.open_day,
+            action_date: acc.business_date,
             amount,
             system_generated: true,
             sequence: next_sequence(acc)?,
@@ -922,7 +926,7 @@ fn adjustments(
         let sequence = next_sequence(acc)?;
         returned.push(Transaction {
             value_date: date,
-            action_date: acc.open_day,
+            action_date: acc.business_date,
             transaction_type: ty,
             amount,
             system_generated: true,
@@ -936,14 +940,14 @@ fn adjustments(
     Ok(returned)
 }
 
-/// The open day's day-end, computed in advance by
+/// The day-end of the business date, computed in advance by
 /// [`pending`](crate::AccountTypeRuntime::pending) and applied by
 /// [`roll`](crate::AccountTypeRuntime::roll) without evaluating anything.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct Pending {
-    /// The open day whose day-end these figures are.
-    pub day: Date,
+    /// The business date whose day-end these figures are.
+    pub business_date: Date,
     /// The product's `version` when the figures were computed.
     pub product_version: u32,
     /// The product's [`shape_hash`](crate::AccountType::shape_hash) when the figures were computed.
@@ -968,7 +972,7 @@ pub struct Pending {
 }
 
 pub fn pending(c: &Ctx, acc: &LiveAccount) -> Result<Pending, Error> {
-    let day = acc.open_day;
+    let day = acc.business_date;
     let next = next_day(day)?;
     let mut probe = acc.clone_for_pending();
     probe.core.transactions_read.set(false);
@@ -982,7 +986,7 @@ pub fn pending(c: &Ctx, acc: &LiveAccount) -> Result<Pending, Error> {
         .map(|(_, p)| p)
         .ok_or_else(|| Error::InvalidParams("no snapshot for the next day".into()))?;
     Ok(Pending {
-        day,
+        business_date: day,
         product_version: c.p.version,
         product_shape: c.shape_hash,
         terms_hash: acc.terms_hash,
@@ -997,22 +1001,22 @@ pub fn pending(c: &Ctx, acc: &LiveAccount) -> Result<Pending, Error> {
 }
 
 pub fn roll(c: &Ctx, acc: &mut LiveAccount, p: &Pending) -> Result<(), Error> {
-    let day = acc.open_day;
-    if p.day != day {
+    let business_date = acc.business_date;
+    if p.business_date != business_date {
         return Err(Error::StalePending {
-            day,
-            reason: PendingStaleReason::DayMismatch(p.day),
+            business_date,
+            reason: PendingStaleReason::BusinessDateMismatch(p.business_date),
         });
     }
     if p.terms_hash != acc.terms_hash {
         return Err(Error::StalePending {
-            day,
+            business_date,
             reason: PendingStaleReason::TermsChanged,
         });
     }
     if p.product_version != c.p.version || p.product_shape != c.shape_hash {
         return Err(Error::StalePending {
-            day,
+            business_date,
             reason: PendingStaleReason::ProductChanged,
         });
     }
@@ -1022,7 +1026,7 @@ pub fn roll(c: &Ctx, acc: &mut LiveAccount, p: &Pending) -> Result<(), Error> {
             .is_some_and(|untaken| untaken != acc.core.transactions.len())
     {
         return Err(Error::StalePending {
-            day,
+            business_date,
             reason: PendingStaleReason::AccountChanged,
         });
     }
@@ -1030,16 +1034,16 @@ pub fn roll(c: &Ctx, acc: &mut LiveAccount, p: &Pending) -> Result<(), Error> {
     let counted = p.next_sequence.checked_sub(p.base_sequence);
     if p.snapshot.len() != n || p.positions.len() != n || counted != Some(p.postings.len() as u64) {
         return Err(Error::StalePending {
-            day,
+            business_date,
             reason: PendingStaleReason::ShapeMismatch,
         });
     }
-    let next = next_day(day)?;
+    let next = next_day(business_date)?;
     acc.snapshots.push((next, p.snapshot.clone()));
     acc.core.positions.clone_from(&p.positions);
     acc.next_sequence = p.next_sequence;
     acc.core.transactions.extend(p.postings.iter().cloned());
-    acc.open_day = next;
+    acc.business_date = next;
     trim_snapshots(acc, next, c.p.max_back_value_days);
     Ok(())
 }

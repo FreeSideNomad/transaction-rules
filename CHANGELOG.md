@@ -15,12 +15,17 @@ Breaking, with no migration: products, saved accounts and pending day-ends from 
     `day_of_month_expression`.
 - `InstalmentType::solve_for_zero_position` is renamed `solve_for_zero`, in code and in product
   JSON, because it can name a formula. There is no alias: product JSON with the old name is refused.
+- **The open day of a live account is now its business date.** `LiveAccount::open_day()`,
+  `AccountState::open_day`, `Pending::day` and `Error::StalePending { day, .. }` are renamed
+  `business_date`, and `PendingStaleReason::DayMismatch` is `BusinessDateMismatch`, in code, saved JSON
+  and messages. There are no aliases: saved states, live accounts and pending day-ends with the old
+  names are refused.
 - `AccountType` has a new public field, `named_formulas`, and `Transaction` has `reverses`.
 - **Every posting has an `action_date`,** the day it was booked; `value_date` is the day it counts
   from. The engine sets it. They differ only on live accounts, for back-valued postings, what those
-  trigger, adjustments and reversals: these are booked on the open day. It is required in JSON, so
+  trigger, adjustments and reversals: these are booked on the business date. It is required in JSON, so
   postings and forecast accounts saved by 0.4 are refused; a history with an action date before the
-  value date, after the open day or out of order is refused too.
+  value date, after the business date or out of order is refused too.
 - `post_back_valued` and a back-dated `apply_changes` refuse an incomplete history with
   `Error::InvalidParams`: one whose postings do not add up to the change in the account's positions
   since the first day run again. They used to return adjustments for the difference. An application
