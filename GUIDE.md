@@ -885,7 +885,7 @@ between calls ([`AccountTypeRuntime::open_live`](crate::AccountTypeRuntime::open
   A posting that has not been taken yet can be reversed too. The untaken postings then need not be
   passed; they stay as they are, and the reversals follow them.
 * **What to pass as `history`.** For `post_back_valued`, `reverse` and a back-dated `apply_changes`:
-  every stored posting whose value date is on or after the first day run again, whatever it is. An
+  every stored posting whose value date is on or after the first day run again, whatever it is. A
   reversed posting and its reversal are both passed like the others; the re-run leaves out both. The
   engine refuses a history that has only one of the two, or whose amounts do not add up to the change
   in the account's positions since that day, so a posting left out by mistake is an error and not a

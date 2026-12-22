@@ -594,6 +594,28 @@ fn a_history_with_a_posting_left_out_is_refused() {
     }
 }
 
+/// The history cannot show how a set position came about, nor what an internal type changed: such
+/// positions do not make it incomplete, and the re-run gets them right.
+#[test]
+fn set_positions_and_internal_types_do_not_count_as_missing() {
+    let mut p = AccountType::new("meter");
+    p.add_position_type("level");
+    p.add_position_type("readings");
+    p.add_transaction_type("reading", false).set("level");
+    p.add_transaction_type("tick", false)
+        .credit("readings")
+        .internal();
+    p.add_trigger_transaction("tick", "reading", "tick", "1");
+    let rt = AccountTypeRuntime::new(p).unwrap();
+    let start = d(2027, 1, 1);
+    let mut host = Host::new(&rt, OpenParams::new(start));
+    host.post("reading", dec!(5), start).unwrap();
+    let wrong = host.post("reading", dec!(80), start).unwrap();
+    assert_eq!(host.acc.positions(), [dec!(80), dec!(2)]);
+    host.reverse(wrong).unwrap();
+    assert_eq!(host.acc.positions(), [dec!(5), dec!(1)]);
+}
+
 /// A reversal must match the posting it names, and only one may name it.
 #[test]
 fn a_changed_reversal_is_refused() {
