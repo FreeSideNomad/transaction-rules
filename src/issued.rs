@@ -108,16 +108,12 @@ pub fn rule_hashes(p: &AccountType) -> Vec<u64> {
 
 /// Add `t`, just issued, to the record.
 pub fn record(issued: &mut Vec<IssuedPostings>, t: &Transaction, rule_hashes: &[u64]) {
-    let at = match issued.last() {
-        Some(last) if last.value_date == t.value_date => issued.len() - 1,
-        _ => match issued.binary_search_by_key(&t.value_date, |day| day.value_date) {
-            Ok(at) => at,
-            Err(at) => {
-                issued.insert(at, IssuedPostings::none(t.value_date));
-                at
-            }
-        },
-    };
+    let at = issued
+        .binary_search_by_key(&t.value_date, |day| day.value_date)
+        .unwrap_or_else(|at| {
+            issued.insert(at, IssuedPostings::none(t.value_date));
+            at
+        });
     issued[at].add(t, rule_hashes[usize::from(t.transaction_type)]);
 }
 
