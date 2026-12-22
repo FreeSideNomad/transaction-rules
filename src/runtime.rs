@@ -784,6 +784,9 @@ impl AccountTypeRuntime {
     /// the payments on or after the batch's earliest affected date are re-solved (returned in
     /// [`Applied::solved`]), unless that date is after the maturity and the last instalment.
     ///
+    /// A [`projection`](Self::projection) of a live account cannot be changed. To see the effect
+    /// of a change, apply it to a clone of the live account and take a projection of that.
+    ///
     /// On a [`LiveAccount`], a batch effective before the open day recomputes from its earliest
     /// affected date through the open day, excluding that day's end-of-day processing. Supply
     /// every stored posting from the earliest affected date through the open day, including
@@ -795,7 +798,8 @@ impl AccountTypeRuntime {
     /// # Errors
     ///
     /// The account belongs to another product or runtime or must be reopened, earlier postings
-    /// have not been taken on a live account, the batch is invalid, or recomputation fails or
+    /// have not been taken on a live account, the account is a projection and the batch is not
+    /// empty, the batch is invalid, or recomputation fails or
     /// requires a missing snapshot; on a forecast account, the loan cannot be repaid by its
     /// maturity with the instalments on or after the affected date, or the re-solve fails. Any
     /// error leaves the account unchanged.
@@ -857,6 +861,13 @@ impl AccountTypeRuntime {
         self.check_forecast(acc)?;
         if changes.is_empty() {
             return Ok(Applied { solved: None });
+        }
+        if acc.resume.is_some() {
+            return Err(Error::InvalidParams(
+                "a projection of a live account cannot be changed: apply the changes to a clone of \
+                 the live account and take a new projection of it"
+                    .into(),
+            ));
         }
         let old_window = acc.solve_window;
         let (next_core, a) = apply_to_clone(self, &acc.core, changes)?;
@@ -1242,6 +1253,9 @@ impl AccountTypeRuntime {
     /// [`forecast_with_external`](Self::forecast_with_external) runs the open day's end-of-day
     /// processing and each following day, and solves leave the instalments on or before the open
     /// day alone. [`ForecastAccount::forecast_from`] is the open day.
+    ///
+    /// [`apply_changes`](Self::apply_changes) refuses a projection: change a clone of the live
+    /// account, and take a projection of that.
     ///
     /// # Errors
     ///
