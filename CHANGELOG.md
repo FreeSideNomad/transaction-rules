@@ -61,6 +61,8 @@ New:
   already taken by a position, property, date, `start_date` or another named formula. An error while one is evaluated names it and the formula that read it.
 - **An instalment can be solved for a named formula**, such as the total of two positions, or one
   that stops at zero, such as `max(account.principal, 0)`.
+- **The order of triggers is now a promise:** those on the same transaction type run in the order they
+  were added to the product, and each sees what the ones before it did. They always ran in this way.
 - **Day of month.** `ScheduleType::with_day_of_month`, an expression such as
   `day(account.start_date)`: monthly dates fall on that day, or on the last day of a shorter month.
   A loan first due at `account.start_date + months(1)` no longer drifts to the 29th when it starts

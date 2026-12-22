@@ -319,7 +319,12 @@ walks forward one day at a time. Each day runs in this order:
    then an end-of-day instalment.
 
 Every posting immediately runs the transactions it triggers, depth first, so a formula always sees
-the balances left by everything posted before it. The last day of a forecast runs the start of the
+the balances left by everything posted before it. Triggers on the same transaction type run one after
+another **in the order they were added to the product**, each after everything the ones before it
+posted and triggered. A product can rely on that, for example to split a payment: one trigger takes
+the fees from it, the next pays interest with what is left, and the last pays principal. An account
+rule that replaces a trigger keeps its place, and triggers that rules add run after the product's, in
+the order the rules were attached. The last day of a forecast runs the start of the
 day and its external transactions but not its end of day: a forecast `to` a date gives the balances
 at the start of that date.
 

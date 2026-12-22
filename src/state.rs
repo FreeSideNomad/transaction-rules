@@ -538,22 +538,23 @@ mod tests {
         AccountTypeRuntime::new(p).unwrap()
     }
 
-    /// A host stores the hash with a [`Pending`](crate::Pending), so every frequency has its own
-    /// byte, none of them the one for a frequency this version does not know.
+    /// A host stores the hash with a [`Pending`](crate::Pending), so every frequency and end type
+    /// has its own byte, none of them the one for a kind this version does not know.
     #[test]
-    fn a_schedule_is_hashed_with_its_frequency() {
-        let hash = |frequency| {
-            let mut h = Fnv::new();
-            h.schedule_kind(frequency, EndType::NoEnd, BusinessDayCalculation::AnyDay);
-            h.0
-        };
-        let bytes = |frequency: u8| {
-            let mut h = Fnv::new();
-            h.bytes(&[frequency, 0, adjustment_tag(BusinessDayCalculation::AnyDay)]);
-            h.0
-        };
-        assert_eq!(hash(Frequency::Daily), bytes(0));
-        assert_eq!(hash(Frequency::Monthly), bytes(1));
+    fn a_schedule_is_hashed_with_its_frequency_and_end_type() {
+        let any_day = BusinessDayCalculation::AnyDay;
+        for (f, frequency) in [(0, Frequency::Daily), (1, Frequency::Monthly)] {
+            for (e, end) in [
+                (0, EndType::NoEnd),
+                (1, EndType::EndDate),
+                (2, EndType::EndRepeats),
+            ] {
+                let (mut hash, mut expected) = (Fnv::new(), Fnv::new());
+                hash.schedule_kind(frequency, end, any_day);
+                expected.bytes(&[f, e, adjustment_tag(any_day)]);
+                assert_eq!(hash.0, expected.0, "{frequency:?} {end:?}");
+            }
+        }
     }
 
     #[test]

@@ -570,6 +570,11 @@ impl AccountType {
         &mut self.rates[last]
     }
     /// Add a triggered transaction with a name unique among triggered transactions.
+    ///
+    /// Triggers on the same transaction type run one after another in the order they were added.
+    /// Each runs after everything the ones before it posted and triggered, and its formula sees the
+    /// balances they left. An account rule that replaces a trigger keeps its place, and triggers
+    /// that rules add run after the product's, in the order the rules were attached.
     pub fn add_trigger_transaction(
         &mut self,
         name: &str,

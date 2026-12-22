@@ -396,6 +396,8 @@ mod tests {
             ("a ? b : -c + 1", (3, 3)),
             ("max(a + b, c, (d))", (2, 2)),
             ("items.sum(x -> x.v * 2)", (3, 3)),
+            ("a + 1 != b + 1", (2, 3)),
+            ("!a == !b", (2, 3)),
             ("a[b + 1] - round(a / 2, 2, '?-(')", (3, 5)),
         ] {
             assert_eq!(measure(src), expected, "{src}");
