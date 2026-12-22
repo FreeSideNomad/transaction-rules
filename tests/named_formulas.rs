@@ -593,15 +593,15 @@ fn chain(length: usize, forwards: bool, tail: &str) -> AccountType {
     p
 }
 
-/// Each formula counts 2 and each operator 1, up to 100 along a chain.
+/// Each formula counts 2 and each operator along the deepest way 1, up to 90 along a chain.
 #[test]
 fn named_formulas_that_nest_too_deep_are_refused() {
     let start = d(2027, 1, 1);
     // tail, the longest chain, and what its last formula gives
     for (tail, longest, value) in [
-        ("", 50, dec!(0)),
-        (" + 1", 33, dec!(33)),
-        (" >= 0 ? 7 : max(1, 2)", 20, dec!(7)),
+        ("", 45, dec!(0)),
+        (" + 1", 30, dec!(30)),
+        (" >= 0 ? 7 : max(1, 2)", 22, dec!(7)),
     ] {
         for forwards in [true, false] {
             let rt = AccountTypeRuntime::new(chain(longest, forwards, tail)).unwrap();
@@ -626,7 +626,7 @@ fn the_deepest_named_formulas_do_not_exhaust_a_2_mb_stack() {
         .stack_size(2 << 20)
         .spawn(|| {
             let start = d(2027, 1, 1);
-            for (length, tail) in [(50, String::new()), (1, "+0".repeat(98))] {
+            for (length, tail) in [(45, String::new()), (1, "+0".repeat(88))] {
                 let rt = AccountTypeRuntime::new(chain(length, false, &tail)).unwrap();
                 let acc = rt.open(OpenParams::new(start)).unwrap();
                 // the tallest formula safe-expr compiles
@@ -698,7 +698,7 @@ fn every_expression_a_product_lists_has_an_id() {
 }
 
 /// 10,000 at 1 % a month over 12 months, solved for `target`.
-fn solve_loan(target: &str, timing: Timing, adjust: bool, exact: bool) -> Result<Solved, Error> {
+fn loan_product(target: &str, timing: Timing, exact: bool) -> AccountType {
     let mut p = AccountType::new("loan");
     p.add_position_type("principal");
     p.add_date_type("maturity");
@@ -742,7 +742,11 @@ fn solve_loan(target: &str, timing: Timing, adjust: bool, exact: bool) -> Result
         solve_for_zero: "target".into(),
         solve_for_date: "maturity".into(),
     });
-    let rt = AccountTypeRuntime::new(p).unwrap();
+    p
+}
+
+fn solve_loan(target: &str, timing: Timing, adjust: bool, exact: bool) -> Result<Solved, Error> {
+    let rt = AccountTypeRuntime::new(loan_product(target, timing, exact)).unwrap();
     let params = OpenParams::new(d(2027, 1, 15)).with_date("maturity", d(2028, 1, 15));
     let mut acc = rt.open(params)?;
     let before = serde_json::to_string(&acc).unwrap();
@@ -803,4 +807,58 @@ fn an_adjusted_last_payment_is_always_whole_cents() {
             "{e}"
         );
     }
+}
+
+/// What the message advises works: parts that do not read each other, and one more for the total.
+#[test]
+fn a_long_sum_can_be_split_into_named_formulas() {
+    let start = d(2027, 1, 1);
+    let sum = |terms: usize| vec!["(account.balance + 1) * 2"; terms].join(" + ");
+    let build = |formulas: &[(&str, &str)]| {
+        let mut p = AccountType::new("sums");
+        p.add_position_type("balance");
+        for (name, expression) in formulas {
+            p.add_named_formula(name, expression);
+        }
+        p
+    };
+    let value = |p: AccountType| {
+        let rt = AccountTypeRuntime::new(p).unwrap();
+        let acc = rt.open(OpenParams::new(start)).unwrap();
+        rt.evaluate(&acc, "account.total", start).unwrap()
+    };
+    assert_eq!(value(build(&[("total", &sum(50))])), Value::Num(dec!(100)));
+    let m = invalid(build(&[("total", &sum(100))]));
+    assert!(
+        m.starts_with("named formula 'total' is too deep") && m.contains("Split"),
+        "{m}"
+    );
+    let split = build(&[
+        ("first", &sum(50)),
+        ("second", &sum(50)),
+        ("total", "account.first + account.second"),
+    ]);
+    assert_eq!(value(split), Value::Num(dec!(200)));
+}
+
+/// The exact payment, as `Solved::rounded` says to find it.
+#[test]
+fn two_forecasts_give_the_exact_payment() {
+    let (start, maturity) = (d(2027, 1, 15), d(2028, 1, 15));
+    let rt = AccountTypeRuntime::new(loan_product("account.principal", Timing::StartOfDay, true))
+        .unwrap();
+    let mut acc = rt
+        .open(OpenParams::new(start).with_date("maturity", maturity))
+        .unwrap();
+    let mut balance = |payment| {
+        rt.apply_calculated_instalment(&mut acc, payment).unwrap();
+        rt.forecast(&mut acc, maturity).unwrap();
+        acc.positions()[0]
+    };
+    let (a, b) = (balance(dec!(0)), balance(dec!(1000)));
+    // 100 / (1 - 1.01^-12), worked outside the engine
+    assert_eq!(
+        (a * dec!(1000) / (a - b)).round_dp(15),
+        dec!(888.487886783417073)
+    );
 }

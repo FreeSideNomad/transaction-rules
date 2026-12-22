@@ -5,10 +5,11 @@ use crate::model::AccountType;
 use safe_expr::{Environment, Namespace, Program, Reader, Type, Value};
 use std::sync::{Arc, Mutex, OnceLock};
 
-/// The greatest height of a named formula together with the formulas it reads. Evaluation takes
-/// about 5 KB of stack per unit in a debug build, so a formula of the greatest height `safe-expr`
-/// accepts can read any named formula on a thread of 2 MB, Rust's default.
-const MAX_HEIGHT: usize = 100;
+/// The greatest height of a named formula together with the formulas it reads. In a debug build
+/// evaluation takes about 5 KB of stack per unit. The tallest formula `safe-expr` accepts, 256,
+/// reading the tallest named formula, takes up to 1,760 KB of a thread of 2 MB, Rust's default.
+/// (Compiling a formula that tall takes up to 1,984 KB in `safe-expr`, with or without named ones.)
+const MAX_HEIGHT: usize = 90;
 
 /// The greatest size of a named formula, counting each formula it reads once per read. It bounds
 /// the time of one evaluation.
@@ -34,33 +35,109 @@ struct Compiled {
     size: usize,
 }
 
-/// At least the number of operators, calls, lookups and lambdas in `src`: characters inside a
-/// string count too.
-fn operators(src: &str) -> usize {
-    let (mut n, mut previous) = (0, b' ');
+/// Levels at which operators bind, loosest first: `?` and `->`, `||`, `&&`, `==`, `<`, `+`, and one
+/// for all that bind tighter.
+const LEVELS: usize = 7;
+
+/// The part of an expression inside one pair of brackets, or up to a comma there.
+#[derive(Default)]
+struct Group {
+    /// For each level, the operators of the chain being read.
+    chain: [usize; LEVELS],
+    /// For each level, the greatest height of that chain's operands.
+    operand: [usize; LEVELS],
+    /// The greatest height of the arguments before this one.
+    arguments: usize,
+}
+
+impl Group {
+    /// End the chains that bind tighter than `level`: each is an operand of the next looser one.
+    fn end_above(&mut self, level: usize) {
+        for l in (level + 1..LEVELS).rev() {
+            let height = std::mem::take(&mut self.chain[l]) + std::mem::take(&mut self.operand[l]);
+            self.operand[l - 1] = self.operand[l - 1].max(height);
+        }
+    }
+
+    fn operator(&mut self, level: usize) {
+        self.end_above(level);
+        self.chain[level] += 1;
+    }
+
+    fn end_argument(&mut self) {
+        self.end_above(0);
+        let height = std::mem::take(&mut self.chain[0]) + std::mem::take(&mut self.operand[0]);
+        self.arguments = self.arguments.max(height);
+    }
+}
+
+/// How many operators, calls, lookups and lambdas are nested in `src` at most (at least the true
+/// number), and how many there are. `src` has compiled.
+fn measure(src: &str) -> (usize, usize) {
+    const TIGHT: usize = LEVELS - 1;
+    let mut groups = vec![Group::default()];
+    let mut count = 0;
+    let mut after_operand = false;
     let mut bytes = src.bytes().filter(|b| !b.is_ascii_whitespace()).peekable();
     while let Some(b) = bytes.next() {
-        let next = bytes.peek().copied().unwrap_or(b' ');
-        match b {
-            // a bracket after anything but a name only groups
-            b'(' => {
-                n += usize::from(previous.is_ascii_alphanumeric() || b"_)]".contains(&previous));
+        let group = groups.last_mut().expect("brackets match");
+        let operand_before = std::mem::replace(&mut after_operand, false);
+        let level = match b {
+            b'\'' | b'"' => {
+                bytes.by_ref().find(|&c| c == b);
+                after_operand = true;
+                continue;
             }
-            b'+' | b'-' | b'*' | b'/' | b'%' | b'^' | b'<' | b'>' | b'=' | b'!' | b'&' | b'|'
-            | b'?' | b'[' => {
-                n += 1;
-                if matches!(
-                    (b, next),
-                    (b'=' | b'!' | b'<' | b'>', b'=') | (b'&', b'&') | (b'|', b'|') | (b'-', b'>')
-                ) {
-                    bytes.next();
+            b'(' | b'[' => {
+                // a bracket that does not follow an operand only groups
+                if operand_before {
+                    group.chain[TIGHT] += 1;
+                    count += 1;
                 }
+                groups.push(Group::default());
+                continue;
             }
-            _ => {}
+            b')' | b']' => {
+                group.end_argument();
+                let height = group.arguments;
+                groups.pop();
+                let outer = groups.last_mut().expect("brackets match");
+                outer.operand[TIGHT] = outer.operand[TIGHT].max(height);
+                after_operand = true;
+                continue;
+            }
+            b',' => {
+                group.end_argument();
+                continue;
+            }
+            b':' => {
+                group.end_above(0);
+                continue;
+            }
+            b'-' if bytes.next_if_eq(&b'>').is_some() => 0,
+            b'?' => 0,
+            b'|' => 1,
+            b'&' => 2,
+            b'!' if bytes.peek() != Some(&b'=') => TIGHT,
+            b'=' | b'!' => 3,
+            b'<' | b'>' => 4,
+            b'+' | b'-' if operand_before => 5,
+            b'+' | b'-' | b'*' | b'/' | b'%' | b'^' => TIGHT,
+            _ => {
+                after_operand = true;
+                continue;
+            }
+        };
+        // the second character of `||`, `&&`, `==`, `!=`, `<=` and `>=`
+        if matches!(b, b'|' | b'&' | b'=' | b'!' | b'<' | b'>') {
+            bytes.next_if(|&c| c == b'=' || (c == b && matches!(b, b'|' | b'&')));
         }
-        previous = b;
+        group.operator(level);
+        count += 1;
     }
-    n
+    let mut whole = groups.pop().expect("brackets match");
+    whole.end_argument();
+    (whole.arguments, count)
 }
 
 /// At least how often `src` reads the named formula `name`; `safe-expr` reports a name once.
@@ -178,14 +255,14 @@ impl Compiler<'_> {
         }
         path.pop();
         let formula = &self.product.named_formulas[i];
-        let operators = operators(&formula.expression);
+        let (nested, operators) = measure(&formula.expression);
         let (mut tallest, mut size) = (0, operators + 1);
         for read in reads.iter().filter_map(|&read| compiled(read)) {
             tallest = tallest.max(read.height);
             size += read.size * times_read(&read.name, &formula.expression);
         }
         // a formula without operators is 1 high, and reading it takes about as much stack again
-        let height = tallest + operators + 2;
+        let height = tallest + nested + 2;
         if height > MAX_HEIGHT {
             return Err(self.too_tall(i));
         }
@@ -207,8 +284,10 @@ impl Compiler<'_> {
 
     fn too_tall(&self, i: usize) -> Error {
         Error::InvalidProduct(format!(
-            "named formula '{}' is too deep: along the named formulas it reads, the operators and \
-             twice the formulas come to more than {MAX_HEIGHT}",
+            "named formula '{}' is too deep: with the named formulas it reads it has more than \
+             {MAX_HEIGHT} levels (each operator in a row is one, and each named formula two). Split \
+             a long sum or a long row of conditions into several named formulas that do not read \
+             each other, and combine those in one more",
             self.product.named_formulas[i].name
         ))
     }
@@ -247,5 +326,76 @@ struct NoTransaction;
 impl Namespace<AccountCore> for NoTransaction {
     fn root(&self) -> &'static str {
         "transaction"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn expression() -> impl Strategy<Value = String> {
+        let leaf = prop_oneof![Just("a"), Just("1.5"), Just("'(,?'"), Just("true")];
+        leaf.prop_map(String::from).prop_recursive(8, 60, 3, |e| {
+            let op = prop::sample::select(vec![
+                "||", "&&", "==", "!=", "<", "<=", ">", ">=", "+", "-", " * ", "/", "%", "^",
+            ]);
+            prop_oneof![
+                4 => (e.clone(), op, e.clone()).prop_map(|(a, op, b)| format!("{a}{op}{b}")),
+                1 => e.clone().prop_map(|a| format!("({a})")),
+                1 => e.clone().prop_map(|a| format!("-{a}")),
+                1 => e.clone().prop_map(|a| format!("!{a}")),
+                1 => (e.clone(), e.clone()).prop_map(|(a, b)| format!("max({a}, {b})")),
+                1 => (e.clone(), e.clone(), e).prop_map(|(a, b, c)| format!("{a} ? {b} : {c}")),
+            ]
+        })
+    }
+
+    /// The height `safe-expr` gives `src`: what is left of the greatest it accepts, 256.
+    fn true_height(env: &Environment<()>, src: &str) -> usize {
+        let compiles = |more: usize| {
+            env.compile(&format!("({src}){}", "+0".repeat(more)))
+                .is_ok()
+        };
+        let (mut fits, mut too_many) = (0, safe_expr::MAX_HEIGHT);
+        while too_many - fits > 1 {
+            let middle = usize::midpoint(fits, too_many);
+            if compiles(middle) {
+                fits = middle;
+            } else {
+                too_many = middle;
+            }
+        }
+        safe_expr::MAX_HEIGHT - fits
+    }
+
+    proptest! {
+        #[test]
+        fn the_measured_height_is_never_too_low(src in expression()) {
+            let mut env = Environment::new();
+            env.type_check(safe_expr::TypeCheck::Off);
+            env.variable("a", |()| Ok(Value::Bool(true)));
+            prop_assume!(env.compile(&src).is_ok());
+            let (nested, count) = measure(&src);
+            prop_assert!(nested + 1 >= true_height(&env, &src), "{src}: {nested}");
+            prop_assert!(nested <= count);
+        }
+    }
+
+    #[test]
+    fn heights_and_counts_of_known_expressions() {
+        for (src, expected) in [
+            ("account.a", (0, 0)),
+            ("a + b + c", (2, 2)),
+            ("a * b + c * d + e * f", (3, 5)),
+            ("a * -b * c", (3, 3)),
+            ("a >= 0 && b != 1 || !c", (3, 5)),
+            ("a < 0 ? b + 1 : c ? d : e", (3, 4)),
+            ("max(a + b, c, (d))", (2, 2)),
+            ("items.sum(x -> x.v * 2)", (3, 3)),
+            ("a[b + 1] - round(a / 2, 2, '?-(')", (3, 5)),
+        ] {
+            assert_eq!(measure(src), expected, "{src}");
+        }
     }
 }
