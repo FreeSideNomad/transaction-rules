@@ -739,7 +739,7 @@ fn restored_dated_dates_rebuild_segments_without_changing_supplied_schedules() {
         if supply_schedule {
             params.schedules.push((
                 "month_end".into(),
-                Schedule::new(start, EndType::NoEnd, Frequency::MonthEnd, 1),
+                Schedule::new(start, EndType::NoEnd, Frequency::Monthly, 1).with_day_of_month(31),
             ));
         }
         let mut acc = rt.open_live(params).unwrap();

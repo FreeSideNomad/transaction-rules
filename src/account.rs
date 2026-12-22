@@ -11,6 +11,7 @@ use business_calendar::CalendarIndex;
 use business_calendar::{Occurrence, Schedule, horizon};
 use jiff::civil::Date;
 use rust_decimal::Decimal;
+use rust_decimal::prelude::ToPrimitive;
 use safe_expr::Value;
 use serde::{Deserialize, Serialize};
 use std::any::{Any, TypeId};
@@ -588,7 +589,7 @@ impl AccountCore {
         }
         for (name, given) in &params.schedules {
             let definition = &p.schedule_types[p.schedule_type(name)?];
-            check_interval(name, given.interval)?;
+            check_schedule(name, given)?;
             bind_schedule(rt.calendars(), &calendar_names, definition, given)
                 .map_err(Error::InvalidParams)?;
         }
@@ -638,7 +639,7 @@ impl AccountCore {
         for (i, s) in p.schedule_types.iter().enumerate() {
             self.set_frame(self.start_date, None);
             let schedule = if let Some((_, given)) = supplied.iter().find(|(n, _)| n == &s.name) {
-                check_interval(&s.name, given.interval)?;
+                check_schedule(&s.name, given)?;
                 if self.supplied_schedules.is_empty() {
                     self.supplied_schedules
                         .resize(p.schedule_types.len(), false);
@@ -1320,13 +1321,25 @@ fn shared_if_any<T>(slots: DatedSlots<T>) -> Option<Arc<DatedSlots<T>>> {
     slots.iter().any(Option::is_some).then(|| Arc::new(slots))
 }
 
-pub fn check_interval(schedule: &str, interval: i64) -> Result<(), Error> {
-    if interval < 1 {
+/// Refuse a schedule that cannot be asked for dates: its interval must be at least 1 and its day of
+/// month, if any, 1 to 31.
+pub fn check_schedule(name: &str, s: &Schedule) -> Result<(), Error> {
+    if s.interval < 1 {
         return Err(Error::InvalidParams(format!(
-            "schedule '{schedule}' interval must be at least 1, got {interval}"
+            "schedule '{name}' interval must be at least 1, got {}",
+            s.interval
         )));
     }
-    Ok(())
+    match s.day_of_month {
+        Some(day) if !(1..=31).contains(&day) => Err(day_of_month_error(name, day)),
+        _ => Ok(()),
+    }
+}
+
+fn day_of_month_error(schedule: &str, day: impl std::fmt::Display) -> Error {
+    Error::InvalidParams(format!(
+        "schedule '{schedule}' day of month must be a whole number from 1 to 31, got {day}"
+    ))
 }
 
 /// Due flags of `s` by day offset from `origin`, for `days` days.
@@ -1367,16 +1380,37 @@ pub fn evaluate_schedule_with(
     s: &ScheduleType,
     eval: impl Fn(&str) -> Result<Value, Error>,
 ) -> Result<Schedule, Error> {
-    let start = eval(&s.start_date_expression)?.as_date()?;
-    let interval = eval(&s.interval_expression)?.as_int()?;
-    check_interval(&s.name, interval)?;
+    let in_schedule = |e: safe_expr::Error| {
+        Error::Formula(safe_expr::Error::new(format!(
+            "error calculating schedule '{}': {e}",
+            s.name
+        )))
+    };
+    let eval = |src: &str| {
+        eval(src).map_err(|e| match e {
+            Error::Formula(e) => in_schedule(e),
+            e => e,
+        })
+    };
+    let start = eval(&s.start_date_expression)?
+        .as_date()
+        .map_err(in_schedule)?;
+    let interval = eval(&s.interval_expression)?
+        .as_int()
+        .map_err(in_schedule)?;
     let mut sched = Schedule::new(start, s.end_type, s.frequency, interval);
     sched.adjustment = s.business_day_adjustment;
+    if let Some(e) = &s.day_of_month_expression {
+        let day = eval(e)?.as_num().map_err(in_schedule)?;
+        let whole = day.is_integer().then(|| day.to_i8()).flatten();
+        sched.day_of_month = Some(whole.ok_or_else(|| day_of_month_error(&s.name, day))?);
+    }
+    check_schedule(&s.name, &sched)?;
     if let Some(e) = &s.end_date_expression {
-        sched.end_date = Some(eval(e)?.as_date()?);
+        sched.end_date = Some(eval(e)?.as_date().map_err(in_schedule)?);
     }
     if let Some(e) = &s.number_of_repeats_expression {
-        sched.number_of_repeats = eval(e)?.as_int()?;
+        sched.number_of_repeats = eval(e)?.as_int().map_err(in_schedule)?;
     }
     Ok(sched)
 }

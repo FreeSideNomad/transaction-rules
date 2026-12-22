@@ -167,6 +167,8 @@ read:
 | `accountType.<rate>.get_daily_fee(n, date)` | the monthly fee for `n` spread over the month's days   |
 | `accountRate.<rate>.<method>(...)`     | in account-rule expressions only, an account-added rate table (`accountRate` is reserved) |
 | `transaction.amount`                   | in a triggered transaction, the triggering amount           |
+| `year_fraction(convention, from, to)`  | the part of a year between two dates, by a [day count](#day-counts) |
+| `instalment_fraction(from, to, start_date, months)` | the same by Apache Fineract's 30/360 ([day counts](#day-counts)) |
 
 Formulas are type-checked when the runtime is built. `account.start_date + 1` is refused there, and
 so is an amount that gives a date: amounts, intervals and numbers of repeats must be numbers,
@@ -274,7 +276,10 @@ assert_eq!(rt.evaluate(&acc, "account.in_arrears", start)?, Value::Bool(true));
 
 * It is compiled once, when the runtime is built, and evaluated each time it is read, on the
   positions, properties and dates as they are then. Nothing is stored on the account.
-* It may use other named formulas, declared in any order. A cycle is refused, with the names in it.
+* It may use other named formulas, declared in any order and up to 8 levels deep. A cycle is
+  refused, with the names in it.
+* An error while it is evaluated names it, and every named formula it was read through, after the
+  formula that read it.
 * Its name must differ from every position, property, date and other named formula, and from
   `start_date`.
 * `value_date`, and with it `account.<property>`, is that of the formula reading it.
@@ -358,9 +363,16 @@ times a year; the capitalisation that moves the accrued total is then rounded on
 
 ## Day counts
 
-Interest for part of a year depends on how its days are counted. `DayCount::year_fraction(from, to)`
-gives the exact part of a year between two dates as a whole numerator and denominator. A "night" is
-the time from one date to the next.
+Interest for part of a year depends on how its days are counted. In a formula,
+`year_fraction(convention, from, to)` gives the part of a year between two dates, with the
+convention named by its code:
+
+```text
+account.principal * account.rate * year_fraction('30E/360', value_date, value_date + days(1))
+```
+
+In Rust, [`DayCount::year_fraction`](crate::DayCount::year_fraction) gives it exactly, as a whole
+numerator and denominator. A "night" is the time from one date to the next.
 
 | Code | `DayCount` | A night counts | Night of 31 December | Month ends |
 |---|---|---|---|---|
@@ -371,10 +383,17 @@ the time from one date to the next.
 | `30E/360` | `ThirtyE360` | 1/360 | 1/360 | day 31 is taken as day 30: the night of the 30th counts 0 days before a 31st; the last night of February counts 3, or 2 in a leap year |
 | `30/360 CALENDAR-MONTH` | `Thirty360CalendarMonth` | 1/360 | 0 | the last night makes the month up to 30: the 28th counts 3 days, the 29th 2, the 30th 1, the 31st 0 |
 
-Apache Fineract's 30/360 depends on the instalment periods too, so it is a separate function,
-`instalment_fraction(from, to, start, months)`. Periods run from `start` in steps of `months`, on
-the start's day or the last day of a shorter month. Each counts as 30 days a month, spread evenly
-over its actual days. Dates before `start` are counted in periods running back from it.
+Apache Fineract's 30/360 depends on the instalment periods too, so it is a separate function, in
+formulas and in Rust: `instalment_fraction(from, to, start_date, months)`. Periods run from
+`start_date` in steps of `months` (a whole number from 1 to 32,767), on the start's day or the last
+day of a shorter month. Each counts as 30 days a month, spread evenly over its actual days. Dates
+before `start_date` are counted in periods running back from it.
+
+In formulas both give a decimal. A fraction such as 1/12 has no exact decimal and is cut at 28
+digits, so round a result before comparing it. Their results are numbers, so
+`value_date + year_fraction(...)` is refused when the runtime is built. Their arguments, an unknown
+convention included, are checked when the formula runs. A function the application registers under
+the same name replaces the built-in one.
 
 All of these are additive: the parts for consecutive periods add up to the part for the whole, so
 interest accrued daily adds up to the interest for the period. US 30/360 is not, and is left out.
@@ -402,15 +421,29 @@ assert_eq!((month.numerator, month.denominator), (1, 12));
   effect after opening. Each schedule applies until the next such date. Anchor a schedule to
   `account.start_date` to keep its original anchor, since `value_date` moves to each boundary.
   Supplied schedules keep their original definitions. Property changes alone do not start a segment.
-* Monthly dates are computed from the start each time and clamped to the month end, so a schedule
-  starting on 31 January falls on 28 (or 29) February, 31 March, 30 April, ...
+* [`Frequency::Monthly`](crate::Frequency) dates fall on the schedule's day of month
+  ([`with_day_of_month`](crate::ScheduleType::with_day_of_month)), or on the last day of a shorter
+  month. It is an expression that must give a whole number from 1 to 31, and only a monthly schedule
+  can have one. Without it, dates fall on the first date's own day. If the day is before the start
+  date in the first month, the first date is one interval later.
+* **A loan whose first payment is a month after its start needs the day of month**:
+
+  ```text
+  start  account.start_date + months(1)
+  day    day(account.start_date)
+  ```
+
+  Started on 31 January 2024, it is due on 29 February, 31 March, 30 April, ... Without the day it
+  would drift: the first date is 29 February, so every later one would be the 29th.
+* **Month ends** are day 31: started on 10 February with
+  `.with_day_of_month("31")`, a schedule is due on 28 February, 31 March, 30 April, ... Start it at
+  `end_of_month(account.start_date) + days(1)` to begin with the month after the opening month.
 * [`EndType::EndDate`](crate::EndType) includes its end date; `EndRepeats` produces that many dates;
-  `NoEnd` runs to the engine's horizon ([`HORIZON_YEARS`](crate::HORIZON_YEARS) after the start).
-  An `EndDate` schedule without an end-date expression does not end.
-* [`Frequency::MonthEnd`](crate::Frequency) falls on the last day of every `interval` months, from
-  the first month end on or after the start: started on 10 February, it is due on 28 February,
-  31 March, 30 April, ... Start it at `end_of_month(account.start_date) + days(1)` to begin with the
-  month after the opening month.
+  `NoEnd` stops at the horizon, [`HORIZON_YEARS`](crate::HORIZON_YEARS) (50) after the
+  *schedule's* start, and so does an `EndDate` schedule without an end-date expression. A schedule
+  that starts long before the account therefore stops before the account does: start it at
+  `account.start_date`, or give it an end. The other two run to their own end. Forecasts and
+  instalments cover 50 years from the account's start.
 * Include and exclude dates add and remove single **posting/value dates** after business-day
   adjustment (`exclude_dates` takes precedence over both adjusted recurring dates and
   `include_dates`).
@@ -497,6 +530,7 @@ loan.add_schedule_type(
 loan.add_schedule_type(ScheduleType::new("daily", Frequency::Daily, EndType::NoEnd, "1", "account.start_date"));
 loan.add_schedule_type(
     ScheduleType::new("settlement", Frequency::Monthly, EndType::EndDate, "1", "account.start_date + months(1)")
+        .with_day_of_month("day(account.start_date)")
         .with_end_date("account.maturity")
         .with_adjustment(BusinessDayCalculation::NextBusinessDay),
 );
@@ -991,8 +1025,8 @@ product.add_position_type("balance");
 product.add_transaction_type("deposit", false).credit("balance");
 product.add_transaction_type("monthly_fee", false).debit("balance").frozen();
 product.add_schedule_type(ScheduleType::new(
-    "month_end", Frequency::MonthEnd, EndType::NoEnd, "1", "account.start_date",
-));
+    "month_end", Frequency::Monthly, EndType::NoEnd, "1", "account.start_date",
+).with_day_of_month("31"));
 product.add_scheduled_transaction("monthly_fee", "month_end", Timing::EndOfDay, "monthly_fee", "5");
 
 let rt = AccountTypeRuntime::new(product)?;
@@ -1300,7 +1334,7 @@ p.max_back_value_days = 15;
 p.add_position_type("balance");
 p.add_transaction_type("deposit", false).credit("balance");
 p.add_transaction_type("monthly_fee", false).debit("balance"); // non-frozen: back-dated waiver adjusts
-p.add_schedule_type(ScheduleType::new("month_end", Frequency::MonthEnd, EndType::NoEnd, "1", "account.start_date"));
+p.add_schedule_type(ScheduleType::new("month_end", Frequency::Monthly, EndType::NoEnd, "1", "account.start_date").with_day_of_month("31"));
 p.add_scheduled_transaction("monthly_fee", "month_end", Timing::EndOfDay, "monthly_fee", "10");
 let rt = AccountTypeRuntime::new(p)?;
 
@@ -1338,7 +1372,7 @@ let mut p = AccountType::new("upgrade_check");
 p.add_position_type("balance");
 p.add_rate_type("interest").add_tier(d(2027, 1, 1), dec!(1_000_000), dec!(0.02));
 p.add_transaction_type("interest", false).credit("balance");
-p.add_schedule_type(ScheduleType::new("monthly", Frequency::MonthEnd, EndType::NoEnd, "1", "account.start_date"));
+p.add_schedule_type(ScheduleType::new("monthly", Frequency::Monthly, EndType::NoEnd, "1", "account.start_date").with_day_of_month("31"));
 p.add_scheduled_transaction("interest", "monthly", Timing::EndOfDay, "interest",
     "account.balance * accountType.interest.get_rate(value_date, account.balance) / 12");
 let rt = AccountTypeRuntime::new(p)?;
@@ -1379,8 +1413,8 @@ such as [`Error::StalePending`](crate::Error::StalePending) (with
 
 | Stage                         | Variants | Examples                                                                  |
 |-------------------------------|----------|---------------------------------------------------------------------------|
-| building the runtime          | `Formula`, `InvalidProduct` | unknown names, wrong argument counts or type errors in a formula; duplicate rule names; invalid, duplicate or unregistered calendar names, conflicting defaults, or adjusted schedule with no calendars registered; reserved `accountRate` namespace; reserved `start_date` name; a named formula whose name is taken; a cycle of triggers or named formulas |
-| opening an account            | `InvalidParams`, `InvalidRule`, `InvalidProduct`, `Formula` | missing `start_date` or property; unknown property or date; a schedule interval below 1; unknown account calendar, unresolved adjusted schedule, opening occurrence shifting before `start_date`, or shifted maturity cutoff exceeding horizon; invalid `OpenParams::rules` |
+| building the runtime          | `Formula`, `InvalidProduct` | unknown names, wrong argument counts or type errors in a formula; duplicate rule names; invalid, duplicate or unregistered calendar names, conflicting defaults, or adjusted schedule with no calendars registered; reserved `accountRate` namespace; reserved `start_date` name; a named formula whose name is taken or that nests too deep; a cycle of triggers or named formulas; a day of month on a schedule that is not monthly |
+| opening an account            | `InvalidParams`, `InvalidRule`, `InvalidProduct`, `Formula` | missing `start_date` or property; unknown property or date; a schedule interval below 1 or day of month outside 1 to 31; unknown account calendar, unresolved adjusted schedule, opening occurrence shifting before `start_date`, or shifted maturity cutoff exceeding horizon; invalid `OpenParams::rules` |
 | live accounts                 | `InvalidParams`, `UntakenPostings`, `OutsideBackValueWindow`, `StalePending`, `AccountMismatch`, `InvalidRule`, `Arithmetic` | a value date that isn't the open day (`post`) or is outside the back-valuation window; postings not taken before `post_back_valued`, `apply_changes` or `save_state`; a stale `Pending` in `roll` (`PendingStaleReason::DayMismatch(day)` etc.); a state whose `open_day` is before `start_date`, saved under another product, version, shape, mismatched `calendar_hash` or incompatible rules; instalment slots after the open day that don't match the product; solving, fixing or unfixing an instalment on or before the open day (`InvalidParams`) |
 | account changes               | `InvalidRule`, `InvalidParams`, `UntakenPostings`, `OutsideBackValueWindow`, `UnsolvablePayment` | overlapping rule periods; unknown target rule, calendar or `accountRate` table; uncovered `accountRate` reader; trigger cycle or kind conflict; unsolvable loan batch |
 | forecasting & schedule queries| `Formula`, `InvalidParams`, `Arithmetic` | a formula fails on a date (`error calculating accrual on 2025-01-01: division by zero`), including a missing rate tier inside an expression (`Formula`; direct `RateType::get_rate`/`get_fee` returns `InvalidParams`); an external transaction of an unknown type; account schedule queries on an adjusted schedule with no calendar (`InvalidParams`); checked position/fee overflow or unadjustable calendar boundary / fully closed month (`Arithmetic`) |

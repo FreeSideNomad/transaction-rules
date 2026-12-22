@@ -37,7 +37,9 @@
 //! product.add_schedule_type(ScheduleType::new("accrual", Frequency::Daily, EndType::NoEnd, "1", "account.start_date"));
 //! for name in ["interest", "redemption"] {
 //!     product.add_schedule_type(ScheduleType::new(name, Frequency::Monthly, EndType::EndDate, "1",
-//!         "account.start_date + months(1)").with_end_date("account.end_date"));
+//!         "account.start_date + months(1)")
+//!         .with_day_of_month("day(account.start_date)") // the 31st, or the last day of a shorter month
+//!         .with_end_date("account.end_date"));
 //! }
 //! product.add_scheduled_transaction("advance", "advance", Timing::StartOfDay, "advance", "account.advance");
 //! product.add_scheduled_transaction("interestAccrued", "accrual", Timing::EndOfDay, "interestAccrued",
@@ -73,7 +75,9 @@
 //! `account.<position | property | date>`, `account.<property | date>[date]` for explicit lookups,
 //! `account.start_date`, the product's named formulas as `account.<name>`
 //! ([`AccountType::add_named_formula`]), and rate-table methods `accountType.<rate>.get_rate(date, amount)`,
-//! `get_fee(date, from, to)` and `get_daily_fee(users, date)`, plus the [`safe_expr`] built-ins.
+//! `get_fee(date, from, to)` and `get_daily_fee(users, date)`, the interest functions
+//! `year_fraction(convention, from, to)` and
+//! `instalment_fraction(from, to, start_date, months)`, plus the [`safe_expr`] built-ins.
 //!
 //! Applications add their own names with [`AccountTypeRuntime::builder`]: functions, variables,
 //! shared objects (e.g. a holiday [`Calendar`]), per-account objects ([`per_account`]) and extra

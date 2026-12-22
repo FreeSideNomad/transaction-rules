@@ -145,7 +145,6 @@ impl Fnv {
         self.byte(match frequency {
             Frequency::Daily => 0,
             Frequency::Monthly => 1,
-            Frequency::MonthEnd => 2,
             _ => u8::MAX,
         });
         self.byte(match end {
@@ -161,6 +160,7 @@ impl Fnv {
         self.schedule_kind(schedule.frequency, schedule.end_type, schedule.adjustment);
         self.date(schedule.start_date);
         self.bytes(&schedule.interval.to_le_bytes());
+        self.option(schedule.day_of_month, |h, day| h.bytes(&day.to_le_bytes()));
         self.option(schedule.end_date, Self::date);
         self.bytes(&schedule.number_of_repeats.to_le_bytes());
         for dates in [&schedule.include_dates, &schedule.exclude_dates] {
@@ -199,6 +199,7 @@ impl Fnv {
                 );
                 self.str(&definition.interval_expression);
                 self.str(&definition.start_date_expression);
+                self.option(definition.day_of_month_expression.as_deref(), Self::str);
                 self.option(definition.end_date_expression.as_deref(), Self::str);
                 self.option(
                     definition.number_of_repeats_expression.as_deref(),

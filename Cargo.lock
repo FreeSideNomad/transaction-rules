@@ -67,9 +67,7 @@ checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
 
 [[package]]
 name = "business-calendar"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "00b6500db04c661df9b437749415d439bfa1035cc14e4d6c4d6def8d2fa5d6f4"
+version = "0.3.0"
 dependencies = [
  "jiff",
  "serde",
@@ -746,7 +744,3 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
-
-[[patch.unused]]
-name = "business-calendar"
-version = "0.3.0"

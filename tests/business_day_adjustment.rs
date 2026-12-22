@@ -424,7 +424,7 @@ fn schedule_equivalence_across_all_adjustments_calendars_and_frequencies() {
         BusinessDayCalculation::NextBusinessDayThisMonthOrPrevious,
     ];
 
-    // Daily (interval 3), Monthly (31st across non-leap Feb 2027 & leap Feb 2028), MonthEnd (mid-month start!)
+    // Daily (interval 3), Monthly (31st across non-leap Feb 2027 & leap Feb 2028), month end (day 31, mid-month start!)
     let configs = [
         (
             "daily_3",
@@ -443,7 +443,7 @@ fn schedule_equivalence_across_all_adjustments_calendars_and_frequencies() {
         (
             "monthend_mid",
             d(2027, 1, 15),
-            Frequency::MonthEnd,
+            Frequency::Monthly,
             1,
             d(2028, 4, 5),
         ),
@@ -454,6 +454,9 @@ fn schedule_equivalence_across_all_adjustments_calendars_and_frequencies() {
             for (cfg_name, start, freq, interval, to) in &configs {
                 let mut s =
                     Schedule::new(*start, EndType::EndDate, *freq, *interval).with_adjustment(adj);
+                if *cfg_name == "monthend_mid" {
+                    s.day_of_month = Some(31);
+                }
                 s.end_date = Some(*to);
 
                 let all = s.get_all_dates(*to, Some(idx)).unwrap();
@@ -464,7 +467,7 @@ fn schedule_equivalence_across_all_adjustments_calendars_and_frequencies() {
                     "duplicate emitted dates for {cal_name}/{adj:?}/{cfg_name}"
                 );
 
-                // Verify anchor retention for Monthly 31st and mid-month MonthEnd start (M4)
+                // Verify anchor retention for Monthly 31st and mid-month month-end start (M4)
                 if *cfg_name == "monthly_31" && adj == BusinessDayCalculation::AnyDay {
                     assert!(set.contains(&d(2027, 2, 28)));
                     assert!(set.contains(&d(2027, 3, 31)));
@@ -721,10 +724,13 @@ fn c3_raw_forecast_horizon_crossing_weekend() {
     // Counterexample B: Daily interval 2 starting 2020-01-24.
     // Horizon is Fri 2070-01-24 (odd offset 18263 -> NOT a raw occurrence).
     // Sat 2070-01-25 (even offset 18264) is > horizon, so PreviousBusinessDay MUST NOT pull it back to Fri 2070-01-24 in forecast!
-    let mut s_back = Schedule::new(d(2020, 1, 24), EndType::EndRepeats, Frequency::Daily, 2)
+    let mut s_back = Schedule::new(d(2020, 1, 24), EndType::NoEnd, Frequency::Daily, 2)
         .with_adjustment(BusinessDayCalculation::PreviousBusinessDay);
-    s_back.number_of_repeats = 1_000_000;
     assert!(!s_back.is_due(d(2070, 1, 24), Some(&std_idx)).unwrap());
+    // With a number of repeats there is no horizon, so the Saturday is scheduled and moves back.
+    s_back.end_type = EndType::EndRepeats;
+    s_back.number_of_repeats = 1_000_000;
+    assert!(s_back.is_due(d(2070, 1, 24), Some(&std_idx)).unwrap());
 }
 
 // =========================================================================

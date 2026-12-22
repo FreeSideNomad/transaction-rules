@@ -19,7 +19,10 @@ fn schedule(
     start: &str,
     end: Option<&str>,
 ) -> ScheduleType {
-    let s = ScheduleType::new(name, frequency, end_type, "1", start);
+    let mut s = ScheduleType::new(name, frequency, end_type, "1", start);
+    if frequency == Frequency::Monthly {
+        s = s.with_day_of_month("day(account.start_date)");
+    }
     match end {
         Some(e) => s.with_end_date(e),
         None => s,

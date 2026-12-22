@@ -265,6 +265,10 @@ pub struct ScheduleType {
     pub interval_expression: String,
     /// First date, e.g. `"account.start_date + months(1)"`.
     pub start_date_expression: String,
+    /// Day of the month, 1 to 31, that [`Frequency::Monthly`] dates fall on, e.g.
+    /// `"day(account.start_date)"`: the last day of a shorter month, so `"31"` is always the month
+    /// end. Without it they fall on the first date's own day.
+    pub day_of_month_expression: Option<String>,
     /// Last date, for [`EndType::EndDate`].
     pub end_date_expression: Option<String>,
     /// Number of repeats, for [`EndType::EndRepeats`].
@@ -281,6 +285,7 @@ impl Default for ScheduleType {
             calendar_names: Vec::new(),
             interval_expression: String::new(),
             start_date_expression: String::new(),
+            day_of_month_expression: None,
             end_date_expression: None,
             number_of_repeats_expression: None,
         }
@@ -305,6 +310,7 @@ impl ScheduleType {
             calendar_names: Vec::new(),
             interval_expression: interval.into(),
             start_date_expression: start.into(),
+            day_of_month_expression: None,
             end_date_expression: None,
             number_of_repeats_expression: None,
         }
@@ -325,6 +331,12 @@ impl ScheduleType {
         self.calendar_names = names.into_iter().map(Into::into).collect();
         self
     }
+    /// Set the day-of-month expression, for [`Frequency::Monthly`].
+    #[must_use]
+    pub fn with_day_of_month(mut self, expression: &str) -> Self {
+        self.day_of_month_expression = Some(expression.into());
+        self
+    }
     /// Set the end-date expression.
     #[must_use]
     pub fn with_end_date(mut self, expression: &str) -> Self {
@@ -338,11 +350,23 @@ impl ScheduleType {
         self
     }
 
+    /// Refuse a day of month on a schedule that is not monthly.
+    pub(crate) fn check_day_of_month(&self) -> Result<(), String> {
+        if self.day_of_month_expression.is_some() && self.frequency != Frequency::Monthly {
+            return Err(format!(
+                "schedule '{}' has a day of month, which only a monthly schedule can have",
+                self.name
+            ));
+        }
+        Ok(())
+    }
+
     /// The schedule's expressions, each with the type it must give.
     pub(crate) fn expressions(&self) -> impl Iterator<Item = (&str, Type)> {
         [
             (Some(&self.interval_expression), Type::Number),
             (Some(&self.start_date_expression), Type::Date),
+            (self.day_of_month_expression.as_ref(), Type::Number),
             (self.end_date_expression.as_ref(), Type::Date),
             (self.number_of_repeats_expression.as_ref(), Type::Number),
         ]

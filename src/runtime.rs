@@ -10,7 +10,7 @@
 //! let solved = product.calculate_payment(&mut acc, true)?;
 //! ```
 use crate::account::{
-    AccountCore, ForecastAccount, LiveAccount, OpenParams, SolveWindow, check_interval,
+    AccountCore, ForecastAccount, LiveAccount, OpenParams, SolveWindow, check_schedule,
 };
 use crate::calendars::{CalendarRegistration, CalendarRegistry, compute_calendar_hash};
 use crate::error::Error;
@@ -297,7 +297,8 @@ impl RuntimeBuilder {
         self.default_calendars = Some(names.into_iter().map(Into::into).collect());
         self
     }
-    /// A standalone function, e.g. `pmt(rate, n, pv)`.
+    /// A standalone function, e.g. `pmt(rate, n, pv)`. It replaces a built-in one of the same name,
+    /// `year_fraction` included.
     #[must_use]
     pub fn function<F>(mut self, name: &str, arity: Arity, f: F) -> Self
     where
@@ -372,13 +373,17 @@ impl RuntimeBuilder {
     /// A formula does not parse, uses an unknown name, calls something with the wrong number of
     /// arguments, or has a type error: it misuses a value (`account.start_date + 1`), or gives
     /// something other than what its place needs (a number for an amount, interval or number of
-    /// repeats, a date for a schedule date, a bool for a validation or constraint). Duplicate names within a kind of rule, a named formula that
+    /// repeats, a date for a schedule date, a bool for a validation or constraint). Duplicate names within a kind of rule, a day of month on a
+    /// schedule that is not monthly, a named formula that
     /// shares a name with another `account.*` name, reads `transaction` or depends on itself, an
     /// instalment solved for something that is not a number, invalid or unresolved calendar
     /// registrations, trigger cycles and registration of the reserved `accountRate` namespace also
     /// cause errors.
     pub fn build(self) -> Result<AccountTypeRuntime, Error> {
         model::check_names(&self.product)?;
+        for s in &self.product.schedule_types {
+            s.check_day_of_month().map_err(Error::InvalidProduct)?;
+        }
         let calendars =
             CalendarRegistry::build(self.calendars, self.default_calendars, &self.product)?;
         model::check_trigger_cycles(&self.product)?;
@@ -720,7 +725,7 @@ impl AccountTypeRuntime {
             .validate_and_canonicalize(&acc.calendar_names, "account")
             .map_err(Error::InvalidParams)?;
         for (st, s) in p.schedule_types.iter().zip(&acc.schedules) {
-            check_interval(&st.name, s.interval)?;
+            check_schedule(&st.name, s)?;
         }
         acc.bind_base_schedules(self)?;
         acc.collapse_empty_dated();

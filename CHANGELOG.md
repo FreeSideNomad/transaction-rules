@@ -2,32 +2,27 @@
 
 ## 0.5.0 (Unreleased)
 
-- **Moves to `safe-expr` 0.3**: rounding modes (`round(x, 2, 'half_up')`), lambdas over
-  collections an application registers, and type checks when a formula is compiled.
+Breaking, with no migration: products, saved accounts and pending day-ends from 0.4 may be refused.
 
-- **Named formulas.** `AccountType::add_named_formula("total_due", "account.principal_due +
-  account.interest_due")` defines a formula that others read as `account.total_due`: product
-  formulas, account rules, `evaluate` and other named formulas. They are data on the product
-  (`AccountType::named_formulas`, a list of `NamedFormula`), compiled once when the runtime is built
-  and evaluated on each read. Nothing is stored on the account, and `shape_hash` does not cover
-  them, as it covers no other formula. Cycles, names already taken by a position, property, date,
-  `start_date` or another named formula, and any use of `transaction` are refused when the runtime
-  is built.
-- **An instalment can be solved for a named formula**, such as the total of two positions.
-  `InstalmentType::solve_for_zero_position` is renamed `solve_for_zero`, in code and in product
-  JSON. There is no alias: product JSON with the old name is refused.
-
-Behaviour changes:
+- **Schedules come from `business-calendar` 0.3.**
+  - `Frequency::MonthEnd` is removed, in code and JSON. Use `Frequency::Monthly` with day of month
+    31: `.with_day_of_month("31")` on a `ScheduleType`, `.with_day_of_month(31)` on a `Schedule`.
+  - The 50-year horizon applies only to schedules without an end, and to all of those. A schedule
+    with an end date or a number of repeats runs to it. A plain daily schedule without an end used to
+    have no horizon: one that starts before the account now stops before the account does, and a
+    live account open for more than 50 years stops accruing on it.
+  - `Schedule` and `ScheduleType` have a new public field, `day_of_month` and
+    `day_of_month_expression`.
+- `InstalmentType::solve_for_zero_position` is renamed `solve_for_zero`, in code and in product
+  JSON, because it can name a formula. There is no alias: product JSON with the old name is refused.
+- `AccountType` has a new public field, `named_formulas`, and `AccountType::expressions` lists the
+  named formulas first.
 - Formulas are type-checked when the runtime is built, and account rules when they are checked or
   attached. The built-in names have declared types, so `account.start_date + 1` or
   `value_date + account.balance` is refused there and not on the first day it runs. So is a formula
   whose result cannot fit its place: amounts, intervals and numbers of repeats must be numbers,
   schedule dates must be dates, validations and constraints must be bools. A name the application
   registers without a type is checked when the formula runs, as before.
-- An error compiling a product formula says what uses it:
-  ``in expression `...` of scheduled transaction 'interest': ...``.
-- The solver's error for a search range without a sign change says "the balance has the same sign
-  ...", not "the position ...".
 - A product is refused with `Error::InvalidProduct` when a frozen transaction type is posted by
   both the instalment and a scheduled transaction at a different timing (one at start of day, the
   other at end of day). A back-dated re-run reposted that day's stored postings in both phases,
@@ -35,12 +30,36 @@ Behaviour changes:
   `Posted`. Account rules that would add such a scheduled transaction are refused too. Products
   that used this shape must give the scheduled transaction its own frozen type; same-timing
   sharing is unaffected. Found by the 0.4.0 review (TR-001); tests in `tests/code_review_3.rs`.
+- `terms_hash` covers a schedule's day of month, so a pending day-end computed by 0.4 is stale.
+- Error messages say more. A formula that fails to compile says what uses it:
+  ``in expression `...` of scheduled transaction 'interest': ...``. One that fails in a schedule
+  names the schedule, one in a forecast's triggered transaction its type and date, and one an
+  instalment is solved for the solve. The solver's error for a search range without a sign change
+  says "the balance has the same sign ...", not "the position ...".
 
 New:
+- **Named formulas.** `AccountType::add_named_formula("total_due", "account.principal_due +
+  account.interest_due")` defines a formula that others read as `account.total_due`: product
+  formulas, account rules, `evaluate` and other named formulas. They are data on the product, a list
+  of `NamedFormula`, compiled once when the runtime is built and evaluated on each read. Nothing is
+  stored on the account, and `shape_hash` does not cover them, as it covers no other formula.
+  Refused when the runtime is built: cycles, more than 8 levels of nesting, any use of
+  `transaction`, and names already taken by a position, property, date, `start_date` or another
+  named formula. An error while one is evaluated names it and the formula that read it.
+- **An instalment can be solved for a named formula**, such as the total of two positions.
+- **Day of month.** `ScheduleType::with_day_of_month`, an expression such as
+  `day(account.start_date)`: monthly dates fall on that day, or on the last day of a shorter month.
+  A loan first due at `account.start_date + months(1)` no longer drifts to the 29th when it starts
+  on 30 or 31 January. The sample mortgage uses it.
+- **Formula functions** `year_fraction(convention, from, to)` and
+  `instalment_fraction(from, to, start_date, months)`. An application's function of the same name
+  replaces them.
 - `DayCount`: six day-count conventions with an exact `year_fraction` between two dates
   (`YearFraction`, in integers), read from and saved as a code such as `ACT/360`.
 - `instalment_fraction`: the part of a year when each instalment period counts as 30 days a month,
   spread evenly over its actual days, as in Apache Fineract.
+- **Moves to `safe-expr` 0.3**: rounding modes (`round(x, 2, 'half_up')`), lambdas over
+  collections an application registers, and type checks when a formula is compiled.
 
 ## 0.4.0 (2026-12-15)
 

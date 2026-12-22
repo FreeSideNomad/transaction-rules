@@ -149,11 +149,12 @@ fn product_01_everyday_checking_account() {
     p.add_schedule_type(
         ScheduleType::new(
             "month_end",
-            Frequency::MonthEnd,
+            Frequency::Monthly,
             EndType::NoEnd,
             "1",
             "account.start_date",
         )
+        .with_day_of_month("31")
         .with_adjustment(BusinessDayCalculation::PreviousBusinessDay),
     );
     p.add_scheduled_transaction(
@@ -354,11 +355,12 @@ fn product_02_tiered_high_yield_savings_with_wht() {
     p.add_schedule_type(
         ScheduleType::new(
             "month_end",
-            Frequency::MonthEnd,
+            Frequency::Monthly,
             EndType::NoEnd,
             "1",
             "account.start_date",
         )
+        .with_day_of_month("31")
         .with_adjustment(BusinessDayCalculation::NextBusinessDayThisMonthOrPrevious),
     );
     p.add_scheduled_transaction(
@@ -675,11 +677,12 @@ fn product_04_bonus_goal_saver_conditional_bonus() {
     p.add_schedule_type(
         ScheduleType::new(
             "month_end",
-            Frequency::MonthEnd,
+            Frequency::Monthly,
             EndType::NoEnd,
             "1",
             "account.start_date",
         )
+        .with_day_of_month("31")
         .with_adjustment(BusinessDayCalculation::PreviousBusinessDay)
         .with_calendars(["CA"]),
     );
@@ -924,7 +927,7 @@ fn product_06_adjustable_rate_tracker_mortgage() {
         .iter_mut()
         .find(|s| s.name == "redemption")
         .unwrap();
-    red.frequency = Frequency::MonthEnd;
+    red.day_of_month_expression = Some("31".into());
     red.business_day_adjustment = BusinessDayCalculation::NextBusinessDayThisMonthOrPrevious;
     product
         .scheduled_transactions
@@ -1231,7 +1234,7 @@ fn product_08_commercial_balloon_mortgage() {
         .iter_mut()
         .find(|s| s.name == "redemption")
         .unwrap();
-    red.frequency = Frequency::MonthEnd;
+    red.day_of_month_expression = Some("31".into());
     red.business_day_adjustment = BusinessDayCalculation::NextBusinessDayThisMonthOrPrevious;
 
     let rt = AccountTypeRuntime::builder(p)
@@ -2018,11 +2021,12 @@ fn product_13_overdraft_facility_constraint_and_tiered_fee() {
     p.add_schedule_type(
         ScheduleType::new(
             "month_end",
-            Frequency::MonthEnd,
+            Frequency::Monthly,
             EndType::NoEnd,
             "1",
             "account.start_date",
         )
+        .with_day_of_month("31")
         .with_adjustment(BusinessDayCalculation::PreviousBusinessDay)
         .with_calendars(["GB"]),
     );
@@ -2276,13 +2280,16 @@ fn tsys_credit_card_product(max_back_value_days: u32) -> AccountType {
         "1",
         "account.start_date",
     ));
-    p.add_schedule_type(ScheduleType::new(
-        "cycle_cut",
-        Frequency::MonthEnd,
-        EndType::NoEnd,
-        "1",
-        "account.start_date",
-    ));
+    p.add_schedule_type(
+        ScheduleType::new(
+            "cycle_cut",
+            Frequency::Monthly,
+            EndType::NoEnd,
+            "1",
+            "account.start_date",
+        )
+        .with_day_of_month("31"),
+    );
     p.add_schedule_type(
         ScheduleType::new(
             "due_date",
@@ -2772,11 +2779,12 @@ fn product_15_corporate_rcf_with_undrawn_commitment() {
     p.add_schedule_type(
         ScheduleType::new(
             "quarterly_bill",
-            Frequency::MonthEnd,
+            Frequency::Monthly,
             EndType::NoEnd,
             "3",
             "date(2027, 2, 28)",
         )
+        .with_day_of_month("31")
         .with_adjustment(BusinessDayCalculation::NextBusinessDayThisMonthOrPrevious),
     );
     p.add_scheduled_transaction(
@@ -3149,13 +3157,16 @@ fn product_17_escrow_trust_holiday_calendar() {
             "1",
             "account.start_date",
         ));
-        p.add_schedule_type(ScheduleType::new(
-            "month_end",
-            Frequency::MonthEnd,
-            EndType::NoEnd,
-            "1",
-            "account.start_date",
-        ));
+        p.add_schedule_type(
+            ScheduleType::new(
+                "month_end",
+                Frequency::Monthly,
+                EndType::NoEnd,
+                "1",
+                "account.start_date",
+            )
+            .with_day_of_month("31"),
+        );
         p.add_schedule_type(
             ScheduleType::new(
                 "release",
@@ -3485,11 +3496,12 @@ fn product_19_brokerage_margin_account() {
     p.add_schedule_type(
         ScheduleType::new(
             "monthly_settle",
-            Frequency::MonthEnd,
+            Frequency::Monthly,
             EndType::NoEnd,
             "1",
             "account.start_date",
         )
+        .with_day_of_month("31")
         .with_adjustment(BusinessDayCalculation::ClosestBusinessDayOrNext)
         .with_calendars(["US", "JP"]),
     );

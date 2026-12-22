@@ -835,12 +835,13 @@ fn r2_4a_forecast_horizon_parity_with_and_without_rules_and_schedule_mutations()
     s.interval = 2;
     assert!(!s.is_due(d(2025, 2, 1), None).unwrap());
 
-    // Simple daily NoEnd continues past the 50-year horizon, while EndRepeats stops at last_date().
+    // Every NoEnd schedule stops at the 50-year horizon, while EndRepeats runs to its own end.
     let daily_no_end = Schedule::new(d(2025, 1, 1), EndType::NoEnd, Frequency::Daily, 1);
-    assert!(daily_no_end.is_due(d(2075, 1, 2), None).unwrap());
+    assert!(daily_no_end.is_due(d(2075, 1, 1), None).unwrap());
+    assert!(!daily_no_end.is_due(d(2075, 1, 2), None).unwrap());
     let mut daily_repeats = Schedule::new(d(2025, 1, 1), EndType::EndRepeats, Frequency::Daily, 1);
     daily_repeats.number_of_repeats = 1_000_000;
-    assert!(!daily_repeats.is_due(d(2075, 1, 2), None).unwrap());
+    assert!(daily_repeats.is_due(d(2075, 1, 2), None).unwrap());
 
     // Loading state with [null] dated_properties / dated_dates collapses to None so terms_hash matches open.
     let mut p_nulls = AccountType::new("collapse_nulls");

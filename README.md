@@ -46,11 +46,15 @@ credit, treasury bonds, escrow & brokerage margin).
   `account.total_due` in every other formula, in account rules and in `evaluate`. It is saved with
   the product, compiled once, evaluated on each read, and an instalment can be solved for it. See
   the [guide](GUIDE.md#named-formulas).
+- **Day of month:** monthly schedules take a day, such as `day(account.start_date)`, so a loan
+  started on the 31st is due on the 31st or the last day of a shorter month. Day 31 is the month end.
+- **Day counts in formulas:** `year_fraction('30E/360', from, to)` for six conventions, and
+  `instalment_fraction` for Apache Fineract's 30/360. See the [guide](GUIDE.md#day-counts).
 - **Exact arithmetic:** decimal throughout; every posting is rounded to the cent (banker's
   rounding) unless its transaction type keeps maximum precision.
 - **Tiered, value-dated rates, properties and account dates.**
 - **Schedules, business-day adjustment & calendars from
-  [business-calendar 0.2](https://crates.io/crates/business-calendar):** re-exports `Schedule`,
+  [business-calendar 0.3](https://crates.io/crates/business-calendar):** re-exports `Schedule`,
   `Frequency`, `EndType`, `Occurrence`, `HORIZON_YEARS`, `Calendar`, `WeekendMask`,
   `BusinessDayCalculation`, `BusinessDayCalculator`, `CalendarIndex`, `HolidayDate` and
   `CalendarError`, and adds `calendar_namespace`. Schedules support all

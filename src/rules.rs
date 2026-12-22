@@ -1,5 +1,5 @@
 //! Account terms supplied independently of the product.
-use crate::account::{AccountCore, evaluate_schedule};
+use crate::account::{AccountCore, check_schedule, evaluate_schedule};
 use crate::calendars::{bind_schedule, compute_calendar_hash};
 use crate::error::Error;
 use crate::expressions::AccountExpressions;
@@ -579,6 +579,9 @@ fn check_schedule_rule(
     definition: &ScheduleType,
     evaluated: Option<&Schedule>,
 ) -> Result<(), Error> {
+    definition
+        .check_day_of_month()
+        .map_err(Error::InvalidRule)?;
     let ctx_name = format!("schedule '{}'", definition.name);
     let def_canon =
         c.rt.calendars()
@@ -621,12 +624,7 @@ fn check_evaluated_schedule(
     definition: &ScheduleType,
     schedule: &Schedule,
 ) -> Result<(), Error> {
-    if schedule.interval < 1 {
-        return Err(Error::InvalidRule(format!(
-            "schedule '{}' interval must be at least 1, got {}",
-            definition.name, schedule.interval
-        )));
-    }
+    check_schedule(&definition.name, schedule).map_err(|e| Error::InvalidRule(e.to_string()))?;
     if schedule.adjustment != definition.business_day_adjustment {
         return Err(Error::InvalidRule(format!(
             "schedule '{}' evaluated adjustment {:?} does not match definition {:?}",

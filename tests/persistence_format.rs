@@ -17,6 +17,17 @@ fn rejects_transaction_rules_0_2_snapshots() {
     assert!(serde_json::from_str::<Pending>(PENDING).is_err());
 }
 
+/// `Frequency::MonthEnd` is gone: a product that still uses it is refused, not read as something else.
+#[test]
+fn rejects_the_month_end_frequency_of_0_4_products() {
+    let json = serde_json::to_string(&deposit_product()).unwrap();
+    let old = json.replacen(r#""frequency":"Monthly""#, r#""frequency":"MonthEnd""#, 1);
+    assert_ne!(old, json);
+    serde_json::from_str::<AccountType>(&json).unwrap();
+    let e = serde_json::from_str::<AccountType>(&old).unwrap_err();
+    assert!(e.to_string().contains("MonthEnd"), "{e}");
+}
+
 #[test]
 fn reopen_live_checks_product_snapshots_and_open_day() {
     let rt = runtime();

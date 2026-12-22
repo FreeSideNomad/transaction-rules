@@ -69,20 +69,26 @@ pub fn deposit_product() -> AccountType {
         "1",
         "account.start_date",
     ));
-    p.add_schedule_type(ScheduleType::new(
-        "month_end",
-        Frequency::MonthEnd,
-        EndType::NoEnd,
-        "1",
-        "account.start_date",
-    ));
-    p.add_schedule_type(ScheduleType::new(
-        "fee_month_end",
-        Frequency::MonthEnd,
-        EndType::NoEnd,
-        "1",
-        "end_of_month(account.start_date) + days(1)",
-    ));
+    p.add_schedule_type(
+        ScheduleType::new(
+            "month_end",
+            Frequency::Monthly,
+            EndType::NoEnd,
+            "1",
+            "account.start_date",
+        )
+        .with_day_of_month("31"),
+    );
+    p.add_schedule_type(
+        ScheduleType::new(
+            "fee_month_end",
+            Frequency::Monthly,
+            EndType::NoEnd,
+            "1",
+            "end_of_month(account.start_date) + days(1)",
+        )
+        .with_day_of_month("31"),
+    );
     let eod = Timing::EndOfDay;
     p.add_scheduled_transaction(
         "accrual",

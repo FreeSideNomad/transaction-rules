@@ -30,13 +30,16 @@ pub fn fee_test_product(frozen_fee: bool) -> AccountType {
         "1",
         "account.start_date",
     ));
-    p.add_schedule_type(ScheduleType::new(
-        "month_end",
-        Frequency::MonthEnd,
-        EndType::NoEnd,
-        "1",
-        "account.start_date",
-    ));
+    p.add_schedule_type(
+        ScheduleType::new(
+            "month_end",
+            Frequency::Monthly,
+            EndType::NoEnd,
+            "1",
+            "account.start_date",
+        )
+        .with_day_of_month("31"),
+    );
     p.add_scheduled_transaction(
         "accrual",
         "daily",

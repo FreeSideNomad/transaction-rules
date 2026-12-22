@@ -82,7 +82,7 @@ p.add_constraint("covered", "account.balance >= 0", "insufficient_funds");
 
 p.add_schedule_type(ScheduleType::new("daily", Frequency::Daily, EndType::NoEnd, "1", "account.start_date"));
 p.add_schedule_type(
-    ScheduleType::new("month_end", Frequency::MonthEnd, EndType::NoEnd, "1", "account.start_date")
+    ScheduleType::new("month_end", Frequency::Monthly, EndType::NoEnd, "1", "account.start_date").with_day_of_month("31")
         .with_adjustment(BusinessDayCalculation::PreviousBusinessDay),
 );
 p.add_scheduled_transaction(
@@ -200,7 +200,7 @@ p.add_transaction_type("withholding_tax", false).debit("balance").credit("tax_wi
 
 p.add_schedule_type(ScheduleType::new("daily", Frequency::Daily, EndType::NoEnd, "1", "account.start_date"));
 p.add_schedule_type(
-    ScheduleType::new("month_end", Frequency::MonthEnd, EndType::NoEnd, "1", "account.start_date")
+    ScheduleType::new("month_end", Frequency::Monthly, EndType::NoEnd, "1", "account.start_date").with_day_of_month("31")
         .with_adjustment(BusinessDayCalculation::NextBusinessDayThisMonthOrPrevious),
 );
 p.add_scheduled_transaction(
@@ -398,7 +398,7 @@ p.add_transaction_type("bonus_payout", false).credit("balance").frozen();
 
 p.add_schedule_type(ScheduleType::new("daily", Frequency::Daily, EndType::NoEnd, "1", "account.start_date"));
 p.add_schedule_type(
-    ScheduleType::new("month_end", Frequency::MonthEnd, EndType::NoEnd, "1", "account.start_date")
+    ScheduleType::new("month_end", Frequency::Monthly, EndType::NoEnd, "1", "account.start_date").with_day_of_month("31")
         .with_adjustment(BusinessDayCalculation::PreviousBusinessDay)
         .with_calendars(["CA"]),
 );
@@ -542,7 +542,7 @@ assert!(rt.position(&acc, "principal")? <= dec!(0));
 * **Model blueprint:**
   * **Positions:** `principal`, `accrued`, `interest_capitalized`
   * **Properties / Dates:** `advance`, `payment`, `margin` (value-dated), `end_date`
-  * **Schedules & Calendar:** `accrual` (`AnyDay`), `redemption` (`Frequency::MonthEnd`,
+  * **Schedules & Calendar:** `accrual` (`AnyDay`), `redemption` (`Monthly` on day 31,
     `NextBusinessDayThisMonthOrPrevious` via `OpenParams::with_calendars(["GB"])`)
   * **Accrual formula:** `account.principal * (accountType.interest.get_rate(value_date, account.principal) + account.margin) / 365`
 
@@ -559,7 +559,7 @@ let mut product: AccountType = serde_json::from_str(&json).unwrap();
 product.name = "arm_mortgage".into();
 product.add_property_type("margin");
 let red = product.schedule_types.iter_mut().find(|s| s.name == "redemption").unwrap();
-red.frequency = Frequency::MonthEnd;
+red.day_of_month_expression = Some("31".into());
 red.business_day_adjustment = BusinessDayCalculation::NextBusinessDayThisMonthOrPrevious;
 product.scheduled_transactions.iter_mut().find(|s| s.name == "interestAccrued").unwrap().amount_expression =
     "account.principal * (accountType.interest.get_rate(value_date, account.principal) + account.margin) / 365".into();
@@ -596,7 +596,7 @@ assert!(rt.position(&acc, "principal")? <= dec!(0));
 
 * **Design & production notes:** Implicit `account.margin` reads the latest value on or before
   `value_date`, so historic accruals before `2028-01-31` remain untouched when `calculate_payment_from`
-  re-solves from `2028-01-31`. Modified Following on `MonthEnd` keeps every UK mortgage collection
+  re-solves from `2028-01-31`. Modified Following on month ends keeps every UK mortgage collection
   inside its contractual calendar month.
 
 ---
@@ -643,14 +643,17 @@ p.add_schedule_type(ScheduleType::new("advance", Frequency::Daily, EndType::EndD
     .with_end_date("account.start_date"));
 p.add_schedule_type(ScheduleType::new("daily", Frequency::Daily, EndType::NoEnd, "1", "account.start_date"));
 p.add_schedule_type(ScheduleType::new("io_sched", Frequency::Monthly, EndType::EndDate, "1", "account.start_date + months(1)")
+        .with_day_of_month("day(account.start_date)")
     .with_end_date("account.io_end")
     .with_adjustment(BusinessDayCalculation::NextBusinessDay)
     .with_calendars(["CA"]));
 p.add_schedule_type(ScheduleType::new("amort_sched", Frequency::Monthly, EndType::EndDate, "1", "account.io_end + months(1)")
+        .with_day_of_month("day(account.start_date)")
     .with_end_date("account.end_date")
     .with_adjustment(BusinessDayCalculation::NextBusinessDay)
     .with_calendars(["CA"]));
 p.add_schedule_type(ScheduleType::new("redemption", Frequency::Monthly, EndType::EndDate, "1", "account.start_date + months(1)")
+        .with_day_of_month("day(account.start_date)")
     .with_end_date("account.end_date")
     .with_adjustment(BusinessDayCalculation::NextBusinessDay)
     .with_calendars(["CA"]));
@@ -719,7 +722,7 @@ assert_eq!(rt.position(&acc, "principal")?, dec!(0));
 * **Model blueprint:**
   * **Positions:** `principal`, `accrued`, `interest_capitalized`
   * **Properties / Dates:** `advance`, `end_date`
-  * **Schedules & Calendars:** `accrual` (`AnyDay`), `redemption` (`Frequency::MonthEnd`,
+  * **Schedules & Calendars:** `accrual` (`AnyDay`), `redemption` (`Monthly` on day 31,
     `NextBusinessDayThisMonthOrPrevious` on joint `["US", "GB"]` via `OpenParams::with_calendars`)
   * **Instalment:** `Timing::StartOfDay` on `redemption`, with the adjusted maturity slot fixed to the
     balloon principal (`$150,000`) via `fix_instalment`.
@@ -738,7 +741,7 @@ let json = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/example
 let mut p: AccountType = serde_json::from_str(&json).unwrap();
 p.name = "commercial_balloon".into();
 let red = p.schedule_types.iter_mut().find(|s| s.name == "redemption").unwrap();
-red.frequency = Frequency::MonthEnd;
+red.day_of_month_expression = Some("31".into());
 red.business_day_adjustment = BusinessDayCalculation::NextBusinessDayThisMonthOrPrevious;
 
 let rt = AccountTypeRuntime::builder(p).calendar(us).calendar(gb).build()?;
@@ -810,6 +813,7 @@ p.add_schedule_type(ScheduleType::new("init", Frequency::Daily, EndType::EndDate
     .with_end_date("account.start_date"));
 p.add_schedule_type(ScheduleType::new("daily", Frequency::Daily, EndType::NoEnd, "1", "account.start_date"));
 p.add_schedule_type(ScheduleType::new("repay", Frequency::Monthly, EndType::EndDate, "1", "account.start_date + months(1)")
+        .with_day_of_month("day(account.start_date)")
     .with_end_date("account.maturity")
     .with_adjustment(BusinessDayCalculation::NextBusinessDay));
 
@@ -911,6 +915,7 @@ p.add_schedule_type(ScheduleType::new("init", Frequency::Daily, EndType::EndDate
 p.add_schedule_type(ScheduleType::new("daily", Frequency::Daily, EndType::NoEnd, "1", "account.start_date"));
 p.add_schedule_type(
     ScheduleType::new("monthly", Frequency::Monthly, EndType::EndDate, "1", "account.start_date + months(1)")
+        .with_day_of_month("day(account.start_date)")
         .with_end_date("account.maturity")
         .with_adjustment(BusinessDayCalculation::NextBusinessDayThisMonthOrPrevious)
         .with_calendars(["DE"]),
@@ -1007,6 +1012,7 @@ p.add_schedule_type(ScheduleType::new("promo_check", Frequency::Daily, EndType::
     .with_end_date("account.promo_end")
     .with_adjustment(BusinessDayCalculation::NextBusinessDay));
 p.add_schedule_type(ScheduleType::new("monthly", Frequency::Monthly, EndType::EndDate, "1", "account.start_date + months(1)")
+        .with_day_of_month("day(account.start_date)")
     .with_end_date("account.maturity")
     .with_adjustment(BusinessDayCalculation::NextBusinessDay));
 
@@ -1115,6 +1121,7 @@ p.add_schedule_type(ScheduleType::new("grace_cap", Frequency::Daily, EndType::En
     .with_end_date("account.repayment_start")
     .with_adjustment(BusinessDayCalculation::NextBusinessDay));
 p.add_schedule_type(ScheduleType::new("repay", Frequency::Monthly, EndType::EndDate, "1", "account.repayment_start + months(1)")
+        .with_day_of_month("day(account.repayment_start)")
     .with_end_date("account.maturity")
     .with_adjustment(BusinessDayCalculation::NextBusinessDay));
 
@@ -1207,7 +1214,7 @@ p.add_constraint("within_limit", "account.balance >= -account.overdraft_limit", 
 
 p.add_schedule_type(ScheduleType::new("daily", Frequency::Daily, EndType::NoEnd, "1", "account.start_date"));
 p.add_schedule_type(
-    ScheduleType::new("month_end", Frequency::MonthEnd, EndType::NoEnd, "1", "account.start_date")
+    ScheduleType::new("month_end", Frequency::Monthly, EndType::NoEnd, "1", "account.start_date").with_day_of_month("31")
         .with_adjustment(BusinessDayCalculation::PreviousBusinessDay)
         .with_calendars(["GB"]),
 );
@@ -1278,7 +1285,7 @@ assert_eq!(rt.position(&acc, "balance")?, dec!(-1016.66));
   * **Properties:** `credit_limit` (value-dated), `min_due_floor`
   * **Rate tables:** `purchase_apr` (`18.25%`), `cash_apr` (`25.55%`), `bt_apr` (`14.60%`),
     `cash_advance_fee` (`3%`)
-  * **Schedules & Calendar:** `daily` (`AnyDay`), `cycle_cut` (`MonthEnd`, `AnyDay`),
+  * **Schedules & Calendar:** `daily` (`AnyDay`), `cycle_cut` (`Monthly` on day 31, `AnyDay`),
     `due_date` (`Monthly`, `NextBusinessDay` on runtime default `"US"`)
   * **Constraints:** `credit_limit`:
     `account.purchases + account.cash_advances + account.balance_transfers + account.fees + account.billed_interest <= account.credit_limit`
@@ -1354,7 +1361,7 @@ p.add_trigger_transaction("alloc_5_bt", "payment", "pay_bt",
     "min(account.payment_clearing, max(0, account.balance_transfers))");
 
 p.add_schedule_type(ScheduleType::new("daily", Frequency::Daily, EndType::NoEnd, "1", "account.start_date"));
-p.add_schedule_type(ScheduleType::new("cycle_cut", Frequency::MonthEnd, EndType::NoEnd, "1", "account.start_date"));
+p.add_schedule_type(ScheduleType::new("cycle_cut", Frequency::Monthly, EndType::NoEnd, "1", "account.start_date").with_day_of_month("31"));
 p.add_schedule_type(
     ScheduleType::new("due_date", Frequency::Monthly, EndType::NoEnd, "1", "account.start_date + months(1) + days(14)")
         .with_adjustment(BusinessDayCalculation::NextBusinessDay),
@@ -1454,7 +1461,7 @@ assert_eq!(rt.position(&acc, "billed_interest")?, dec!(17.10));
   * **Positions:** `drawn`, `accrued_interest`, `accrued_commitment`, `billed_interest`, `billed_commitment`
   * **Properties:** `facility_limit`
   * **Rate tables:** `drawn_rate` (`7.30%`), `commitment_rate` (`0.73%`)
-  * **Schedules & Calendars:** `daily` (`AnyDay`), `quarterly_bill` (`Frequency::MonthEnd`,
+  * **Schedules & Calendars:** `daily` (`AnyDay`), `quarterly_bill` (`Monthly` on day 31,
     interval `"3"`, `NextBusinessDayThisMonthOrPrevious` via `OpenParams::with_calendars(["US", "GB"])`)
   * **Constraints:** `within_limit`: `account.drawn >= 0 && account.drawn <= account.facility_limit`
 
@@ -1486,7 +1493,7 @@ p.add_constraint("within_limit", "account.drawn >= 0 && account.drawn <= account
 
 p.add_schedule_type(ScheduleType::new("daily", Frequency::Daily, EndType::NoEnd, "1", "account.start_date"));
 p.add_schedule_type(
-    ScheduleType::new("quarterly_bill", Frequency::MonthEnd, EndType::NoEnd, "3", "date(2027, 2, 28)")
+    ScheduleType::new("quarterly_bill", Frequency::Monthly, EndType::NoEnd, "3", "date(2027, 2, 28)").with_day_of_month("31")
         .with_adjustment(BusinessDayCalculation::NextBusinessDayThisMonthOrPrevious),
 );
 p.add_scheduled_transaction(
@@ -1726,7 +1733,7 @@ p.add_transaction_type("custody_fee", false).debit("escrow_balance").credit("cus
 p.add_transaction_type("release", false).debit("escrow_balance").credit("disbursed");
 
 p.add_schedule_type(ScheduleType::new("daily", Frequency::Daily, EndType::NoEnd, "1", "account.start_date"));
-p.add_schedule_type(ScheduleType::new("month_end", Frequency::MonthEnd, EndType::NoEnd, "1", "account.start_date"));
+p.add_schedule_type(ScheduleType::new("month_end", Frequency::Monthly, EndType::NoEnd, "1", "account.start_date").with_day_of_month("31"));
 p.add_schedule_type(
     ScheduleType::new("release", Frequency::Daily, EndType::EndDate, "1", "account.release_date")
         .with_end_date("account.release_date")
@@ -1908,7 +1915,7 @@ assert_eq!(rt.position(&acc, "face_value")?, dec!(0));
   * **Properties:** `custody_units` (value-dated)
   * **Rate tables:** `margin_rate` (`7.30%`), `custody_fee` (`0..=10` units at `$28/unit/mo`,
     `10..=1000` units at `$14/unit/mo`)
-  * **Schedules & Calendars:** `daily` (`AnyDay`), `monthly_settle` (`Frequency::MonthEnd`,
+  * **Schedules & Calendars:** `daily` (`AnyDay`), `monthly_settle` (`Monthly` on day 31,
     `ClosestBusinessDayOrNext` on joint `["US", "JP"]`)
 
 ```rust
@@ -1945,7 +1952,7 @@ p.add_transaction_type("settle_custody", false).credit("settled_custody_fee").de
 
 p.add_schedule_type(ScheduleType::new("daily", Frequency::Daily, EndType::NoEnd, "1", "account.start_date"));
 p.add_schedule_type(
-    ScheduleType::new("monthly_settle", Frequency::MonthEnd, EndType::NoEnd, "1", "account.start_date")
+    ScheduleType::new("monthly_settle", Frequency::Monthly, EndType::NoEnd, "1", "account.start_date").with_day_of_month("31")
         .with_adjustment(BusinessDayCalculation::ClosestBusinessDayOrNext)
         .with_calendars(["US", "JP"]),
 );
