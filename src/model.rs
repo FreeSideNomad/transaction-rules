@@ -182,6 +182,10 @@ pub struct Rule {
 
 /// A kind of transaction and the positions it moves.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is a separate field of the product's JSON"
+)]
 pub struct TransactionType {
     /// Name used by schedules, triggers and external transactions.
     pub name: String,

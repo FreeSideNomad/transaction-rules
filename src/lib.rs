@@ -7,9 +7,13 @@
 //! It can also run an account live: post one transaction at a time, advance a day at a time,
 //! back-value within a window and save compact state ([`AccountTypeRuntime::open_live`]).
 //!
+//! Products that share most of their rules can be one [`AccountTypeDefinition`] with strategies and a small
+//! [`Product`] each. What positions and formulas cannot hold, such as a list of invoices, goes into an
+//! [`Extension`]: application code with its own state per account.
+//!
 //! The [`guide`] explains the daily processing order, rounding, schedules, payment solving,
-//! live accounts, account rules, the JSON format and saving accounts. The [`products`] catalog
-//! provides 20 complete financial-product blueprints with runnable examples (retail & term deposits,
+//! live accounts, account rules, strategies, extensions, the JSON format and saving accounts. The [`products`] catalog
+//! provides 21 complete financial-product blueprints with runnable examples (retail & term deposits,
 //! mortgages, consumer loans & leases, credit cards & revolving credit, and treasury bonds, escrow
 //! & brokerage margin).
 //!

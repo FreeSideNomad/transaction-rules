@@ -29,7 +29,7 @@ assert_eq!(runtime.position(&account, "principal")?, Decimal::ZERO);
 See the [documentation](https://docs.rs/transaction-rules) for a complete, runnable mortgage example,
 the [guide](GUIDE.md) for the daily processing order, rounding, schedules, payment solving, the
 JSON product format ([sample](examples/products/mortgage.json)), saving accounts and account rules,
-and the [product catalog](PRODUCTS.md) for 20 complete financial-product blueprints with runnable
+and the [product catalog](PRODUCTS.md) for 21 complete financial-product blueprints with runnable
 examples (deposits & term deposits, mortgages, consumer loans & leases, credit cards & revolving
 credit, treasury bonds, escrow & brokerage margin).
 
@@ -65,6 +65,14 @@ credit, treasury bonds, escrow & brokerage margin).
   `default_calendars`, `ScheduleType::with_adjustment` / `.with_calendars`, and
   `OpenParams::with_calendars`. Standalone calendars offer checked `try_get_*` methods.
   Combine calendars with `CalendarIndex::intersection` or `CalendarIndex::from_calculators`.
+- **Account types with strategies (0.6):** write what a family of products shares once, name what differs as
+  strategies (`"interest": ["capitalized", "paid"]`), and keep each product as a small file of choices. See the
+  [guide](GUIDE.md#account-types-with-strategies) and the
+  [sample files](examples/products/savings).
+- **Extensions (0.6):** registered Rust code with its own typed state for each account, for what positions and formulas
+  cannot hold, such as open invoices and which payment settled them. The engine saves the state, takes it back in
+  time and runs its days again for a late entry, so corrections come out as adjustments without code for them. See the
+  [guide](GUIDE.md#extensions).
 - **Extensible without forking:** register functions, variables, shared objects, per-account
   objects and rate-table methods on `AccountTypeRuntime::builder`.
 - **Checked up front:** unknown names, wrong argument counts and type errors (such as

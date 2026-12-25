@@ -1,13 +1,14 @@
 # Financial Product Catalog
 
-Twenty complete, realistic financial products modeled with `transaction-rules` `0.3.0`. Every
+Twenty-one complete, realistic financial products modeled with `transaction-rules`. The first twenty use features up
+to `0.3.0`; number 21 is a family of products on one account type (`0.6.0`). Every
 product models interest, yield, or finance charges and includes its business overview, structural
 blueprint (`AccountType` configuration), a runnable doc-test with exact assertions, and design
 notes for production ledgers and loan origination systems.
 
 ## Summary Index
 
-| # | Product | Category | Mode | Key `0.3.0` Features |
+| # | Product | Category | Mode | Key Features |
 |---|---------|----------|------|----------------------|
 | 1 | [Everyday Interest-Bearing Checking Account](#1-everyday-interest-bearing-checking-account) | Retail & Term Deposits | `LiveAccount` | Tiered `maximum_precision` credit interest + monthly cap, waivable `frozen` monthly fee, `balance >= 0` constraint, `RuleAction::Add` capped standing order (`account:<name>`), `Suppress` waiver, `PreviousBusinessDay` on runtime default `"US"` |
 | 2 | [Tiered High-Yield Savings Account with Withholding Tax](#2-tiered-high-yield-savings-account-with-withholding-tax) | Retail & Term Deposits | `LiveAccount` | Tiered `get_fee` interest, `maximum_precision` accrual, frozen capitalisation & triggered tax via dated `account.tax_rate`, `post_back_valued`, `NextBusinessDayThisMonthOrPrevious` via `OpenParams::with_calendars(["GB"])` |
@@ -29,6 +30,7 @@ notes for production ledgers and loan origination systems.
 | 18 | [Fixed-Coupon Treasury Bond](#18-fixed-coupon-treasury-bond) | Treasury Bonds, Escrow & Custody | `LiveAccount` | Face-value position, unadjusted daily coupon accrual, Modified Following (`NextBusinessDayThisMonthOrPrevious`) coupons + `NextBusinessDay` redemption via `OpenParams::with_calendars(["US", "CA"])`, rollover via `AccountChange::Date` |
 | 19 | [Brokerage Margin Account with Tiered Margin Interest & Custody Fee](#19-brokerage-margin-account-with-tiered-margin-interest--custody-fee) | Treasury Bonds, Escrow & Custody | `LiveAccount` | `cash` & `margin_loan` positions, daily margin interest, `RuleAction::Add` `Rate` (`accountRate.<name>`), tiered daily custody fee via `get_daily_fee`, back-dated `apply_changes`, `ClosestBusinessDayOrNext` monthly settlement on joint `["US", "JP"]` |
 | 20 | [Treasury Target-Balance Sweeping Account](#20-treasury-target-balance-sweeping-account) | Treasury Bonds, Escrow & Custody | `LiveAccount` | `operating` & `sweep_reserve` positions, EOD excess sweep & shortfall pull-back with `min`/`max` on joint `["US", "DE"]` (`NextBusinessDay`) via `default_calendars`, unadjusted daily yield accrual (`AnyDay`), `accountRate` negotiated bonus tier |
+| 21 | [Savings Family: Growth Saver & Income Saver](#21-savings-family-growth-saver--income-saver) | Product Families | `LiveAccount` | One `AccountTypeDefinition` with strategies for interest and withdrawal charges, two `Product`s of a few lines, `values`, an inactive transaction type |
 
 The *Mode* column names the account type each example uses. Since `0.3.2` the instalment products
 (5–12) also run as a `LiveAccount`: `open_live` stores the instalment slots, `advance` posts them
@@ -259,7 +261,7 @@ assert_eq!(rt.position(&acc, "balance")?, dec!(20034.00));
   * **Positions:** `principal`, `accrued`, `payouts`, `penalties`
   * **Dates:** `maturity` (value-dated)
   * **Rate tables:** `cd_rate` (`3.65%`), `early_penalty` (`2%`)
-  * **Transaction types:** `fund`, `early_withdrawal` (triggers `penalty`), `accrual` (`maximum_precision`),
+  * **Transaction types:** `fund`, `withdrawals` (triggers `penalty`), `accrual` (`maximum_precision`),
     `maturity_payout` (credits `payouts`, debits `principal` and `accrued`)
   * **Schedules & Calendar:** `daily` accrual (`AnyDay`, `StartOfDay`) and `maturity_sched`
     (`NextBusinessDay` on `"US"`, `start = "account.maturity"`, `end = "account.maturity"`, `EndOfDay`)
@@ -281,7 +283,7 @@ p.add_rate_type("cd_rate").add_tier(d(2027, 1, 1), dec!(10_000_000), dec!(0.0365
 p.add_rate_type("early_penalty").add_tier(d(2027, 1, 1), dec!(10_000_000), dec!(0.02));
 
 p.add_transaction_type("fund", false).credit("principal");
-p.add_transaction_type("early_withdrawal", false).debit("principal")
+p.add_transaction_type("withdrawals", false).debit("principal")
     .validate("value_date < account.maturity", "use_maturity_payout")
     .validate("transaction.amount <= account.principal", "exceeds_principal");
 p.add_transaction_type("penalty", false).debit("principal").credit("penalties");
@@ -310,7 +312,7 @@ p.add_scheduled_transaction(
     "round(account.accrued, 2)",
 );
 p.add_trigger_transaction(
-    "early_pen", "early_withdrawal", "penalty",
+    "early_pen", "withdrawals", "penalty",
     "accountType.early_penalty.get_fee(value_date, 0, transaction.amount)",
 );
 
@@ -324,7 +326,7 @@ rt.post(&mut acc, &ExternalTransaction {
 rt.advance(&mut acc, d(2027, 1, 6))?;
 // Take 1,000 early on Jan 6 -> 2% penalty (20) reduces principal from 9,000 to 8,980.
 assert_eq!(rt.post(&mut acc, &ExternalTransaction {
-    transaction_type: "early_withdrawal".into(), amount: dec!(1000), value_date: d(2027, 1, 6), detail: None,
+    transaction_type: "withdrawals".into(), amount: dec!(1000), value_date: d(2027, 1, 6), detail: None,
 })?, PostOutcome::Posted);
 assert_eq!(rt.position(&acc, "penalties")?, dec!(20));
 assert_eq!(rt.position(&acc, "principal")?, dec!(8980));
@@ -2160,3 +2162,115 @@ assert_eq!(rt.position(&acc, "accrued")?, dec!(18.4)); // 10.00 + 8.40
   weekends and US/German bank holidays, while `business_day` (`NextBusinessDay` on `["US", "DE"]`)
   restricts cash sweeps to days when both clearing systems are open. Zero-balance accounts (`ZBA`)
   are the special case where `target_balance` is `0`.
+
+---
+
+## Category F — Product Families
+
+### 21. Savings Family: Growth Saver & Income Saver
+
+* **Business overview:** A bank sells one kind of savings account in several versions. The *growth saver* adds
+  its interest to the balance each month. The *income saver* pays it out, charges for each withdrawal and wants a larger
+  minimum balance. All rules that they share are written once.
+* **Model blueprint:**
+  * **Account type:** `savings`, with two strategies: `interest` (`capitalized` or `paid`) and `withdrawals`
+    (`free` or `charged`)
+  * **Positions:** `balance`, `accrued`
+  * **Properties:** `annual_rate`
+  * **Values that a product can set:** `minimum_balance`, `withdrawal_charge`
+  * **Products:** `growth_saver` and `income_saver`, a few lines of JSON each
+
+```rust
+use transaction_rules::*;
+use rust_decimal_macros::dec;
+use serde_json::{from_value, json};
+
+let account_type: AccountTypeDefinition = from_value(json!({
+    "name": "savings", "version": 1,
+    "strategies": { "interest": ["capitalized", "paid"], "withdrawals": ["free", "charged"] },
+    "positions": ["balance", "accrued"],
+    "properties": ["annual_rate"],
+    "values": { "minimum_balance": "0", "withdrawal_charge": "0" },
+    "transaction_types": [
+        { "name": "deposit", "maximum_precision": false, "rules": [["Credit", "balance"]] },
+        { "name": "withdrawal", "maximum_precision": false, "rules": [["Debit", "balance"]] },
+        { "name": "charge", "maximum_precision": false, "rules": [["Debit", "balance"]],
+          "active_when": { "withdrawals": "charged" } },
+        { "name": "interest_accrued", "maximum_precision": true, "rules": [["Credit", "accrued"]] },
+        { "name": "interest_capitalized", "maximum_precision": false, "rules": [["Debit", "accrued"], ["Credit", "balance"]],
+          "active_when": { "interest": "capitalized" } },
+        { "name": "interest_paid", "maximum_precision": false, "rules": [["Debit", "accrued"]],
+          "active_when": { "interest": "paid" } }
+    ],
+    "schedule_types": [
+        { "name": "nights", "frequency": "Daily", "end_type": "NoEnd", "interval_expression": "1",
+          "start_date_expression": "account.start_date" },
+        { "name": "month_ends", "frequency": "Monthly", "end_type": "NoEnd", "interval_expression": "1",
+          "start_date_expression": "account.start_date", "day_of_month_expression": "31" }
+    ],
+    "scheduled_transactions": [
+        { "name": "accrual", "schedule": "nights", "timing": "EndOfDay", "transaction_type": "interest_accrued",
+          "amount_expression": "account.balance * account.annual_rate / 365" },
+        { "name": "capitalize", "schedule": "month_ends", "timing": "EndOfDay", "transaction_type": "interest_capitalized",
+          "amount_expression": "account.accrued", "active_when": { "interest": "capitalized" } },
+        { "name": "pay_out", "schedule": "month_ends", "timing": "EndOfDay", "transaction_type": "interest_paid",
+          "amount_expression": "account.accrued", "active_when": { "interest": "paid" } }
+    ],
+    "triggered_transactions": [
+        { "name": "charge", "trigger": "withdrawal", "generated": "charge",
+          "amount_expression": "account.withdrawal_charge", "active_when": { "withdrawals": "charged" } }
+    ],
+    "constraints": [
+        { "name": "minimum", "expression": "account.balance >= account.minimum_balance", "reason": "below_minimum" }
+    ],
+    "max_back_value_days": 31
+})).unwrap();
+
+let growth: Product = from_value(json!({
+    "name": "growth_saver", "version": 1, "account_type": "savings", "account_type_version": 1,
+    "choices": { "interest": "capitalized", "withdrawals": "free" }
+})).unwrap();
+let income: Product = from_value(json!({
+    "name": "income_saver", "version": 1, "account_type": "savings", "account_type_version": 1,
+    "choices": { "interest": "paid", "withdrawals": "charged" },
+    "values": { "minimum_balance": "5000", "withdrawal_charge": "15" }
+})).unwrap();
+
+let d = |month, day| Date::new(2027, month, day).unwrap();
+let open = |product: &Product| -> Result<_, Error> {
+    let rt = AccountTypeRuntime::new(account_type.resolve(product)?)?;
+    let mut acc = rt.open_live(OpenParams::new(d(1, 1)).with_property("annual_rate", dec!(0.0365)))?;
+    rt.post(&mut acc, &ExternalTransaction::new("deposit", dec!(10_000), d(1, 1)))?;
+    rt.advance(&mut acc, d(2, 1))?; // 31 nights at 1.00
+    Ok((rt, acc))
+};
+let withdrawal = |amount| ExternalTransaction::new("withdrawal", amount, d(2, 1));
+
+let (rt, mut acc) = open(&growth)?;
+assert_eq!(rt.position(&acc, "balance")?, dec!(10_031));
+rt.post(&mut acc, &withdrawal(dec!(10_000)))?;
+assert_eq!(rt.position(&acc, "balance")?, dec!(31)); // no charge, no minimum
+// this product has no charge: nobody can enter one
+assert!(rt.post(&mut acc, &ExternalTransaction::new("charge", dec!(15), d(2, 1))).is_err());
+
+let (rt, mut acc) = open(&income)?;
+assert_eq!(rt.position(&acc, "balance")?, dec!(10_000)); // 31.00 was paid out
+let refused = rt.post(&mut acc, &withdrawal(dec!(5_000)))?; // with the charge 4,985 would be left
+assert!(matches!(refused, PostOutcome::Rejected { ref reason, .. } if reason == "below_minimum"));
+rt.post(&mut acc, &withdrawal(dec!(1_000)))?;
+assert_eq!(rt.position(&acc, "balance")?, dec!(8_985));
+
+// A product that forgets a choice is refused before there is an account.
+let mut forgot = growth.clone();
+forgot.choices.remove("withdrawals");
+assert_eq!(
+    account_type.resolve(&forgot).unwrap_err().to_string(),
+    "product 'growth_saver': it makes no choice for strategy 'withdrawals'"
+);
+# Ok::<(), transaction_rules::Error>(())
+```
+
+* **Design & production notes:** Keep the account type and the products as files, and let a test resolve and build every
+  product. Transaction types keep their numbers in all products of the family, so one ledger mapping serves all of them. A
+  number that differs belongs in `values`, a rule that differs in a strategy. If a customer agrees something else, use an
+  account rule, not another product.

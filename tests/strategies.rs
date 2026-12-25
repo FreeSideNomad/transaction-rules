@@ -7,10 +7,10 @@ use rust_decimal_macros::dec;
 use serde_json::{Value, json};
 use transaction_rules::*;
 
-const DEPOSIT: &str = include_str!("strategies/deposit.json");
-const GROWTH: &str = include_str!("strategies/growth_saver.json");
+const DEPOSIT: &str = include_str!("../examples/products/savings/account_type.json");
+const GROWTH: &str = include_str!("../examples/products/savings/growth_saver.json");
 const GROWTH_IN_FULL: &str = include_str!("strategies/growth_saver_in_full.json");
-const INCOME: &str = include_str!("strategies/income_saver.json");
+const INCOME: &str = include_str!("../examples/products/savings/income_saver.json");
 const INCOME_IN_FULL: &str = include_str!("strategies/income_saver_in_full.json");
 
 fn read<T: serde::de::DeserializeOwned>(json: &str) -> T {
@@ -692,7 +692,7 @@ fn a_choice_brings_the_setting_it_needs() {
     refused(&definition, "yes", &json!({}), "is in its config too");
 }
 
-/// Fineract's three kinds of product: nothing over what was applied for, 50 % more, or 10,000 more.
+/// Three products with one rule: nothing over what was applied for, 50 % more, or 10,000 more.
 /// C3767: 1,000 applied for and 50 % more is 1,500, so after 1,200 there are 300 left and 301 is
 /// refused. C3769: 1,000 and 10,000 more, so after 9,900 there are 1,100 left and 1,200 is refused.
 #[test]

@@ -581,7 +581,7 @@ fn find(set: &[Bound], name: &str, value: &str) -> Option<Field> {
 fn check_fields(bound: &Bound) -> Result<(), String> {
     let mut seen = BTreeSet::new();
     let fields = bound.numbers.iter().chain(&bound.dates);
-    for name in [&bound.name].into_iter().chain(fields.clone()) {
+    for name in std::iter::once(&bound.name).chain(fields.clone()) {
         if !can_be_read(name) {
             return Err(format!("has the name '{name}', which no formula can read"));
         }

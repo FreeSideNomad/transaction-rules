@@ -1,31 +1,46 @@
 # Changelog
 
-## Unreleased
+## 0.6.0 (2026-12-25)
 
-- **Extensions**: code with its own state for each account, set up in the product (`extensions`) and
-  registered with `RuntimeBuilder::extension`. See the guide. New: `Extension`, `ExtensionContext`,
-  `ExtensionEvent`, `ExtensionSettings`, `ExtensionStates`, `StateMut`,
-  `AccountCore::extension_state` and `AccountTypeRuntime::check_run_again`. Nothing changes for other products.
-- **Several extensions in one product** run in the order that `AccountType::extension_order` states; it
-  must have each of them once. An extension can read the numbers and dates of those before it
-  (`Extension::reads`, `Extension::dates` and `date`, `ExtensionContext::number`, `date` and
-  `date_if_any`).
-- **Changed numbers of extensions**: a product lists in `ExtensionSettings::publish` which ones to publish;
-  `AccountTypeRuntime::published_numbers` and `number_changes` tell which of them a call changed.
-- `ExternalTransaction` has a new field, `detail`: JSON for the extensions. `take_details` returns the
-  details of what was posted, by sequence. The calls that take a history take a `PostingHistory`, which
-  has the postings and these details; a list of postings converts to it.
-- `AccountState`, `Transaction`, `ExternalTransaction` and `Pending` can be stored in binary formats that
-  do not describe themselves, such as `postcard`. Before, they were written but could not be read back.
-  Their JSON now has the fields that are empty too; older JSON still reads.
-- An extension can read a named formula for a day to come, by the terms in force on the day of the
-  event (`ExtensionContext::number_on`, `Extension::reads_on`).
-- **Account types with strategies.** `AccountTypeDefinition` holds what products share and
-  `Product` what one of them chooses; `resolve` makes the full `AccountType` of both. New with them:
-  `Conditional`, `Choices`, `ExtensionOfType` and `Setting`. See `docs/design/strategies.md`.
-- `Extension::check` no longer sees transaction types that are not active with the product's choices, and an
-  account rule cannot post one.
+Two new concepts: account types with strategies, and extensions. A product that uses neither gives the same
+postings as with 0.5.0, and what 0.5.0 saved loads.
+
+Breaking, in Rust code only:
+
+- `ExternalTransaction` has a new public field, `detail`: write `detail: None`, or use the new
+  `ExternalTransaction::new`.
+- `AccountType` (`extensions`, `extension_order`), `TransactionType` (`inactive`), `AccountState` and `Pending`
+  (`extensions` and the snapshots of them) have new public fields. This matters where they are written out in full.
+- `post_back_valued`, `reverse` and `apply_changes` take `impl Into<PostingHistory>`. `&Vec<Transaction>`, slices and arrays
+  convert; for another container pass a slice.
 - `serde_json` is now a dependency, for the configuration and the saved state of extensions.
+
+New:
+- **Account types with strategies.** An `AccountTypeDefinition` holds what a family of products shares, and names what
+  differs as strategies with choices. `active_when` on a transaction type, schedule, scheduled or triggered transaction,
+  named formula or setting of an extension says for which choices it applies. A `Product` is a small file with its choices, its
+  `values` and its settings of extensions. `AccountTypeDefinition::resolve` makes the full `AccountType` of both and refuses
+  what does not fit together. Also new: `Conditional`, `Choices`, `ExtensionOfType` and `Setting`. See the guide and number 21
+  of the product catalog.
+- **Extensions**: code with its own typed state for each account, set up in the product (`AccountType::extensions`)
+  and registered with `RuntimeBuilder::extension`. It hears the start and end of each day and every posting, and
+  answers with postings. Formulas read its numbers and dates as `account.<extension>.<name>`. The state is saved with the
+  account and taken back in time for late entries, reversals and changes of terms, so that adjustments come from
+  back-valuing as before. New: `Extension`, `ExtensionContext`, `ExtensionEvent`, `ExtensionSettings`, `ExtensionStates`,
+  `StateMut`, `AccountCore::extension_state` and, for tests, `AccountTypeRuntime::check_run_again`. See the guide.
+- **Several extensions in one product** run in the order of `AccountType::extension_order`. One can read the numbers and
+  dates of those before it.
+- **An extension can look ahead**: due dates to come, and a named formula for a day to come
+  (`ExtensionContext::number_on`), by the terms in force on the day of the event.
+- **Changed numbers of extensions**: a product lists in `ExtensionSettings::publish` what the outside wants to hear of, and
+  `AccountTypeRuntime::published_numbers` and `number_changes` tell what a call changed.
+- **`ExternalTransaction::detail`**: JSON for the extensions, such as the invoice that a payment is for.
+  `AccountTypeRuntime::take_details` returns it by sequence. Store it, and pass it with the postings in a `PostingHistory`.
+- **`TransactionType::inactive`**: a type that the product does not have, but that keeps its place. Nothing can post it.
+- `ExternalTransaction::new` and `with_detail`.
+- `AccountState`, `Transaction`, `ExternalTransaction`, `Details` and `Pending` can be stored in binary formats that do not
+  describe themselves, such as `postcard`. Before, they were written but could not be read back. Their JSON now has the
+  fields that are empty too.
 
 ## 0.5.0 (2026-12-22)
 
