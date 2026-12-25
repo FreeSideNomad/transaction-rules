@@ -383,12 +383,11 @@ impl ExtensionStates {
 impl PartialEq for ExtensionStates {
     fn eq(&self, other: &Self) -> bool {
         match (self.0.as_deref(), other.0.as_deref()) {
-            (None, None) => true,
             (Some(Repr::Open(a)), Some(Repr::Open(b))) => {
                 a.len() == b.len()
                     && a.iter().zip(b).all(|(a, b)| match (a, b) {
                         (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a.same(&**b),
-                        (a, b) => a.is_none() && b.is_none(),
+                        _ => false, // no state is compared while its extension runs
                     })
             }
             _ => matches!((self.stored(), other.stored()), (Ok(a), Ok(b)) if a == b),

@@ -7,6 +7,7 @@ use rust_decimal_macros::dec;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU32, Ordering};
 use transaction_rules::*;
 
 /// Posts a fee each night, remembers what payments were for, and fails on one day.
@@ -92,6 +93,70 @@ impl Extension for Other {
         }
         Ok(Vec::new())
     }
+}
+
+/// Writes down what it hears, and starts with a term of the account.
+struct Diary;
+
+/// What `Diary` does that an extension must not do: something else each time.
+static TIMES: AtomicU32 = AtomicU32::new(0);
+
+impl Extension for Diary {
+    const NAME: &'static str = "diary";
+    const VERSION: u32 = 1;
+    /// `""`, or what to do differently each time: `"state"` or `"posting"`.
+    type Config = String;
+    type State = Vec<String>;
+
+    fn check(_: &String, _: &AccountType) -> Result<(), Error> {
+        Ok(())
+    }
+    fn open(_: &String, context: &ExtensionContext) -> Result<Vec<String>, Error> {
+        Ok(vec![format!("limit {}", context.number("limit")?)])
+    }
+    fn on_event(
+        wrong: &String,
+        context: &ExtensionContext,
+        event: &ExtensionEvent,
+        mut diary: StateMut<Self>,
+    ) -> Result<Vec<(String, Decimal)>, Error> {
+        let what = match event {
+            ExtensionEvent::StartOfDay => "start",
+            ExtensionEvent::EndOfDay => "end",
+            ExtensionEvent::Transaction {
+                transaction_type, ..
+            } => {
+                let times = TIMES.fetch_add(1, Ordering::Relaxed);
+                if wrong == "posting" {
+                    return Ok(vec![("hidden".into(), times.into())]);
+                }
+                if wrong == "state" {
+                    diary.push(times.to_string());
+                }
+                transaction_type
+            }
+            _ => "?",
+        };
+        diary.push(format!("{} {what}", context.day().day()));
+        Ok(Vec::new())
+    }
+}
+
+fn diary(wrong: &str) -> AccountTypeRuntime {
+    let mut p = runtime(1, &[]).product().clone();
+    p.add_property_type("limit");
+    p.add_position_type("hidden");
+    let hidden = p.add_transaction_type("hidden", false);
+    hidden.credit("hidden").internal();
+    let settings = json!({"version": 1, "config": wrong});
+    let settings = serde_json::from_value(settings).unwrap();
+    p.extensions.insert("diary".into(), settings);
+    let builder = AccountTypeRuntime::builder(p).extension::<Diary>();
+    builder.build().unwrap()
+}
+
+fn limit() -> OpenParams {
+    OpenParams::new(d(1, 1)).with_property("limit", dec!(5))
 }
 
 fn d(month: i8, day: i8) -> Date {
@@ -207,8 +272,88 @@ fn a_state_that_was_never_json_loads_like_one_that_was() {
         (other, "there is no saved state of extension 'other'"),
     ] {
         let state = old.save_state(&open(&old)).unwrap();
-        let says = rt.load_state(state).unwrap_err().to_string();
-        assert!(says.contains(why), "{says}");
+        for state in [json(&state), state] {
+            let says = rt.load_state(state).unwrap_err().to_string();
+            assert!(says.contains(why), "{says}");
+        }
+    }
+}
+
+/// Within one runtime a state stays what it is. This one cannot be JSON.
+#[test]
+fn a_state_of_this_runtime_is_not_converted() {
+    let rt = runtime(1, &[("other", json!({}))]);
+    let mut acc = open(&rt);
+    rt.post(&mut acc, &deposit(dec!(5), d(1, 1))).unwrap();
+    rt.take_postings(&mut acc).unwrap();
+    let pending = rt.pending(&acc).unwrap();
+    rt.roll(&mut acc, &pending).unwrap();
+    let state = rt.save_state(&acc).unwrap();
+    assert!(serde_json::to_string(&state).is_err());
+    let loaded = rt.load_state(state).unwrap();
+    assert_eq!(loaded.extension_state::<Other>().unwrap().len(), 1);
+    assert!(format!("{loaded:?}").contains("[\"other\"]"));
+}
+
+/// The events of a day come in the same order live and in a forecast.
+#[test]
+fn a_forecast_tells_an_extension_the_same() {
+    let rt = diary("");
+    let payment = deposit(dec!(5), d(1, 1));
+    let mut live = rt.open_live(limit()).unwrap();
+    rt.post(&mut live, &payment).unwrap();
+    rt.advance(&mut live, d(1, 3)).unwrap();
+    let expected = [
+        "limit 5",
+        "1 start",
+        "1 deposit",
+        "1 end",
+        "2 start",
+        "2 end",
+        "3 start",
+    ];
+    assert_eq!(live.extension_state::<Diary>().unwrap(), &expected);
+
+    let mut forecast = rt.open(limit()).unwrap();
+    let external = [(d(1, 1), vec![payment])].into();
+    rt.forecast_with_external(&mut forecast, d(1, 3), &external)
+        .unwrap();
+    assert_eq!(forecast.extension_state::<Diary>().unwrap(), &expected);
+}
+
+/// The state from before the first day is made again, with the terms as they are now.
+#[test]
+fn a_term_changed_from_the_first_day_leaves_no_old_copy() {
+    let rt = diary("");
+    let mut acc = rt.open_live(limit()).unwrap();
+    rt.advance(&mut acc, d(1, 3)).unwrap();
+    let change = AccountChange::Property {
+        name: "limit".into(),
+        from: d(1, 1),
+        value: dec!(99),
+    };
+    rt.apply_changes(&mut acc, &[change], &[]).unwrap();
+    assert_eq!(acc.extension_state::<Diary>().unwrap()[0], "limit 99");
+    let state = rt.save_state(&acc).unwrap();
+    let days: Vec<_> = state.extension_snapshots.iter().map(|(d, _)| *d).collect();
+    assert_eq!(days, [d(1, 1), d(1, 2), d(1, 3)]);
+    assert!(!format!("{:?}", state.extension_snapshots).contains("limit 5"));
+    rt.check_run_again(&acc, d(1, 1), &[]).unwrap();
+}
+
+/// Something that is different each time on the last day only: no copy of a day shows it.
+#[test]
+fn check_run_again_looks_at_the_last_day() {
+    for (wrong, why) in [
+        ("state", "another extension state"),
+        ("posting", "other balances"),
+    ] {
+        let rt = diary(wrong);
+        let mut acc = rt.open_live(limit()).unwrap();
+        rt.post(&mut acc, &deposit(dec!(5), d(1, 1))).unwrap();
+        let history = rt.take_postings(&mut acc).unwrap();
+        let says = rt.check_run_again(&acc, d(1, 1), &history).unwrap_err();
+        assert!(says.to_string().contains(why), "{says}");
     }
 }
 
