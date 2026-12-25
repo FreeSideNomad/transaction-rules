@@ -2,6 +2,7 @@
 use crate::account::{AccountCore, ForecastAccount};
 use crate::error::Error;
 use crate::expressions::Expressions;
+use crate::extension::{self, ExtensionEvent};
 use crate::model::{AccountType, ExternalTransaction, Op, Timing, Transaction};
 use crate::plan::{Plan, eval_expr};
 use business_calendar::{HORIZON_YEARS, horizon};
@@ -59,25 +60,82 @@ pub fn apply_rules(
     Ok(())
 }
 
-fn create_transaction(
+/// Where a posting comes from.
+enum Origin<'a> {
+    /// Outside, with its detail.
+    External(Option<&'a serde_json::Value>),
+    Product,
+    /// An extension, or a trigger of its posting: extensions do not hear it.
+    Extension,
+}
+
+/// Tell the extensions of an event on `d` and post what they answer.
+#[cold]
+fn tell_extensions(
+    p: &AccountType,
+    b: &Expressions,
+    acc: &mut ForecastAccount,
+    d: Date,
+    event: &ExtensionEvent,
+) -> Result<(), Error> {
+    for i in 0..acc.core.plan.extensions.iter().len() {
+        for (tt, amount) in extension::hear(p, b, &mut acc.core, i, d, event)? {
+            create_transaction(p, b, acc, tt, d, amount, &Origin::Extension)?;
+        }
+    }
+    Ok(())
+}
+
+/// Tell the extensions of the last posting.
+#[cold]
+fn tell_of_posting(
+    p: &AccountType,
     b: &Expressions,
     acc: &mut ForecastAccount,
     tt: usize,
     value_date: Date,
     amount: Decimal,
-    system: bool,
+    origin: &Origin,
+) -> Result<(), Error> {
+    let (external, detail) = match *origin {
+        Origin::Extension => return Ok(()),
+        Origin::Product => (false, None),
+        Origin::External(detail) => (true, detail),
+    };
+    let event = ExtensionEvent::Transaction {
+        transaction_type: &p.transaction_types[tt].name,
+        amount,
+        external,
+        detail,
+    };
+    tell_extensions(p, b, acc, value_date, &event)
+}
+
+fn create_transaction(
+    p: &AccountType,
+    b: &Expressions,
+    acc: &mut ForecastAccount,
+    tt: usize,
+    value_date: Date,
+    amount: Decimal,
+    origin: &Origin,
 ) -> Result<(), Error> {
     // every posting is rounded as its transaction type says; triggers see the posted amount
     let amount = round_for(&acc.core.plan, tt, amount);
     apply_rules(&mut acc.core, tt, value_date, amount)?;
+    let external = matches!(origin, Origin::External(_));
     acc.core.transactions.push(Transaction {
         value_date,
         action_date: value_date,
         transaction_type: crate::model::type_index(tt),
         amount,
-        system_generated: system,
+        system_generated: !external,
         ..Default::default()
     });
+    if !acc.core.plan.extensions.is_empty() {
+        tell_of_posting(p, b, acc, tt, value_date, amount, origin)?;
+    }
+    let origin = if external { &Origin::Product } else { origin };
     for k in 0..acc.core.plan.triggers[tt].len() {
         let entry = &acc.core.plan.triggers[tt][k];
         if !entry.active.on(value_date) {
@@ -92,7 +150,7 @@ fn create_transaction(
                     acc.core.plan.tx_names[entry.generated]
                 )))
             })?;
-        create_transaction(b, acc, entry.generated, value_date, amount, true)?;
+        create_transaction(p, b, acc, entry.generated, value_date, amount, origin)?;
     }
     Ok(())
 }
@@ -104,6 +162,9 @@ fn run_scheduled(
     value_date: Date,
     timing: Timing,
 ) -> Result<(), Error> {
+    if timing == Timing::StartOfDay && !acc.core.plan.extensions.is_empty() {
+        tell_extensions(p, b, acc, value_date, &ExtensionEvent::StartOfDay)?;
+    }
     let off = acc.core.offset(value_date);
     for k in 0..acc.core.plan.scheduled_for(timing).len() {
         let entry = &acc.core.plan.scheduled_for(timing)[k];
@@ -125,15 +186,18 @@ fn run_scheduled(
             })?;
         amount = round_for(&acc.core.plan, tt, amount); // skip zero amounts unless the transaction sets a position
         if !amount.is_zero() || acc.core.plan.tx_sets_position[tt] {
-            create_transaction(b, acc, tt, value_date, amount, true)?;
+            create_transaction(p, b, acc, tt, value_date, amount, &Origin::Product)?;
         }
     }
     if let Some((it, tt, _, _)) = acc.core.plan.instalment {
         if it == timing {
             if let Some(Some(inst)) = acc.instalments.get(off).copied() {
-                create_transaction(b, acc, tt, value_date, inst.amount, true)?;
+                create_transaction(p, b, acc, tt, value_date, inst.amount, &Origin::Product)?;
             }
         }
+    }
+    if timing == Timing::EndOfDay && !acc.core.plan.extensions.is_empty() {
+        tell_extensions(p, b, acc, value_date, &ExtensionEvent::EndOfDay)?;
     }
     Ok(())
 }
@@ -148,7 +212,15 @@ fn run_external(
     if let Some(list) = external.get(&value_date) {
         for t in list {
             let tt = p.transaction_type(&t.transaction_type)?;
-            create_transaction(b, acc, tt, value_date, t.amount, false)?;
+            create_transaction(
+                p,
+                b,
+                acc,
+                tt,
+                value_date,
+                t.amount,
+                &Origin::External(t.detail.as_deref()),
+            )?;
         }
     }
     Ok(())
@@ -182,7 +254,7 @@ pub fn forecast_with_external(
             format!("external transaction value date {early} is before the start date {d}")
         }));
     }
-    acc.reset();
+    acc.reset(p, b)?;
     if !resumed {
         // a live account's business date has had its start of day
         run_scheduled(p, b, acc, d, Timing::StartOfDay)?;

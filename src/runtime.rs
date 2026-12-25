@@ -15,9 +15,12 @@ use crate::account::{
 use crate::calendars::{CalendarRegistration, CalendarRegistry, compute_calendar_hash};
 use crate::error::Error;
 use crate::expressions::{AccountExpressions, Expressions};
+use crate::extension::{Extension, ExtensionSet, NumberChange, Registered, registered};
 use crate::forecast;
 use crate::live::{self, Pending, PostOutcome};
-use crate::model::{self, AccountType, ExternalTransaction, RateType, Transaction};
+use crate::model::{
+    self, AccountType, Details, ExternalTransaction, PostingHistory, RateType, Transaction,
+};
 use crate::named::NamedFormulas;
 use crate::namespaces::{
     ACCOUNT_RATE_ROOT, AccountRateNamespace, RateMethods, reserved_rate_root_error,
@@ -40,7 +43,7 @@ type Registration = Box<dyn FnOnce(&mut Environment<AccountCore>)>;
 
 mod sealed {
     use super::{
-        AccountChange, AccountTypeRuntime, Applied, Date, Decimal, Error, Solved, Transaction,
+        AccountChange, AccountTypeRuntime, Applied, Date, Decimal, Error, PostingHistory, Solved,
     };
 
     pub trait Sealed {
@@ -48,7 +51,7 @@ mod sealed {
             &mut self,
             rt: &AccountTypeRuntime,
             changes: &[AccountChange],
-            history: &[Transaction],
+            history: PostingHistory,
         ) -> Result<Applied, Error>;
         /// The first day a solve may change: the start date, or the day after a live business date.
         fn first_solvable(&self) -> Result<Date, Error>;
@@ -89,7 +92,7 @@ impl sealed::Sealed for LiveAccount {
         &mut self,
         rt: &AccountTypeRuntime,
         changes: &[AccountChange],
-        history: &[Transaction],
+        history: PostingHistory,
     ) -> Result<Applied, Error> {
         rt.apply_changes_live(self, changes, history)
     }
@@ -162,7 +165,7 @@ impl sealed::Sealed for ForecastAccount {
         &mut self,
         rt: &AccountTypeRuntime,
         changes: &[AccountChange],
-        _history: &[Transaction],
+        _history: PostingHistory,
     ) -> Result<Applied, Error> {
         rt.apply_changes_forecast(self, changes)
     }
@@ -261,9 +264,18 @@ pub struct RuntimeBuilder {
     calendars: Vec<CalendarRegistration>,
     default_calendars: Option<Vec<String>>,
     expression_cache_capacity: usize,
+    extensions: Vec<Registered>,
 }
 
 impl RuntimeBuilder {
+    /// Register the code of an [`Extension`], for a product that sets it up in
+    /// [`AccountType::extensions`].
+    #[must_use]
+    pub fn extension<T: Extension>(mut self) -> Self {
+        self.extensions.push(registered::<T>());
+        self
+    }
+
     /// Register a concrete [`Calendar`] for business-day schedule adjustment.
     #[must_use]
     pub fn calendar(mut self, calendar: Calendar) -> Self {
@@ -379,7 +391,9 @@ impl RuntimeBuilder {
     /// shares a name with another `account.*` name, reads `transaction` or depends on itself, an
     /// instalment solved for something that is not a number, invalid or unresolved calendar
     /// registrations, trigger cycles and registration of the reserved `accountRate` namespace also
-    /// cause errors.
+    /// cause errors, and so does an extension that is not registered, has another version, refuses its
+    /// configuration, reads one that does not run before it, lacks a number that the product publishes or is
+    /// used together with a frozen transaction type, and an [`extension_order`](AccountType::extension_order) without each of them once.
     pub fn build(self) -> Result<AccountTypeRuntime, Error> {
         model::check_names(&self.product)?;
         for s in &self.product.schedule_types {
@@ -389,9 +403,14 @@ impl RuntimeBuilder {
             CalendarRegistry::build(self.calendars, self.default_calendars, &self.product)?;
         model::check_trigger_cycles(&self.product)?;
         model::check_kinds(&self.product)?;
+        let extensions = ExtensionSet::build(&self.product, &self.extensions)?;
         let named = NamedFormulas::new(&self.product);
-        let mut product_env =
-            standard_environment(&self.product, self.rate_methods.clone(), named.clone());
+        let mut product_env = standard_environment(
+            &self.product,
+            self.rate_methods.clone(),
+            named.clone(),
+            extensions.clone(),
+        );
         for r in self.registrations {
             r(&mut product_env);
         }
@@ -401,8 +420,11 @@ impl RuntimeBuilder {
         let mut account_env = product_env.clone();
         account_env.namespace(AccountRateNamespace::permissive(self.rate_methods.clone()));
         let expressions = Expressions::prepare_with(&self.product, product_env, named)?;
+        extensions.check_reads_on(expressions.named())?;
         let runtime_id = NEXT_RUNTIME_ID.fetch_add(1, Ordering::Relaxed);
-        let plan = Arc::new(build_product_plan(&self.product, &expressions, runtime_id)?);
+        let mut plan = build_product_plan(&self.product, &expressions, runtime_id)?;
+        plan.extensions = extensions;
+        let plan = Arc::new(plan);
         let shape_hash = self.product.shape_hash();
         let rule_hashes = crate::issued::rule_hashes(&self.product);
         Ok(AccountTypeRuntime {
@@ -432,6 +454,7 @@ impl AccountTypeRuntime {
             calendars: Vec::new(),
             default_calendars: None,
             expression_cache_capacity: AccountExpressions::DEFAULT_CAPACITY,
+            extensions: Vec::new(),
         }
     }
 
@@ -663,11 +686,11 @@ impl AccountTypeRuntime {
         live::post(&self.ctx(), acc, tx)
     }
 
-    /// Compact state for storage. Take the postings first: untaken postings aren't part of it.
+    /// Compact state for storage. Take the postings and details first: untaken ones aren't part of it.
     ///
     /// # Errors
     ///
-    /// Not a live account of this runtime; postings not taken yet.
+    /// Not a live account of this runtime; postings or details not taken yet.
     pub fn save_state(&self, acc: &LiveAccount) -> Result<AccountState, Error> {
         self.check_live(acc)?;
         state::save(&self.product, self.shape_hash, acc)
@@ -693,6 +716,7 @@ impl AccountTypeRuntime {
     pub fn load_state(&self, state: AccountState) -> Result<LiveAccount, Error> {
         let mut acc = state::load(&self.product, self.shape_hash, self.plan(), state)?;
         self.restore_plan(&mut acc.core)?;
+        acc.load_states()?;
         acc.check_instalments(&self.product)?;
         acc.terms_hash = acc.live_terms_hash();
         Ok(acc)
@@ -768,9 +792,8 @@ impl AccountTypeRuntime {
 
     /// Post one external transaction with a value date before the business date (at most
     /// `max_back_value_days` back): re-run the days from its value date with it included.
-    /// `history` is every stored posting with a value date on or after `tx.value_date`
-    /// (adjustments included), as returned earlier by `take_postings`. Returns `tx`, its
-    /// triggered postings and an adjustment per (value date, recomputed type) that changed. A
+    /// `history` is every stored posting with a value date on or after `tx.value_date` (adjustments
+    /// included), as returned earlier by `take_postings`. Returns `tx`, its triggered postings and an adjustment per (value date, recomputed type) that changed. A
     /// rejection or an error leaves the account unchanged.
     ///
     /// # Errors
@@ -779,15 +802,89 @@ impl AccountTypeRuntime {
     /// date is not before the business date, is before the start date or is too far back; the
     /// history is not exactly what was issued for the days run again; one of those days was posted
     /// under a product version with other position rules; a formula fails.
-    pub fn post_back_valued(
+    pub fn post_back_valued<'a>(
         &self,
         acc: &mut LiveAccount,
         tx: &ExternalTransaction,
-        history: &[Transaction],
+        history: impl Into<PostingHistory<'a>>,
     ) -> Result<PostOutcome, Error> {
         self.check_live(acc)?;
         self.check_external(tx)?;
-        live::post_back_valued(&self.ctx(), acc, tx, history)
+        live::post_back_valued(&self.ctx(), acc, tx, history.into())
+    }
+
+    /// The numbers of extensions that the product [publishes](crate::ExtensionSettings::publish), as they
+    /// are on the business date. Keep them before a call, for
+    /// [`number_changes`](Self::number_changes) after it. Empty if the product publishes none.
+    ///
+    /// # Errors
+    ///
+    /// Not a live account of this runtime.
+    pub fn published_numbers(&self, acc: &LiveAccount) -> Result<Vec<Decimal>, Error> {
+        self.check_live(acc)?;
+        let numbers = self
+            .plan
+            .extensions
+            .published(&acc.states, acc.business_date);
+        Ok(numbers.map(|(_, _, value)| value).collect())
+    }
+
+    /// Which published numbers a call to this runtime changed. `before` is what
+    /// [`published_numbers`](Self::published_numbers) gave before the call.
+    ///
+    /// Only the values on the business date are compared, before and now. When a late entry makes days
+    /// run again, that is one change, not one for each day; and an advance over several days does not
+    /// tell of a number that changed and changed back.
+    ///
+    /// # Errors
+    ///
+    /// Not a live account of this runtime; `before` is not of this product.
+    pub fn number_changes(
+        &self,
+        before: &[Decimal],
+        acc: &LiveAccount,
+    ) -> Result<Vec<NumberChange>, Error> {
+        self.check_live(acc)?;
+        let numbers = self
+            .plan
+            .extensions
+            .published(&acc.states, acc.business_date);
+        let now: Vec<_> = numbers.collect();
+        if now.len() != before.len() {
+            return Err(Error::InvalidParams(format!(
+                "{} published numbers to compare, but the product has {}",
+                before.len(),
+                now.len()
+            )));
+        }
+        let mut changes = Vec::new();
+        for (&before, (extension, number, after)) in before.iter().zip(now) {
+            if before != after {
+                let name = format!("{extension}.{number}");
+                changes.push(NumberChange {
+                    name,
+                    before,
+                    after,
+                });
+            }
+        }
+        Ok(changes)
+    }
+
+    /// Test that an account's days give the same again: run them from `from` on a copy, and compare
+    /// every posting, balance and extension state. For tests of an [`Extension`].
+    ///
+    /// # Errors
+    ///
+    /// Something differs; or as [`post_back_valued`](Self::post_back_valued).
+    pub fn check_run_again<'a>(
+        &self,
+        acc: &LiveAccount,
+        from: Date,
+        history: impl Into<PostingHistory<'a>>,
+    ) -> Result<(), Error> {
+        self.check_live(acc)?;
+        live::check_run_again(&self.ctx(), acc, from, history.into())
     }
 
     /// Reverse one external posting, such as a returned cheque, a bounced payment or a keying error, and everything it triggered: run the days from its value date again without it.
@@ -823,14 +920,14 @@ impl AccountTypeRuntime {
     /// issued for the days run again; one of those days was posted under a product version with other
     /// position rules; a formula fails. An error leaves the account
     /// unchanged.
-    pub fn reverse(
+    pub fn reverse<'a>(
         &self,
         acc: &mut LiveAccount,
         sequence: u64,
-        history: &[Transaction],
+        history: impl Into<PostingHistory<'a>>,
     ) -> Result<(), Error> {
         self.check_live(acc)?;
-        live::reverse(&self.ctx(), acc, sequence, history)
+        live::reverse(&self.ctx(), acc, sequence, history.into())
     }
 
     /// Apply a batch of changes atomically to a [`LiveAccount`] or [`ForecastAccount`].
@@ -859,20 +956,20 @@ impl AccountTypeRuntime {
     /// requires a missing snapshot; on a forecast account, the loan cannot be repaid by its
     /// maturity with the instalments on or after the affected date, or the re-solve fails. Any
     /// error leaves the account unchanged.
-    pub fn apply_changes<A: ChangeableAccount>(
+    pub fn apply_changes<'a, A: ChangeableAccount>(
         &self,
         acc: &mut A,
         changes: &[AccountChange],
-        history: &[Transaction],
+        history: impl Into<PostingHistory<'a>>,
     ) -> Result<Applied, Error> {
-        acc.apply_changes(self, changes, history)
+        acc.apply_changes(self, changes, history.into())
     }
 
     fn apply_changes_live(
         &self,
         acc: &mut LiveAccount,
         changes: &[AccountChange],
-        history: &[Transaction],
+        history: PostingHistory,
     ) -> Result<Applied, Error> {
         self.check_live(acc)?;
         if !acc.core.transactions.is_empty() {
@@ -885,7 +982,9 @@ impl AccountTypeRuntime {
                 core: next_core,
                 business_date: acc.business_date,
                 next_sequence: acc.next_sequence,
+                details: acc.details.clone(),
                 snapshots: acc.snapshots.clone(),
+                state_snapshots: acc.state_snapshots.clone(),
                 issued: acc.issued.clone(),
                 instalments: acc.instalments.clone(),
                 adjusted_last: acc.adjusted_last,
@@ -992,7 +1091,7 @@ impl AccountTypeRuntime {
                     if balance.abs() >= Decimal::new(1, 2) {
                         return Err(unsolvable());
                     }
-                    next.reset();
+                    next.reset(&self.product, &self.expressions)?;
                 }
             } else if next.has_instalment_between(a, cutoff) {
                 solved = Some(solver::calculate_payment_from(
@@ -1019,7 +1118,7 @@ impl AccountTypeRuntime {
                 if balance.abs() >= Decimal::new(1, 2) {
                     return Err(unsolvable());
                 }
-                next.reset();
+                next.reset(&self.product, &self.expressions)?;
             }
         }
         Ok(solved)
@@ -1060,6 +1159,18 @@ impl AccountTypeRuntime {
     pub fn take_postings(&self, acc: &mut LiveAccount) -> Result<Vec<Transaction>, Error> {
         self.check_live(acc)?;
         Ok(std::mem::take(&mut acc.core.transactions))
+    }
+
+    /// Remove and return the [details](ExternalTransaction::detail) of the external postings since
+    /// the last call. Store them with the postings, and pass both in a [`PostingHistory`]. If the
+    /// application enters no details, there is nothing to take.
+    ///
+    /// # Errors
+    ///
+    /// Not a live account of this runtime.
+    pub fn take_details(&self, acc: &mut LiveAccount) -> Result<Details, Error> {
+        self.check_live(acc)?;
+        Ok(std::mem::take(&mut acc.details))
     }
 
     /// The account type.

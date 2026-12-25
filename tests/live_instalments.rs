@@ -16,6 +16,7 @@ fn ext(tx_type: &str, amount: Decimal, value_date: Date) -> ExternalTransaction 
         transaction_type: tx_type.into(),
         amount,
         value_date,
+        detail: None,
     }
 }
 
@@ -555,13 +556,13 @@ fn state_round_trips_with_instalments() {
     assert_eq!(loaded.positions(), live.positions());
     assert_eq!(reopened.positions(), live.positions());
 
-    // The state of a product without an instalment keeps its 0.3.1 shape.
+    // The state of a product without an instalment has an empty list.
     let deposit_rt = common::deposit::runtime();
     let deposit = deposit_rt
         .open_live(OpenParams::new(d(2027, 1, 1)))
         .unwrap();
     let json = serde_json::to_value(deposit_rt.save_state(&deposit).unwrap()).unwrap();
-    assert!(json.get("instalments").is_none());
+    assert_eq!(json["instalments"], serde_json::json!([]));
 
     // Shape and terms checks still hold for an instalment state.
     let mut other = state.clone();

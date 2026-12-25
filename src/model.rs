@@ -1,5 +1,6 @@
 //! Product configuration types, rate tables, transaction data and product validation.
 use crate::error::Error;
+use crate::extension::ExtensionSettings;
 use business_calendar::{BusinessDayCalculation, EndType, Frequency};
 use jiff::civil::Date;
 use rust_decimal::Decimal;
@@ -485,6 +486,13 @@ pub struct AccountType {
     /// Checked after every external posting and its triggers; a false rule rejects the posting.
     #[serde(default)]
     pub constraints: Vec<Rule>,
+    /// Extensions by name, with their configuration; see [`Extension`](crate::Extension).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extensions: BTreeMap<String, ExtensionSettings>,
+    /// The names of the extensions in the order in which they run. A product with more than one must
+    /// give it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extension_order: Vec<String>,
 }
 
 pub fn index_of(names: &[String], name: &str, what: &str) -> Result<usize, Error> {
@@ -701,6 +709,7 @@ pub struct Transaction {
     /// Index into [`AccountType::transaction_types`]; see [`AccountType::transaction_type_name`].
     pub transaction_type: u16,
     /// Amount as posted: rounded to the cent unless the type keeps maximum precision.
+    #[serde(with = "crate::text")]
     pub amount: Decimal,
     /// Posted by the engine (schedule, trigger, instalment, adjustment) rather than supplied
     /// externally.
@@ -717,22 +726,75 @@ pub struct Transaction {
     #[serde(default)]
     pub adjustment: bool,
     /// On a reversal, the sequence of the posting it takes out. A later re-run leaves out both.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub reverses: Option<u64>,
     /// Each position the posting changed, by index, with its value right after it (live accounts).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, with = "crate::text")]
     pub positions_after: Vec<(u16, Decimal)>,
 }
 
 /// A transaction supplied from outside the product rules (deposit, withdrawal, ...).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExternalTransaction {
     /// Transaction type name.
     pub transaction_type: String,
     /// Amount.
+    #[serde(with = "crate::text")]
     pub amount: Decimal,
     /// Value date.
     pub value_date: Date,
+    /// What the product's [extensions](crate::Extension) need to know besides the amount, such as
+    /// which invoice it is for. The engine does not read it. On a live account
+    /// [`take_details`](crate::AccountTypeRuntime::take_details) returns it, to be stored with the
+    /// postings.
+    #[serde(default, with = "crate::text")]
+    pub detail: Option<Box<serde_json::Value>>,
+}
+
+/// The [details](ExternalTransaction::detail) of a live account's external postings, by their
+/// [`sequence`](Transaction::sequence).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Details(#[serde(with = "crate::text")] pub BTreeMap<u64, serde_json::Value>);
+
+impl Details {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+static NO_DETAILS: Details = Details(BTreeMap::new());
+
+/// The stored postings that a live account needs to run days again, exactly as
+/// [`take_postings`](crate::AccountTypeRuntime::take_postings) returned them.
+///
+/// A list of postings converts to it. If some of them came with a detail, it also takes what
+/// [`take_details`](crate::AccountTypeRuntime::take_details) returned: all of it, or at least the
+/// details of these postings.
+#[derive(Debug, Clone, Copy)]
+pub struct PostingHistory<'a> {
+    /// The postings.
+    pub postings: &'a [Transaction],
+    /// The details.
+    pub details: &'a Details,
+}
+
+impl<'a> From<&'a [Transaction]> for PostingHistory<'a> {
+    fn from(postings: &'a [Transaction]) -> Self {
+        let details = &NO_DETAILS;
+        Self { postings, details }
+    }
+}
+
+impl<'a> From<&'a Vec<Transaction>> for PostingHistory<'a> {
+    fn from(postings: &'a Vec<Transaction>) -> Self {
+        postings.as_slice().into()
+    }
+}
+
+impl<'a, const N: usize> From<&'a [Transaction; N]> for PostingHistory<'a> {
+    fn from(postings: &'a [Transaction; N]) -> Self {
+        postings.as_slice().into()
+    }
 }
 
 // ---- product validation ---------------------------------------------------------

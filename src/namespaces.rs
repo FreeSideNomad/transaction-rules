@@ -10,8 +10,10 @@
 use crate::account::AccountCore;
 use crate::day_count::register_functions;
 use crate::error::Error;
+use crate::extension::ExtensionSet;
 use crate::model::{AccountType, RateType};
 use crate::named::NamedFormulas;
+use jiff::civil::Date;
 use safe_expr::{
     Arity, Environment, IndexReader, MethodCall, MethodRegistry, Namespace, ObjectNamespace,
     Reader, Type, Value,
@@ -72,6 +74,7 @@ pub fn standard_environment(
     product: &AccountType,
     rate_methods: RateMethods,
     named: NamedFormulas,
+    extensions: ExtensionSet,
 ) -> Environment<AccountCore> {
     let mut env = Environment::new();
     register_functions(&mut env);
@@ -79,9 +82,14 @@ pub fn standard_environment(
         Ok(Value::Date(a.value_date()))
     });
     env.namespace(TransactionNamespace);
-    env.namespace(AccountNamespace::new(product, named));
+    env.namespace(AccountNamespace::new(product, named, extensions));
     env.namespace(AccountTypeNamespace::new(product, rate_methods));
     env
+}
+
+/// The day whose terms count for a read on `day`.
+fn terms_on(a: &AccountCore, day: Date) -> Date {
+    day.min(a.terms_until())
 }
 
 /// Expose a per-account application object `T` under `root`.
@@ -133,10 +141,11 @@ enum Field {
 struct AccountNamespace {
     fields: HashMap<String, Field>,
     named: NamedFormulas,
+    extensions: ExtensionSet,
 }
 
 impl AccountNamespace {
-    fn new(p: &AccountType, named: NamedFormulas) -> Self {
+    fn new(p: &AccountType, named: NamedFormulas, extensions: ExtensionSet) -> Self {
         // precedence when names clash: positions, then properties, then dates; a named formula
         // that clashes is refused by `check_names`
         let mut fields = HashMap::new();
@@ -153,7 +162,11 @@ impl AccountNamespace {
         for (i, f) in p.named_formulas.iter().enumerate() {
             fields.insert(f.name.clone(), Field::Formula(i));
         }
-        Self { fields, named }
+        Self {
+            fields,
+            named,
+            extensions,
+        }
     }
 }
 
@@ -163,17 +176,29 @@ impl Namespace<AccountCore> for AccountNamespace {
     }
 
     fn field(&self, rest: &[&str]) -> Option<Reader<AccountCore>> {
+        if let [extension, number] = rest {
+            let field = self.extensions.reads(extension, number)?;
+            self.named
+                .reads_balance(|| format!("account.{extension}.{number}"));
+            return Some(Arc::new(move |a: &AccountCore| {
+                field.read(a, a.value_date())
+            }));
+        }
         let [name] = rest else { return None };
         Some(match *self.fields.get(*name)? {
-            Field::Position(i) => Arc::new(move |a: &AccountCore| Ok(Value::Num(a.positions[i]))),
-            Field::Date(i) => {
-                Arc::new(move |a: &AccountCore| Ok(Value::Date(a.date_at(i, a.value_date()))))
+            Field::Position(i) => {
+                self.named.reads_balance(|| format!("account.{name}"));
+                Arc::new(move |a: &AccountCore| Ok(Value::Num(a.positions[i])))
             }
+            Field::Date(i) => Arc::new(move |a: &AccountCore| {
+                Ok(Value::Date(a.date_at(i, terms_on(a, a.value_date()))))
+            }),
             Field::StartDate => Arc::new(|a: &AccountCore| Ok(Value::Date(a.start_date))),
             Field::Formula(i) => self.named.reader(i),
-            Field::Property(i) => {
-                Arc::new(move |a: &AccountCore| Ok(Value::Num(a.property_at(i, a.value_date())?)))
-            }
+            Field::Property(i) => Arc::new(move |a: &AccountCore| {
+                let day = terms_on(a, a.value_date());
+                Ok(Value::Num(a.property_at(i, day)?))
+            }),
         })
     }
 
@@ -181,16 +206,24 @@ impl Namespace<AccountCore> for AccountNamespace {
         let [name] = rest else { return None };
         match *self.fields.get(*name)? {
             Field::Property(i) => Some(Arc::new(move |a: &AccountCore, key: &Value| {
-                Ok(Value::Num(a.property_at(i, key.as_date()?)?))
+                Ok(Value::Num(a.property_at(i, terms_on(a, key.as_date()?))?))
             })),
             Field::Date(i) => Some(Arc::new(move |a: &AccountCore, key: &Value| {
-                Ok(Value::Date(a.date_at(i, key.as_date()?)))
+                Ok(Value::Date(a.date_at(i, terms_on(a, key.as_date()?))))
             })),
             _ => None,
         }
     }
 
     fn field_type(&self, rest: &[&str]) -> Option<Type> {
+        if let [extension, number] = rest {
+            let field = self.extensions.reads(extension, number)?;
+            return Some(if field.is_date {
+                Type::Date
+            } else {
+                Type::Number
+            });
+        }
         let [name] = rest else { return None };
         Some(match self.fields.get(*name)? {
             Field::Position(_) | Field::Property(_) => Type::Number,
@@ -241,7 +274,8 @@ impl Namespace<AccountCore> for AccountTypeNamespace {
         Some((
             arity,
             Arc::new(move |acc: &AccountCore, args: &[Value]| {
-                f(acc.plan.rate_for(&product, i, acc.value_date()), args)
+                let day = terms_on(acc, acc.value_date());
+                f(acc.plan.rate_for(&product, i, day), args)
             }),
         ))
     }

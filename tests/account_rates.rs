@@ -30,6 +30,7 @@ fn open(rt: &AccountTypeRuntime) -> LiveAccount {
             transaction_type: "deposit".into(),
             amount: dec!(1000),
             value_date: start,
+            detail: None,
         },
     )
     .unwrap();

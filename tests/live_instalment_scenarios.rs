@@ -196,6 +196,7 @@ fn a_live_loan_recalculates_its_future_instalments_through_its_life() {
         transaction_type: "prepay".into(),
         amount: dec!(2_000),
         value_date: d(2027, 7, 1),
+        detail: None,
     };
     assert_eq!(rt.post(&mut acc, &prepay).unwrap(), PostOutcome::Posted);
     ledger.take(&rt, &mut acc);

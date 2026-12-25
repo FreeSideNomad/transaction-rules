@@ -130,6 +130,7 @@ mod day_count;
 mod diff;
 mod error;
 mod expressions;
+mod extension;
 mod forecast;
 mod issued;
 mod live;
@@ -141,6 +142,7 @@ mod rules;
 mod runtime;
 mod solver;
 mod state;
+mod text;
 
 pub use account::{AccountCore, ForecastAccount, LiveAccount, OpenParams, PropertyValue};
 pub use business_calendar::{
@@ -152,12 +154,17 @@ pub use day_count::{DayCount, YearFraction, instalment_fraction};
 pub use diff::{TransactionDifference, valuation_difference};
 pub use error::{Error, PendingStaleReason};
 pub use expressions::Expressions;
+pub use extension::{
+    Extension, ExtensionContext, ExtensionEvent, ExtensionSettings, ExtensionStates, NumberChange,
+    StateMut,
+};
 pub use forecast::group_by_date;
 pub use issued::IssuedPostings;
 pub use live::{Pending, PostOutcome};
 pub use model::{
-    AccountType, ExternalTransaction, InstalmentType, NamedFormula, Op, RateTier, RateType, Rule,
-    ScheduleType, ScheduledTransaction, Timing, Transaction, TransactionType, TriggeredTransaction,
+    AccountType, Details, ExternalTransaction, InstalmentType, NamedFormula, Op, PostingHistory,
+    RateTier, RateType, Rule, ScheduleType, ScheduledTransaction, Timing, Transaction,
+    TransactionType, TriggeredTransaction,
 };
 pub use namespaces::per_account;
 pub use plan::Period;

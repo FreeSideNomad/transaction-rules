@@ -85,6 +85,7 @@ fn triggers_run_in_declaration_order_and_see_what_the_ones_before_did() {
         transaction_type: name.into(),
         amount,
         value_date: d(1),
+        detail: None,
     };
     let owed = [
         tx("owe_principal", dec!(100)),

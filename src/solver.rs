@@ -119,7 +119,7 @@ fn solve_from(
         let balance = run(acc)?;
         if balance.abs() < Decimal::new(1, 2) {
             let last_payment = last_slot.unwrap_or(payment);
-            acc.reset();
+            acc.reset(p, b)?;
             return Ok(Solved {
                 payment,
                 last_payment,
@@ -170,7 +170,7 @@ fn solve_from(
         .rev()
         .find_map(|o| acc.instalments.get(o).copied().flatten().map(|i| i.amount))
         .unwrap_or(last_payment);
-    acc.reset();
+    acc.reset(p, b)?;
     Ok(Solved {
         payment,
         last_payment,

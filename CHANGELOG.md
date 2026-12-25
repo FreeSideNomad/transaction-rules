@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+- **Extensions**: code with its own state for each account, set up in the product (`extensions`) and
+  registered with `RuntimeBuilder::extension`. See the guide. New: `Extension`, `ExtensionContext`,
+  `ExtensionEvent`, `ExtensionSettings`, `ExtensionStates`, `StateMut`,
+  `AccountCore::extension_state` and `AccountTypeRuntime::check_run_again`. Nothing changes for other products.
+- **Several extensions in one product** run in the order that `AccountType::extension_order` states; it
+  must have each of them once. An extension can read the numbers and dates of those before it
+  (`Extension::reads`, `Extension::dates` and `date`, `ExtensionContext::number`, `date` and
+  `date_if_any`).
+- **Changed numbers of extensions**: a product lists in `ExtensionSettings::publish` which ones to publish;
+  `AccountTypeRuntime::published_numbers` and `number_changes` tell which of them a call changed.
+- `ExternalTransaction` has a new field, `detail`: JSON for the extensions. `take_details` returns the
+  details of what was posted, by sequence. The calls that take a history take a `PostingHistory`, which
+  has the postings and these details; a list of postings converts to it.
+- `AccountState`, `Transaction`, `ExternalTransaction` and `Pending` can be stored in binary formats that
+  do not describe themselves, such as `postcard`. Before, they were written but could not be read back.
+  Their JSON now has the fields that are empty too; older JSON still reads.
+- An extension can read a named formula for a day to come, by the terms in force on the day of the
+  event (`ExtensionContext::number_on`, `Extension::reads_on`).
+- `serde_json` is now a dependency, for the configuration and the saved state of extensions.
+
 ## 0.5.0 (2026-12-22)
 
 Breaking, with no migration: products, saved accounts and pending day-ends from 0.4 may be refused.

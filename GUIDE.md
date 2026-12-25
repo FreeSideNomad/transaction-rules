@@ -266,7 +266,7 @@ product.add_constraint("limit", "account.total_due <= 500", "over the limit");
 let rt = AccountTypeRuntime::new(product)?;
 let mut acc = rt.open_live(OpenParams::new(start))?;
 for (kind, amount) in [("bill_principal", dec!(80)), ("bill_interest", dec!(20))] {
-    let tx = ExternalTransaction { transaction_type: kind.into(), amount, value_date: start };
+    let tx = ExternalTransaction { transaction_type: kind.into(), amount, value_date: start, detail: None };
     rt.post(&mut acc, &tx)?;
 }
 assert_eq!(rt.evaluate(&acc, "account.total_due", start)?, Value::Num(dec!(100)));
@@ -352,7 +352,7 @@ let mut account = runtime.open(OpenParams::new(day(1)))?;
 let deposits = group_by_date(vec![ExternalTransaction {
     transaction_type: "deposit".into(),
     amount: Decimal::from(1000),
-    value_date: day(1),
+    value_date: day(1), detail: None,
 }]);
 
 runtime.forecast_with_external(&mut account, day(31), &deposits)?;
@@ -975,12 +975,12 @@ product.add_scheduled_transaction("accrual", "daily", Timing::EndOfDay, "accrual
 let rt = AccountTypeRuntime::new(product)?;
 
 let mut acc = rt.open_live(OpenParams::new(date(2027, 1, 1)))?;
-let deposit = |amount, day| ExternalTransaction { transaction_type: "deposit".into(), amount, value_date: day };
+let deposit = |amount, day| ExternalTransaction { transaction_type: "deposit".into(), amount, value_date: day, detail: None };
 assert_eq!(rt.post(&mut acc, &deposit(dec!(1000), date(2027, 1, 1)))?, PostOutcome::Posted);
 rt.advance(&mut acc, date(2027, 1, 4))?;                  // day-ends for 1, 2 and 3 January
 let stored = rt.take_postings(&mut acc)?;                  // the deposit and three accruals of 0.10
 
-let withdrawal = ExternalTransaction { transaction_type: "withdrawal".into(), amount: dec!(5000), value_date: date(2027, 1, 4) };
+let withdrawal = ExternalTransaction { transaction_type: "withdrawal".into(), amount: dec!(5000), value_date: date(2027, 1, 4), detail: None };
 assert!(matches!(rt.post(&mut acc, &withdrawal)?, PostOutcome::Rejected { .. }));
 
 // a deposit back-dated to 2 January: itself, then adjustments for 2 and 3 January
@@ -1120,7 +1120,7 @@ rt.take_postings(&mut live)?;
 
 // Past instalments are history; a prepayment today lowers the future ones.
 assert!(rt.fix_instalment(&mut live, d(2025, 3, 15), dec!(1)).is_err());
-let prepay = ExternalTransaction { transaction_type: "redemption".into(), amount: dec!(50_000), value_date: d(2025, 3, 20) };
+let prepay = ExternalTransaction { transaction_type: "redemption".into(), amount: dec!(50_000), value_date: d(2025, 3, 20), detail: None };
 rt.post(&mut live, &prepay)?;
 rt.take_postings(&mut live)?;
 let solved = rt.calculate_payment(&mut live, true)?;
@@ -1168,7 +1168,7 @@ p.add_instalment_type(InstalmentType {
     solve_for_date: "maturity".into(),
 });
 let rt = AccountTypeRuntime::new(p)?;
-let external = |name: &str, amount, value_date| ExternalTransaction { transaction_type: name.into(), amount, value_date };
+let external = |name: &str, amount, value_date| ExternalTransaction { transaction_type: name.into(), amount, value_date, detail: None };
 
 let mut acc = rt.open_live(OpenParams::new(d(1, 1)).with_date("maturity", d(12, 1)))?;
 rt.post(&mut acc, &external("advance", dec!(1100), d(1, 1)))?;
@@ -1236,7 +1236,7 @@ product.add_scheduled_transaction("monthly_fee", "month_end", Timing::EndOfDay, 
 let rt = AccountTypeRuntime::new(product)?;
 let mut acc = rt.open_live(OpenParams::new(date(2027, 1, 1)))?;
 rt.post(&mut acc, &ExternalTransaction {
-    transaction_type: "deposit".into(), amount: dec!(1000), value_date: date(2027, 1, 1),
+    transaction_type: "deposit".into(), amount: dec!(1000), value_date: date(2027, 1, 1), detail: None,
 })?;
 rt.advance(&mut acc, date(2027, 1, 20))?;
 rt.take_postings(&mut acc)?;
@@ -1370,7 +1370,7 @@ p.add_constraint("covered", "account.balance >= 0", "insufficient_funds");
 let rt = AccountTypeRuntime::new(p)?;
 
 let mut acc = rt.open_live(OpenParams::new(d(2027, 3, 1)))?;
-rt.post(&mut acc, &ExternalTransaction { transaction_type: "deposit".into(), amount: dec!(500), value_date: d(2027, 3, 1) })?;
+rt.post(&mut acc, &ExternalTransaction { transaction_type: "deposit".into(), amount: dec!(500), value_date: d(2027, 3, 1), detail: None })?;
 rt.take_postings(&mut acc)?;
 
 let sched = AccountRule {
@@ -1435,7 +1435,7 @@ p.add_scheduled_transaction("accrual", "daily", Timing::EndOfDay, "accrual",
 let rt = AccountTypeRuntime::new(p)?;
 
 let mut acc = rt.open_live(OpenParams::new(d(2027, 1, 1)))?;
-rt.post(&mut acc, &ExternalTransaction { transaction_type: "deposit".into(), amount: dec!(1000), value_date: d(2027, 1, 1) })?;
+rt.post(&mut acc, &ExternalTransaction { transaction_type: "deposit".into(), amount: dec!(1000), value_date: d(2027, 1, 1), detail: None })?;
 rt.take_postings(&mut acc)?;
 
 let negotiated = AccountRule {
@@ -1543,7 +1543,7 @@ p.add_scheduled_transaction("monthly_fee", "month_end", Timing::EndOfDay, "month
 let rt = AccountTypeRuntime::new(p)?;
 
 let mut acc = rt.open_live(OpenParams::new(d(2027, 1, 1)))?;
-rt.post(&mut acc, &ExternalTransaction { transaction_type: "deposit".into(), amount: dec!(1000), value_date: d(2027, 1, 1) })?;
+rt.post(&mut acc, &ExternalTransaction { transaction_type: "deposit".into(), amount: dec!(1000), value_date: d(2027, 1, 1), detail: None })?;
 rt.advance(&mut acc, d(2027, 2, 3))?;
 let stored = rt.take_postings(&mut acc)?;
 let history: Vec<_> = stored.into_iter().filter(|t| t.value_date >= d(2027, 1, 25)).collect();
@@ -1604,6 +1604,83 @@ assert_eq!(
 assert_eq!(rt.resolved_on(&acc, d(2027, 4, 1))?.rates, vec![("interest".into(), Source::Product)]);
 # Ok::<(), transaction_rules::Error>(())
 ```
+
+## Extensions
+
+Some things do not fit in positions and formulas: a list of invoices, or which payment settled what.
+An [`Extension`](crate::Extension) is code with its own typed state for each account. The product
+names it and holds its configuration:
+
+```json
+"extensions": { "invoices": { "version": 2, "config": { "billing": "monthly", "payment": "payment" } } }
+```
+
+The application registers the code: `AccountTypeRuntime::builder(product).extension::<Invoices>()`.
+A product whose extension is not registered, has another version or refuses its configuration does not
+build.
+
+- **It hears events and answers with postings.** A day goes: `StartOfDay`, the transactions scheduled at
+  the start of the day, those from outside, the transactions scheduled at its end, `EndOfDay`. Each
+  posting is a `Transaction` event too, before its own triggers run. The answer is a list of transaction
+  types and amounts. The engine posts them as it does triggered transactions, with rounding, position
+  rules and triggers. No extension hears of these.
+- **A transaction can say more.** The `detail` of an external transaction is JSON that only extensions
+  read, such as the invoice that a payment is for. [`take_details`](crate::AccountTypeRuntime::take_details)
+  returns it: store it with the postings and pass it with them in a
+  [`PostingHistory`](crate::PostingHistory). A history with another detail, or without it, is refused.
+- **It knows** the day, the account's numbers and dates as formulas read them, and the due dates of
+  schedules, also those to come. It cannot start a forecast.
+- **It can look ahead**: `context.number_on("day_rate", day)` reads a named formula with `value_date` on
+  another day, such as the interest that 1.00 costs on a day to come. The terms are those in force on
+  the day of the event, as for due dates: a new rate counts from its own day, however late or early it
+  is entered. A formula that reads a position or an extension, itself or through another formula, is
+  refused. List the formulas in [`reads_on`](crate::Extension::reads_on) to have that found when the
+  product is built.
+- **Formulas read its numbers** as `account.invoices.overdue`, so interest, validations and constraints
+  stay formulas.
+- **Post only what the general ledger needs.** The state itself needs no postings.
+- **Keep only what is still open, and write only what changes.** The account holds a copy of the state for
+  each day on which it changed. What is settled can leave the state on the day it is settled, also if
+  that day can still be changed: a late entry starts from a copy in which it is open. The postings tell
+  the rest.
+- **A product with more than one states their order**: `"extension_order": ["invoices", "arrears"]`, each
+  name once. Each event goes to the first one, then what it answers is posted, then the event goes to the
+  next.
+- **An extension reads those before it**: `context.number("invoices.overdue")` and
+  `context.date("invoices.oldest_due")`, or a formula with `account.invoices.overdue`. It lists the names
+  in [`reads`](crate::Extension::reads), so that a product with the wrong order does not build. A read of
+  one that runs later, or of itself, is an error, never the number from before the event. Where there may
+  be no date, `context.date_if_any` tells that from an error. One thing to know: triggers and position
+  rules of what an extension posts run at once, so a formula in them sees the later extensions as they
+  were before the event.
+
+**Changed numbers can be published next to changed positions.** An extension that posts nothing changes
+without a sign. So the product lists the numbers that the outside wants to hear of, `"publish":
+["level"]` beside `config`, and the application compares them around each call:
+
+```rust,ignore
+let before = rt.published_numbers(&acc)?;
+rt.advance(&mut acc, tomorrow)?;
+for change in rt.number_changes(&before, &acc)? {
+    publish(change.name, change.before, change.after); // "arrears.level", 0, 1
+}
+```
+
+It compares the values of the business date before and after the call. A late entry that runs many days
+again is one change, that of today. List a level, not a count of days, which changes every day. For a new
+account there is nothing to compare: read the numbers.
+
+**The state is a copy and the transactions after it.** A live account keeps the state of now and, as far
+back as `max_back_value_days`, the state before each day, one copy for all days on which it stays the
+same. When a late entry, a reversal or a back-dated change of terms comes in, the engine takes the copy
+for its date and runs the days from there, as it does with the balances. The history to pass and the
+adjustments are the same as without an extension, and no earlier day is run again.
+
+An extension must therefore do the same each time. [`check_run_again`](crate::AccountTypeRuntime::check_run_again)
+runs an account's days again and compares every posting, balance and state: use it in the extension's
+tests.
+
+A product with an extension cannot have frozen transaction types.
 
 ## When errors happen
 

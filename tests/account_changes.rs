@@ -15,6 +15,7 @@ fn deposit(amount: Decimal, day: Date) -> ExternalTransaction {
         transaction_type: "deposit".into(),
         amount,
         value_date: day,
+        detail: None,
     }
 }
 /// Opened 1 Jan 2027 with 1,000.00; advanced to `to`; returns the account and every posting so far.

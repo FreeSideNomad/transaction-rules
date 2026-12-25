@@ -60,6 +60,7 @@ fn external(kind: &str, amount: rust_decimal::Decimal, day: i8) -> ExternalTrans
         transaction_type: kind.into(),
         amount,
         value_date: d(2025, 1, day),
+        detail: None,
     }
 }
 

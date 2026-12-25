@@ -2,6 +2,7 @@
 use crate::account::{AccountCore, Instalment, LiveAccount};
 use crate::calendars::adjustment_tag;
 use crate::error::Error;
+use crate::extension::ExtensionStates;
 use crate::issued::IssuedPostings;
 use crate::model::{AccountType, Timing};
 use crate::plan::Plan;
@@ -15,6 +16,10 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// What a live account stores between calls: no posting history.
+///
+/// It can be stored as JSON and in binary formats that do not describe themselves, such as
+/// `postcard`. So can [`Transaction`](crate::Transaction), [`Details`](crate::Details) and
+/// [`Pending`](crate::Pending). A product and a [`LiveAccount`](crate::LiveAccount) need JSON.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AccountState {
     /// Product name.
@@ -35,38 +40,51 @@ pub struct AccountState {
     /// Sequence of the next returned posting.
     pub next_sequence: u64,
     /// Position balances.
+    #[serde(with = "crate::text")]
     pub positions: Vec<Decimal>,
     /// Scalar property values.
+    #[serde(with = "crate::text")]
     pub properties: Vec<Decimal>,
     /// Value-dated property series.
+    #[serde(with = "crate::text")]
     pub dated_properties: Vec<Option<BTreeMap<Date, Decimal>>>,
     /// Date values.
     pub dates: Vec<Date>,
     /// Value-dated date series, by date index.
     pub dated_dates: Vec<Option<BTreeMap<Date, Date>>>,
     /// Account rule versions, in attach order.
+    #[serde(with = "crate::text")]
     pub rules: Vec<AccountRule>,
     /// Schedule definitions.
+    #[serde(with = "crate::text")]
     pub schedules: Vec<Schedule>,
     /// Whether each schedule was supplied at open, by schedule index.
     pub supplied_schedules: Vec<bool>,
     /// Account-level calendar selection.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub calendar_names: Vec<String>,
     /// Fingerprint of resolved calendar bindings.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub calendar_hash: Option<u64>,
     /// Positions before start-of-day, for the business date and up to `max_back_value_days` before it.
+    #[serde(with = "crate::text")]
     pub snapshots: Vec<(Date, Vec<Decimal>)>,
     /// What was issued for each of those days that has postings, to check a history against.
     pub issued: Vec<IssuedPostings>,
     /// Instalment slots in date order: date, amount and whether the amount is fixed. Empty for a
     /// product without an instalment.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, with = "crate::text")]
     pub instalments: Vec<(Date, Decimal, bool)>,
     /// The instalment last adjusted by a solve with `adjust_last_payment`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub adjusted_last: Option<Date>,
+    /// The states of the product's extensions, by name.
+    #[serde(default)]
+    pub extensions: ExtensionStates,
+    /// The same before start-of-day, for each day before which they changed. The first one is for the
+    /// oldest day that can be run again, and has that date or an earlier one.
+    #[serde(default)]
+    pub extension_snapshots: Vec<(Date, ExtensionStates)>,
 }
 
 /// FNV-1a, 64 bit: stable across Rust releases, unlike `DefaultHasher`.
@@ -355,6 +373,10 @@ pub fn save(p: &AccountType, shape_hash: u64, acc: &LiveAccount) -> Result<Accou
     if !acc.core.transactions.is_empty() {
         return Err(Error::UntakenPostings);
     }
+    if !acc.details.is_empty() {
+        let first = "take the details of earlier calls first, with `take_details`";
+        return Err(Error::InvalidParams(first.into()));
+    }
     Ok(AccountState {
         product: p.name.clone(),
         version: p.version,
@@ -394,6 +416,8 @@ pub fn save(p: &AccountType, shape_hash: u64, acc: &LiveAccount) -> Result<Accou
         adjusted_last: acc
             .adjusted_last
             .and_then(|off| crate::dates::add_offset(acc.core.start_date, off)),
+        extensions: acc.core.states.clone(),
+        extension_snapshots: acc.state_snapshots.clone(),
     })
 }
 
