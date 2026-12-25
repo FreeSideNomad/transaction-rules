@@ -448,4 +448,29 @@ mod tests {
             assert_eq!(measure(src), expected, "{src}");
         }
     }
+
+    #[test]
+    fn a_read_is_the_whole_name_after_account() {
+        for (name, formula, reads) in [
+            ("due", "account.due", true),
+            ("due", "1 + account . due * 2", true),
+            ("due", "account.due_total", false),
+            ("due", "account.due2", false),
+            ("due", "account.overdue", false),
+            ("due", "my_account.due", false),
+            ("due", "2account.due", false),
+            ("due", "my_account.due_total", false),
+            ("due", "account.due_total + account.due", true),
+            ("due", "account.due.total", true),
+            ("due.", "account.due.total", true),
+            ("due.", "account.due", false),
+            ("due.", "my_account.due.total", false),
+        ] {
+            assert_eq!(
+                reads_of_account(name, formula),
+                reads,
+                "{name} in {formula}"
+            );
+        }
+    }
 }

@@ -941,6 +941,8 @@ fn a_key_that_is_there_twice_is_refused() {
         let says = product(choices, values).unwrap_err();
         assert!(says.contains("'i' is there twice"), "{says}");
     }
+    let says = product(r#"["i", "a"]"#, "{}").unwrap_err();
+    assert!(says.contains("expected a map"), "{says}");
     let formula = r#"{"name": "f", "expression": "1", "active_when": {"i": "a", "i": "b"}}"#;
     let says = serde_json::from_str::<Conditional<NamedFormula>>(formula).unwrap_err();
     assert!(says.to_string().contains("'i' is there twice"), "{says}");
