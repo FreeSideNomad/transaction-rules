@@ -1819,18 +1819,22 @@ application, such as customer data, that the engine neither saves nor takes back
 - **A transaction can say more.** The `detail` of an external transaction is JSON that only extensions
   read, such as the invoice that a payment is for. [`take_details`](crate::AccountTypeRuntime::take_details)
   returns it: store it with the postings and pass it with them in a
-  [`PostingHistory`](crate::PostingHistory). A history with another detail, or without it, is refused.
+  [`PostingHistory::new`](crate::PostingHistory::new). A history with another detail, or without it, is refused. The
+  store may change the order of keys but not a number, so write amounts as strings, as everywhere. `null` is no detail.
 - **It knows** the day, the account's numbers and dates as formulas read them, and the due dates of
   schedules, also those to come. It cannot start a forecast.
 - **It can look ahead**: `context.number_on("day_rate", day)` reads a named formula with `value_date` on
   another day, such as the interest that 1.00 costs on a day to come. The terms are those in force on
   the day of the event, as for due dates: a new rate counts from its own day, however late or early it
   is entered. A formula that reads a position or an extension, itself or through another formula, is
-  refused. List the formulas in [`reads_on`](crate::Extension::reads_on) to have that found when the
+  refused. A function or namespace of the application that reads one is not noticed. List the formulas in [`reads_on`](crate::Extension::reads_on) to have that found when the
   product is built.
 - **Formulas read its numbers** as `account.invoices.overdue`, so interest, validations and constraints
   stay formulas.
-- **It cannot reject an entry.** An error from it fails the call and changes nothing. For a refusal with a reason, let a
+- **Terms stay in the account.** Read a property or a date from the context when it is needed. A copy of it in the state
+  does not hear of a change on the opening day, and one entered later would then give another result.
+- **It cannot reject an entry.** An error from it fails the call and changes nothing. It must not panic: if the application
+  catches that, the account cannot be used any more. For a refusal with a reason, let a
   validation or constraint read one of its numbers.
 - **Post only what the general ledger needs.** The state itself needs no postings.
 - **Keep only what is still open, and write only what changes.** The account holds a copy of the state for
@@ -1871,13 +1875,14 @@ for its date and runs the days from there, as it does with the balances. The his
 adjustments are the same as without an extension, and no earlier day is run again.
 
 An extension must therefore do the same each time. [`check_run_again`](crate::AccountTypeRuntime::check_run_again)
-runs an account's days again and compares every posting, balance and state: use it in the extension's
+runs an account's days again, compares the totals of each day, the balances and the states, and checks that the states can be saved: use it in the extension's
 tests.
 
 **Limits.** A product with an extension cannot have frozen transaction types. A saved state has the extension's
 `VERSION`, and only that version loads: raise it when `Config` or `State` changes, and before the upgrade let accounts run on
 the old code or convert the saved JSON (`extensions` and `extension_snapshots` of
-[`AccountState`](crate::AccountState)) yourself.
+[`AccountState`](crate::AccountState)) yourself. In the same way an existing account cannot get an extension that a new
+version of its product adds, until its saved JSON has a state for it.
 
 ## When errors happen
 

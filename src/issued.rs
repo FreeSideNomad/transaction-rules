@@ -66,6 +66,48 @@ const fn mix(hash: u64, word: u64) -> u64 {
     h ^ (h >> 32)
 }
 
+/// The same for equal values: in any order of the keys, and whatever features of `serde_json` other
+/// crates of the build turn on.
+fn hash_json(h: &mut Fnv, value: &Json) {
+    match value {
+        Json::Null => h.byte(0),
+        Json::Bool(b) => h.byte(1 + u8::from(*b)),
+        Json::Number(n) => {
+            if let Some(whole) = n.as_u64() {
+                h.byte(3);
+                h.u64(whole);
+            } else if let Some(negative) = n.as_i64() {
+                h.byte(4);
+                h.u64(negative.unsigned_abs());
+            } else {
+                h.byte(5);
+                h.u64(n.as_f64().unwrap_or_default().to_bits());
+            }
+        }
+        Json::String(s) => {
+            h.byte(6);
+            h.str(s);
+        }
+        Json::Array(items) => {
+            h.byte(7);
+            h.len(items.len());
+            for item in items {
+                hash_json(h, item);
+            }
+        }
+        Json::Object(fields) => {
+            let mut fields: Vec<_> = fields.iter().collect();
+            fields.sort_unstable_by_key(|(name, _)| *name);
+            h.byte(8);
+            h.len(fields.len());
+            for (name, field) in fields {
+                h.str(name);
+                hash_json(h, field);
+            }
+        }
+    }
+}
+
 fn posting_hash(t: &Transaction, detail: Option<&Json>) -> u64 {
     let day = |d: Date| {
         let n = i64::from(d.year()) * 512 + i64::from(d.month()) * 32 + i64::from(d.day());
@@ -94,9 +136,16 @@ fn posting_hash(t: &Transaction, detail: Option<&Json>) -> u64 {
     .fold(0, mix);
     detail.map_or(hash, |detail| {
         let mut h = Fnv::new();
-        h.str(&detail.to_string());
+        hash_json(&mut h, detail);
         mix(hash, h.0)
     })
+}
+
+/// A digest of all that is remembered: two accounts with the same terms and the same digest have heard
+/// the same.
+pub fn digest(issued: &[IssuedPostings]) -> u64 {
+    let days = issued.iter().flat_map(|day| [day.count, day.postings]);
+    days.fold(0, mix)
 }
 
 /// A hash per transaction type of its position rules.

@@ -791,7 +791,7 @@ pub struct ExternalTransaction {
     /// What the product's [extensions](crate::Extension) need to know besides the amount, such as
     /// which invoice it is for. The engine does not read it. On a live account
     /// [`take_details`](crate::AccountTypeRuntime::take_details) returns it, to be stored with the
-    /// postings.
+    /// postings. `null` is the same as none.
     #[serde(default, with = "crate::text")]
     pub detail: Option<Box<serde_json::Value>>,
 }
@@ -816,11 +816,20 @@ static NO_DETAILS: Details = Details(BTreeMap::new());
 /// [`take_details`](crate::AccountTypeRuntime::take_details) returned: all of it, or at least the
 /// details of these postings.
 #[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
 pub struct PostingHistory<'a> {
     /// The postings.
     pub postings: &'a [Transaction],
     /// The details.
     pub details: &'a Details,
+}
+
+impl<'a> PostingHistory<'a> {
+    /// Stored postings with their stored details.
+    #[must_use]
+    pub const fn new(postings: &'a [Transaction], details: &'a Details) -> Self {
+        Self { postings, details }
+    }
 }
 
 impl ExternalTransaction {
@@ -838,8 +847,13 @@ impl ExternalTransaction {
     /// The same with a [`detail`](Self::detail) for the extensions.
     #[must_use]
     pub fn with_detail(mut self, detail: impl Into<serde_json::Value>) -> Self {
-        self.detail = Some(Box::new(detail.into()));
+        self.detail = Some(detail.into()).filter(|d| !d.is_null()).map(Box::new);
         self
+    }
+
+    /// The detail, if it says something.
+    pub(crate) fn given_detail(&self) -> Option<&serde_json::Value> {
+        self.detail.as_deref().filter(|d| !d.is_null())
     }
 }
 

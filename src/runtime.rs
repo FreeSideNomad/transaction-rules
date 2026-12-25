@@ -874,7 +874,8 @@ impl AccountTypeRuntime {
     }
 
     /// Test that an account's days give the same again: run them from `from` on a copy, and compare
-    /// every posting, balance and extension state. For tests of an [`Extension`].
+    /// the total of each transaction type on each day, every balance and every extension state. It also
+    /// checks that the states are the same after they were saved as JSON. For tests of an [`Extension`].
     ///
     /// # Errors
     ///

@@ -219,7 +219,7 @@ fn run_external(
                 tt,
                 value_date,
                 t.amount,
-                &Origin::External(t.detail.as_deref()),
+                &Origin::External(t.given_detail()),
             )?;
         }
     }

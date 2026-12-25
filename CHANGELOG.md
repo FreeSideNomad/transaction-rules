@@ -14,7 +14,14 @@ Breaking, in Rust code only:
 - A validation with an `active_when` in its JSON is refused. 0.5.0 ignored it, as it does with other unknown fields.
 - `post_back_valued`, `reverse` and `apply_changes` take `impl Into<PostingHistory>`. `&Vec<Transaction>`, `&[Transaction]`
   and `&[Transaction; N]` convert; for all else, such as `&mut Vec<Transaction>`, pass `&history[..]`.
-- `serde_json` is now a dependency, for the configuration and the saved state of extensions.
+- `serde_json` is now a dependency, with its feature `float_roundtrip`, for the configuration and the saved state of
+  extensions.
+
+Fixed:
+- **An `advance` that failed after more days than `max_back_value_days` lost the record of issued postings.** The error came
+  back and the balances were right, but the next late entry, reversal or back-dated change was refused with the right
+  history, and accepted with an incomplete one. This was so in 0.5.0 too, whenever a formula failed on a later day.
+  With 0.5.0, do not go on with an account after a failed `advance`: load it again as it was saved before the call.
 
 New:
 - **Account types with strategies.** An `AccountTypeDefinition` holds what a family of products shares, and names what
@@ -36,7 +43,7 @@ New:
 - **Changed numbers of extensions**: a product lists in `ExtensionSettings::publish` what the outside wants to hear of, and
   `AccountTypeRuntime::published_numbers` and `number_changes` tell what a call changed.
 - **`ExternalTransaction::detail`**: JSON for the extensions, such as the invoice that a payment is for.
-  `AccountTypeRuntime::take_details` returns it by sequence. Store it, and pass it with the postings in a `PostingHistory`.
+  `AccountTypeRuntime::take_details` returns it by sequence. Store it, and pass it with the postings in `PostingHistory::new`.
 - **`TransactionType::inactive`**: a type that the product does not have, but that keeps its place. No new entry,
   schedule, trigger, instalment, account rule or extension can post it. Corrections of postings that an earlier version of
   the product made still can.

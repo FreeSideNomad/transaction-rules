@@ -134,10 +134,7 @@ fn a_live_account_with_its_postings_and_pending_day_end() {
                 .into_iter()
                 .filter(|t| t.value_date >= from)
                 .collect();
-            let history = PostingHistory {
-                postings: &past,
-                details: &details,
-            };
+            let history = PostingHistory::new(&past, &details);
             let late = deposit(None, d(2027, 1, 3));
             rt.post_back_valued(&mut acc, &late, history).unwrap();
             store(&mut acc);

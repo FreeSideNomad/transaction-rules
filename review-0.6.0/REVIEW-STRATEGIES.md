@@ -1,7 +1,7 @@
 > **Reviewer:** independent agent (general-purpose), no shared context
 > **Date:** 2026-12-24
 > **Reviewed:** strategies, products, public API and documentation at 0d09ecd; told to ignore: earlier reviews, reports and the plan
-> **Status:** see RESPONSE.md
+> **Status:** findings addressed, 2026-12-24, see RESPONSE.md
 
 # Adversarial review: transaction-rules 0.6.0, strategies, products, public API and documentation
 

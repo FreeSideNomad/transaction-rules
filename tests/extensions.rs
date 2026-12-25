@@ -244,10 +244,7 @@ impl<'a> Host<'a> {
             self.rt.post(&mut self.acc, t)
         } else {
             let history = self.history(t.value_date);
-            let past = PostingHistory {
-                postings: &history,
-                details: &self.details,
-            };
+            let past = PostingHistory::new(&history, &self.details);
             self.rt.post_back_valued(&mut self.acc, t, past)
         };
         assert_eq!(outcome.unwrap(), PostOutcome::Posted);
@@ -429,10 +426,7 @@ fn a_transaction_can_say_more_to_the_extension() {
         other(made[1].sequence, "2027-03-10"),
     ];
     for details in &wrong {
-        let history = PostingHistory {
-            postings: &postings,
-            details,
-        };
+        let history = PostingHistory::new(&postings, details);
         let e = rt.post_back_valued(&mut host.acc, &late, history);
         assert!(e.unwrap_err().to_string().contains("not what was issued"));
     }
@@ -446,10 +440,7 @@ fn a_transaction_can_say_more_to_the_extension() {
     assert_eq!(paid(&host), [dec!(35), dec!(50)]);
     let last = host.all.iter().rfind(|t| !t.system_generated).unwrap();
     let postings = host.history(d(3, 12));
-    let history = PostingHistory {
-        postings: &postings,
-        details: &host.details,
-    };
+    let history = PostingHistory::new(&postings, &host.details);
     rt.reverse(&mut host.acc, last.sequence, history).unwrap();
     assert_eq!(paid(&host), [dec!(30), dec!(50)]);
 }
@@ -871,7 +862,7 @@ proptest! {
             }
         }
         let history = late.history(on(end - 40));
-        let history = PostingHistory { postings: &history, details: &late.details };
+        let history = PostingHistory::new(&history, &late.details);
         rt.check_run_again(&late.acc, on(end - 40), history).unwrap();
 
         let mut in_time = Host::open(&rt);

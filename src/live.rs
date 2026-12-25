@@ -383,16 +383,23 @@ fn record_issued(c: &Ctx, acc: &mut LiveAccount, first: usize) {
     }
 }
 
-/// Keep the snapshots and the issued postings of the business date and the `n` days before it.
+/// Keep the snapshots and the issued postings of the business date and the `n` days before it. Not
+/// before the call has succeeded: a rollback does not bring back issued postings.
 pub fn trim_snapshots(acc: &mut LiveAccount, open: Date, n: u32) {
+    let from = trim_copies(acc, open, n);
+    let old = acc.issued.partition_point(|day| day.value_date < from);
+    acc.issued.drain(..old);
+}
+
+/// Keep the snapshots of these days. Returns the first of them.
+fn trim_copies(acc: &mut LiveAccount, open: Date, n: u32) -> Date {
     let from = add_days(open, -i64::from(n)).unwrap_or(Date::MIN);
     // the last copy before that day is the one for it, if the state did not change on it
     let later = acc.state_snapshots.partition_point(|(d, _)| *d <= from);
     acc.state_snapshots.drain(..later.saturating_sub(1));
     let old = acc.snapshots.partition_point(|(d, _)| *d < from);
     acc.snapshots.drain(..old);
-    let old = acc.issued.partition_point(|day| day.value_date < from);
-    acc.issued.drain(..old);
+    from
 }
 
 /// A rejection if a validation of type `tt` is false for `tx` (E5).
@@ -502,7 +509,7 @@ fn advance_days(c: &Ctx, acc: &mut LiveAccount, open: Date, to: Date) -> Result<
         d = next_day(d)?;
         start_day(c, acc, &mut mode, d)?;
         acc.business_date = d;
-        trim_snapshots(acc, d, c.p.max_back_value_days);
+        trim_copies(acc, d, c.p.max_back_value_days);
     }
     Ok(())
 }
@@ -525,7 +532,7 @@ pub fn post(
     }
     let rollback = Rollback::take(acc, false);
     let mut mode = Mode::live();
-    mode.detail.clone_from(&tx.detail);
+    mode.detail = tx.given_detail().cloned().map(Box::new);
     let result = post_one(c, acc, &mut mode, tt, open, tx.amount, false, None)
         .and_then(|()| check_constraints(c, acc, open));
     match result {
@@ -774,6 +781,10 @@ pub fn check_run_again(
     if again.core.states != acc.core.states || again.state_snapshots != acc.state_snapshots {
         return differs("another extension state");
     }
+    let copies = acc.state_snapshots.iter().map(|(_, states)| states);
+    for states in copies.chain([&acc.core.states]) {
+        acc.core.plan.extensions.check_saved(states)?;
+    }
     Ok(())
 }
 
@@ -876,7 +887,7 @@ fn replay_days(
                 return Ok(Some(rejected));
             }
             mode.in_tx = true;
-            mode.detail.clone_from(&tx.detail);
+            mode.detail = tx.given_detail().cloned().map(Box::new);
             post_one(c, acc, mode, tt, d, tx.amount, false, None)?;
             mode.in_tx = false;
         }
@@ -1006,6 +1017,10 @@ pub struct Pending {
     /// Count of untaken postings observed by custom namespaces when the figures were computed.
     #[serde(default)]
     pub base_untaken: Option<usize>,
+    /// With extensions: a digest of the postings issued until then, with their details. The states
+    /// follow from these.
+    #[serde(default)]
+    pub base_issued: Option<u64>,
     /// The day-end's postings, internal types excluded, with their sequences.
     pub postings: Vec<Transaction>,
     /// The positions before the next day's start-of-day processing: its snapshot.
@@ -1022,6 +1037,11 @@ pub struct Pending {
     pub extension_snapshot: Option<ExtensionStates>,
     /// The next sequence after the day-end's postings.
     pub next_sequence: u64,
+}
+
+fn heard(acc: &LiveAccount) -> Option<u64> {
+    let has_extensions = !acc.core.states.is_empty();
+    has_extensions.then(|| issued::digest(&acc.issued))
 }
 
 pub fn pending(c: &Ctx, acc: &LiveAccount) -> Result<Pending, Error> {
@@ -1046,6 +1066,7 @@ pub fn pending(c: &Ctx, acc: &LiveAccount) -> Result<Pending, Error> {
         terms_hash: acc.terms_hash,
         base_positions: acc.core.positions.clone(),
         base_sequence: acc.next_sequence,
+        base_issued: heard(acc),
         base_untaken: probe.core.transactions_read.get().then_some(untaken),
         postings: probe.core.transactions.split_off(untaken),
         snapshot,
@@ -1078,6 +1099,7 @@ pub fn roll(c: &Ctx, acc: &mut LiveAccount, p: &Pending) -> Result<(), Error> {
     }
     if p.base_sequence != acc.next_sequence
         || p.base_positions != acc.core.positions
+        || p.base_issued != heard(acc)
         || p.base_untaken
             .is_some_and(|untaken| untaken != acc.core.transactions.len())
     {

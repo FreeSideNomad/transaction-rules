@@ -159,7 +159,7 @@ fn a_named_number_is_zero_and_a_named_date_is_not_there() {
         rt.post(&mut acc, &ExternalTransaction::new("deposit", dec!(1), day))
     };
     let zero = post("account.named.level == 0").unwrap();
-    assert!(matches!(zero, PostOutcome::Posted { .. }), "{zero:?}");
+    assert!(matches!(zero, PostOutcome::Posted), "{zero:?}");
     assert!(post("account.named.since < value_date").is_err());
 }
 

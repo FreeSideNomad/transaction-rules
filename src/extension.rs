@@ -35,7 +35,9 @@ pub trait Extension: Sized + 'static {
     const VERSION: u32;
     /// The configuration in the product.
     type Config: DeserializeOwned + Send + Sync;
-    /// What one account keeps.
+    /// What one account keeps. It is saved as JSON: a map needs keys that are strings or numbers there.
+    /// Of two states that are equal the engine keeps the older one, so `PartialEq` must compare every
+    /// field.
     type State: Serialize + DeserializeOwned + Clone + PartialEq + Debug + Send + Sync;
 
     /// Check the configuration against the product when the runtime is built. Look here for every
@@ -48,6 +50,9 @@ pub trait Extension: Sized + 'static {
     fn check(config: &Self::Config, product: &AccountType) -> Result<(), Error>;
 
     /// The state of a new account, before anything happens on its start date.
+    ///
+    /// Do not copy terms of the account into it: a change of terms does not call this again. Read them
+    /// from the context when they are needed.
     ///
     /// # Errors
     ///
@@ -141,6 +146,7 @@ pub enum ExtensionEvent<'a> {
     /// The day starts; the transactions scheduled at its start come after this.
     StartOfDay,
     /// A transaction was posted, and what it triggers comes after this.
+    #[non_exhaustive]
     Transaction {
         /// Its transaction type.
         transaction_type: &'a str,
@@ -464,6 +470,7 @@ impl<T: Extension> AnyState for Held<T> {
 }
 
 type Open = Box<dyn Fn(&ExtensionContext) -> Result<State, Error> + Send + Sync>;
+type Owns = Box<dyn Fn(&dyn AnyState) -> bool + Send + Sync>;
 type Load = Box<dyn Fn(&Stored) -> Result<State, Error> + Send + Sync>;
 
 /// An extension with the product's configuration: how it starts and reads a state.
@@ -477,6 +484,8 @@ pub struct Bound {
     reads_on: Vec<String>,
     open: Open,
     load: Load,
+    /// Whether a state is of this code with this very configuration.
+    owns: Owns,
 }
 
 /// An extension's code: its name, its version and how it takes a configuration.
@@ -495,7 +504,7 @@ fn bind<T: Extension>(config: &Json, product: &AccountType) -> Result<Bound, Err
     let (numbers, dates) = (T::numbers(&config), T::dates(&config));
     let (reads, reads_on) = (T::reads(&config), T::reads_on(&config));
     let config = Arc::new(config);
-    let for_load = config.clone();
+    let (for_load, for_owns) = (config.clone(), config.clone());
     Ok(Bound {
         name: name.into(),
         numbers,
@@ -520,6 +529,10 @@ fn bind<T: Extension>(config: &Json, product: &AccountType) -> Result<Bound, Err
                 .map_err(|e| invalid(format!("cannot be read: {e}")))?;
             let config = for_load.clone();
             Ok(Arc::new(Held::<T> { config, state }))
+        }),
+        owns: Box::new(move |state| {
+            let held = state.as_any().downcast_ref::<Held<T>>();
+            held.is_some_and(|held| Arc::ptr_eq(&held.config, &for_owns))
         }),
     })
 }
@@ -674,16 +687,15 @@ impl ExtensionSet {
         })
     }
 
-    /// Give states read from JSON their types; others are left as they are.
+    /// Give states read from JSON their types. Those of another runtime are read like JSON too: they have
+    /// its code and its configuration.
     pub(crate) fn load(&self, states: &mut ExtensionStates) -> Result<(), Error> {
-        let mut stored = match states.0.take().map(|repr| *repr) {
-            Some(Repr::Stored(stored)) => stored,
-            None => BTreeMap::new(),
-            Some(open) => {
-                *states = ExtensionStates::new(open);
-                return Ok(());
-            }
-        };
+        if self.owns(states) {
+            return Ok(());
+        }
+        let unsaved =
+            |e| Error::AccountMismatch(format!("an extension state cannot be saved: {e}"));
+        let mut stored = states.stored().map_err(unsaved)?;
         let mut open = Vec::new();
         for Bound { name, load, .. } in self.iter() {
             let state = stored.remove(name).ok_or_else(|| {
@@ -697,6 +709,33 @@ impl ExtensionSet {
             )));
         }
         *states = ExtensionStates::new(Repr::Open(open));
+        Ok(())
+    }
+}
+
+impl ExtensionSet {
+    /// Whether these states are of this runtime.
+    fn owns(&self, states: &ExtensionStates) -> bool {
+        let open = states.open();
+        let stored = matches!(states.0.as_deref(), Some(Repr::Stored(_)));
+        let mut both = self.iter().zip(open);
+        !stored
+            && open.len() == self.iter().count()
+            && both.all(|(bound, state)| state.as_deref().is_some_and(|s| (bound.owns)(s)))
+    }
+
+    /// Check that states are the same after they were saved as JSON.
+    pub(crate) fn check_saved(&self, states: &ExtensionStates) -> Result<(), Error> {
+        let mismatch = |e: serde_json::Error| {
+            Error::AccountMismatch(format!("an extension state cannot be saved: {e}"))
+        };
+        let json = serde_json::to_string(states).map_err(mismatch)?;
+        let mut read = serde_json::from_str(&json).map_err(mismatch)?;
+        self.load(&mut read)?;
+        if read != *states {
+            let changed = "an extension state is not the same after it was saved as JSON";
+            return Err(Error::AccountMismatch(changed.into()));
+        }
         Ok(())
     }
 }
