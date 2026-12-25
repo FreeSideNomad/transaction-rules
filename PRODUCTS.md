@@ -261,7 +261,7 @@ assert_eq!(rt.position(&acc, "balance")?, dec!(20034.00));
   * **Positions:** `principal`, `accrued`, `payouts`, `penalties`
   * **Dates:** `maturity` (value-dated)
   * **Rate tables:** `cd_rate` (`3.65%`), `early_penalty` (`2%`)
-  * **Transaction types:** `fund`, `withdrawals` (triggers `penalty`), `accrual` (`maximum_precision`),
+  * **Transaction types:** `fund`, `early_withdrawal` (triggers `penalty`), `accrual` (`maximum_precision`),
     `maturity_payout` (credits `payouts`, debits `principal` and `accrued`)
   * **Schedules & Calendar:** `daily` accrual (`AnyDay`, `StartOfDay`) and `maturity_sched`
     (`NextBusinessDay` on `"US"`, `start = "account.maturity"`, `end = "account.maturity"`, `EndOfDay`)
@@ -283,7 +283,7 @@ p.add_rate_type("cd_rate").add_tier(d(2027, 1, 1), dec!(10_000_000), dec!(0.0365
 p.add_rate_type("early_penalty").add_tier(d(2027, 1, 1), dec!(10_000_000), dec!(0.02));
 
 p.add_transaction_type("fund", false).credit("principal");
-p.add_transaction_type("withdrawals", false).debit("principal")
+p.add_transaction_type("early_withdrawal", false).debit("principal")
     .validate("value_date < account.maturity", "use_maturity_payout")
     .validate("transaction.amount <= account.principal", "exceeds_principal");
 p.add_transaction_type("penalty", false).debit("principal").credit("penalties");
@@ -312,7 +312,7 @@ p.add_scheduled_transaction(
     "round(account.accrued, 2)",
 );
 p.add_trigger_transaction(
-    "early_pen", "withdrawals", "penalty",
+    "early_pen", "early_withdrawal", "penalty",
     "accountType.early_penalty.get_fee(value_date, 0, transaction.amount)",
 );
 
@@ -326,7 +326,7 @@ rt.post(&mut acc, &ExternalTransaction {
 rt.advance(&mut acc, d(2027, 1, 6))?;
 // Take 1,000 early on Jan 6 -> 2% penalty (20) reduces principal from 9,000 to 8,980.
 assert_eq!(rt.post(&mut acc, &ExternalTransaction {
-    transaction_type: "withdrawals".into(), amount: dec!(1000), value_date: d(2027, 1, 6), detail: None,
+    transaction_type: "early_withdrawal".into(), amount: dec!(1000), value_date: d(2027, 1, 6), detail: None,
 })?, PostOutcome::Posted);
 assert_eq!(rt.position(&acc, "penalties")?, dec!(20));
 assert_eq!(rt.position(&acc, "principal")?, dec!(8980));
