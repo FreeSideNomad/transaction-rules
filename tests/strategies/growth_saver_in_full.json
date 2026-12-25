@@ -1,0 +1,25 @@
+{
+  "name": "growth_saver",
+  "version": 2,
+  "positions": ["balance", "accrued"],
+  "properties": ["annual_rate"],
+  "dates": [],
+  "rates": [],
+  "transaction_types": [
+    { "name": "deposit", "maximum_precision": false, "rules": [["Credit", "balance"]] },
+    { "name": "interest_accrued", "maximum_precision": true, "rules": [["Credit", "accrued"]] },
+    { "name": "interest_capitalized", "maximum_precision": false, "rules": [["Debit", "accrued"], ["Credit", "balance"]] },
+    { "name": "interest_paid", "maximum_precision": false, "rules": [["Debit", "accrued"]] }
+  ],
+  "schedule_types": [
+    { "name": "nights", "frequency": "Daily", "end_type": "NoEnd", "interval_expression": "1", "start_date_expression": "account.start_date" },
+    { "name": "month_ends", "frequency": "Monthly", "end_type": "NoEnd", "interval_expression": "1", "start_date_expression": "account.start_date", "day_of_month_expression": "31" }
+  ],
+  "scheduled_transactions": [
+    { "name": "interest_accrued", "schedule": "nights", "timing": "EndOfDay", "transaction_type": "interest_accrued", "amount_expression": "account.balance * account.annual_rate / 365" },
+    { "name": "interest_capitalized", "schedule": "month_ends", "timing": "EndOfDay", "transaction_type": "interest_capitalized", "amount_expression": "account.accrued" }
+  ],
+  "triggered_transactions": [],
+  "instalment": null,
+  "max_back_value_days": 100
+}

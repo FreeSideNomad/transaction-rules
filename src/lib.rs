@@ -142,6 +142,7 @@ mod rules;
 mod runtime;
 mod solver;
 mod state;
+mod strategies;
 mod text;
 
 pub use account::{AccountCore, ForecastAccount, LiveAccount, OpenParams, PropertyValue};
@@ -174,6 +175,9 @@ pub use rules::{
 pub use runtime::{AccountTypeRuntime, Applied, ChangeableAccount, RuntimeBuilder};
 pub use solver::Solved;
 pub use state::AccountState;
+pub use strategies::{
+    AccountTypeDefinition, Choices, Conditional, ExtensionOfType, Product, Setting,
+};
 
 /// Re-exported so applications need only this crate for registrations.
 pub use safe_expr::{

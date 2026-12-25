@@ -160,6 +160,16 @@ fn times_read(name: &str, src: &str) -> usize {
         .count()
 }
 
+/// Whether `src` has `account.<name>`.
+pub fn reads_of_account(name: &str, src: &str) -> bool {
+    let src: String = src.split_ascii_whitespace().collect();
+    let in_name = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let read = format!("account.{name}");
+    src.match_indices(&read).any(|(at, _)| {
+        !src[..at].ends_with(in_name) && !src[at + read.len()..].starts_with(in_name)
+    })
+}
+
 impl Compiled {
     fn eval(&self, acc: &AccountCore) -> Result<Value, safe_expr::Error> {
         self.program

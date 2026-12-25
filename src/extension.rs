@@ -3,7 +3,7 @@
 use crate::account::AccountCore;
 use crate::error::{Error, schedule_error};
 use crate::expressions::Expressions;
-use crate::model::AccountType;
+use crate::model::{AccountType, TransactionType};
 use crate::named::NamedFormulas;
 use crate::plan::SchedRef;
 use jiff::civil::Date;
@@ -38,7 +38,9 @@ pub trait Extension: Sized + 'static {
     /// What one account keeps.
     type State: Serialize + DeserializeOwned + Clone + PartialEq + Debug + Send + Sync;
 
-    /// Check the configuration against the product when the runtime is built.
+    /// Check the configuration against the product when the runtime is built. Look here for every
+    /// transaction type that the extension posts: those that are not active with the product's choices
+    /// are left out of `product`.
     ///
     /// # Errors
     ///
@@ -578,6 +580,9 @@ fn find(set: &[Bound], name: &str, value: &str) -> Option<Field> {
 impl ExtensionSet {
     pub(crate) fn build(p: &AccountType, registered: &[Registered]) -> Result<Self, Error> {
         let mut set = Vec::<Bound>::new();
+        // The checks do not see types that are not active, so they refuse to post one.
+        let mut active = p.clone();
+        active.transaction_types.retain(TransactionType::is_active);
         for name in order(p)? {
             let settings = &p.extensions[name];
             let invalid = |e: String| Error::InvalidProduct(format!("extension '{name}' {e}"));
@@ -595,7 +600,7 @@ impl ExtensionSet {
                     t.name
                 )));
             }
-            let mut bound = bind(&settings.config, p)?;
+            let mut bound = bind(&settings.config, &active)?;
             for other in &bound.reads {
                 let field = other.split_once('.').and_then(|(e, n)| find(&set, e, n));
                 field.ok_or_else(|| {

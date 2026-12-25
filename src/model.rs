@@ -201,6 +201,9 @@ pub struct TransactionType {
     pub validations: Vec<Rule>,
 }
 
+/// The rule that refuses a type which the product does not have.
+const INACTIVE: &str = "active";
+
 impl TransactionType {
     /// A transaction type with no position rules or validations yet.
     #[must_use]
@@ -210,6 +213,18 @@ impl TransactionType {
             maximum_precision,
             ..Default::default()
         }
+    }
+    /// Refuse every entry of this type: the product does not have it, but it keeps its number.
+    pub(crate) fn set_inactive(&mut self) {
+        self.validations = vec![Rule {
+            name: INACTIVE.into(),
+            expression: "false".into(),
+            reason: format!("the product does not have '{}'", self.name),
+        }];
+    }
+    pub(crate) fn is_active(&self) -> bool {
+        let mut rules = self.validations.iter();
+        !rules.any(|r| r.name == INACTIVE && r.expression == "false")
     }
     /// Mark the type frozen.
     pub const fn frozen(&mut self) -> &mut Self {
@@ -673,6 +688,15 @@ impl AccountType {
             .iter()
             .position(|t| t.name == name)
             .ok_or_else(|| Error::InvalidParams(format!("unknown transaction type '{name}'")))
+    }
+    /// The type that a rule of an account posts: it must be active.
+    pub(crate) fn check_postable(&self, name: &str) -> Result<(), Error> {
+        let index = self.transaction_type(name)?;
+        if !self.transaction_types[index].is_active() {
+            let message = format!("the product does not have '{name}'");
+            return Err(Error::InvalidRule(message));
+        }
+        Ok(())
     }
     pub(crate) fn product_transaction_type(&self, name: &str) -> Result<usize, Error> {
         self.transaction_types

@@ -20,6 +20,11 @@
   Their JSON now has the fields that are empty too; older JSON still reads.
 - An extension can read a named formula for a day to come, by the terms in force on the day of the
   event (`ExtensionContext::number_on`, `Extension::reads_on`).
+- **Account types with strategies.** `AccountTypeDefinition` holds what products share and
+  `Product` what one of them chooses; `resolve` makes the full `AccountType` of both. New with them:
+  `Conditional`, `Choices`, `ExtensionOfType` and `Setting`. See `docs/design/strategies.md`.
+- `Extension::check` no longer sees transaction types that are not active with the product's choices, and an
+  account rule cannot post one.
 - `serde_json` is now a dependency, for the configuration and the saved state of extensions.
 
 ## 0.5.0 (2026-12-22)

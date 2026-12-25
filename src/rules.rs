@@ -530,7 +530,7 @@ fn check_scheduled_rule(
     } else {
         product.schedule_type(&s.schedule)?;
     }
-    product.transaction_type(&s.transaction_type)?;
+    product.check_postable(&s.transaction_type)?;
     if let Some((reference, context)) = reference {
         let name = rule.name();
         if s.transaction_type != reference.transaction_type {
@@ -555,7 +555,7 @@ fn check_trigger_rule(
     reference: Option<(&TriggeredTransaction, &str)>,
 ) -> Result<(), Error> {
     product.transaction_type(&t.trigger)?;
-    product.transaction_type(&t.generated)?;
+    product.check_postable(&t.generated)?;
     if let Some((reference, context)) = reference {
         if t.trigger != reference.trigger {
             return Err(Error::InvalidRule(format!(
