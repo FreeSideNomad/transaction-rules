@@ -403,6 +403,7 @@ impl RuntimeBuilder {
             CalendarRegistry::build(self.calendars, self.default_calendars, &self.product)?;
         model::check_trigger_cycles(&self.product)?;
         model::check_kinds(&self.product)?;
+        model::check_posts(&self.product)?;
         let extensions = ExtensionSet::build(&self.product, &self.extensions)?;
         let named = NamedFormulas::new(&self.product);
         let mut product_env = standard_environment(
@@ -615,7 +616,8 @@ impl AccountTypeRuntime {
                 "transaction type '{}' is internal and cannot be posted externally",
                 t.name
             ))),
-            _ => Ok(()),
+            Some(t) => self.product.postable(&t.name).map(drop),
+            None => Ok(()),
         }
     }
 

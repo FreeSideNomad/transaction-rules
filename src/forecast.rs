@@ -211,7 +211,7 @@ fn run_external(
 ) -> Result<(), Error> {
     if let Some(list) = external.get(&value_date) {
         for t in list {
-            let tt = p.transaction_type(&t.transaction_type)?;
+            let tt = p.postable(&t.transaction_type)?;
             create_transaction(
                 p,
                 b,

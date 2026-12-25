@@ -198,6 +198,15 @@ impl<T> Conditional<T> {
         self
     }
 
+    /// The item, only for products with one of these choices.
+    #[must_use]
+    pub fn when_any(mut self, strategy: &str, choices: &[&str]) -> Self {
+        let choices = choices.iter().map(|&c| c.into()).collect();
+        let choices = Choices::AnyOf(choices);
+        self.active_when.insert(strategy.into(), choices);
+        self
+    }
+
     /// The item, if the choices make it apply. They have one for every strategy.
     fn applies(&self, choices: &BTreeMap<String, String>) -> bool {
         holds(&self.active_when, choices)
@@ -427,7 +436,7 @@ impl AccountTypeDefinition {
             extensions,
         };
         self.check_reads(&full)?;
-        check_posts(&full)?;
+        crate::model::check_posts(&full)?;
         Ok(full)
     }
 
@@ -481,7 +490,7 @@ impl AccountTypeDefinition {
             let active = forms.iter().find(|t| t.applies(choices));
             let mut ty = active.unwrap_or(&forms[0]).item.clone();
             if active.is_none() {
-                ty.set_inactive();
+                ty.inactive = true;
             }
             ty
         });
@@ -507,24 +516,4 @@ impl AccountTypeDefinition {
         }
         Ok(())
     }
-}
-
-/// Nothing posts a transaction type that the product does not have: a validation refuses such an entry,
-/// but the engine's own postings are not validated.
-fn check_posts(full: &AccountType) -> Result<(), Error> {
-    let scheduled = full.scheduled_transactions.iter();
-    let scheduled = scheduled.map(|s| (&s.name, &s.transaction_type));
-    let triggered = full.triggered_transactions.iter();
-    let triggered = triggered.map(|t| (&t.name, &t.generated));
-    let instalment = full.instalment.iter();
-    let instalment = instalment.map(|i| (&i.transaction_type, &i.transaction_type));
-    for (name, posts) in scheduled.chain(triggered).chain(instalment) {
-        let types = &full.transaction_types;
-        if types.iter().any(|t| t.name == *posts && !t.is_active()) {
-            return invalid(format!(
-                "'{name}' posts '{posts}', which is not active with its choices"
-            ));
-        }
-    }
-    Ok(())
 }

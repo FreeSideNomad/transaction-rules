@@ -196,13 +196,14 @@ pub struct TransactionType {
     /// Moves positions only to drive formulas: never returned, stored or adjusted.
     #[serde(default)]
     pub internal: bool,
+    /// The product does not have this type: nothing can post it. It is there only to keep its place, because
+    /// stored postings name their type by it. See [`AccountTypeDefinition`](crate::AccountTypeDefinition).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub inactive: bool,
     /// Checked before an external posting of this type; a false rule rejects it.
     #[serde(default)]
     pub validations: Vec<Rule>,
 }
-
-/// The rule that refuses a type which the product does not have.
-const INACTIVE: &str = "active";
 
 impl TransactionType {
     /// A transaction type with no position rules or validations yet.
@@ -213,18 +214,6 @@ impl TransactionType {
             maximum_precision,
             ..Default::default()
         }
-    }
-    /// Refuse every entry of this type: the product does not have it, but it keeps its number.
-    pub(crate) fn set_inactive(&mut self) {
-        self.validations = vec![Rule {
-            name: INACTIVE.into(),
-            expression: "false".into(),
-            reason: format!("the product does not have '{}'", self.name),
-        }];
-    }
-    pub(crate) fn is_active(&self) -> bool {
-        let mut rules = self.validations.iter();
-        !rules.any(|r| r.name == INACTIVE && r.expression == "false")
     }
     /// Mark the type frozen.
     pub const fn frozen(&mut self) -> &mut Self {
@@ -689,14 +678,15 @@ impl AccountType {
             .position(|t| t.name == name)
             .ok_or_else(|| Error::InvalidParams(format!("unknown transaction type '{name}'")))
     }
-    /// The type that a rule of an account posts: it must be active.
-    pub(crate) fn check_postable(&self, name: &str) -> Result<(), Error> {
+    /// The index of a type that something posts: the product must have it.
+    pub(crate) fn postable(&self, name: &str) -> Result<usize, Error> {
         let index = self.transaction_type(name)?;
-        if !self.transaction_types[index].is_active() {
-            let message = format!("the product does not have '{name}'");
-            return Err(Error::InvalidRule(message));
+        if self.transaction_types[index].inactive {
+            return Err(Error::InvalidParams(format!(
+                "the product does not have transaction type '{name}': it is inactive"
+            )));
         }
-        Ok(())
+        Ok(index)
     }
     pub(crate) fn product_transaction_type(&self, name: &str) -> Result<usize, Error> {
         self.transaction_types
@@ -802,6 +792,26 @@ pub struct PostingHistory<'a> {
     pub details: &'a Details,
 }
 
+impl ExternalTransaction {
+    /// A transaction without a [`detail`](Self::detail).
+    #[must_use]
+    pub fn new(transaction_type: &str, amount: Decimal, value_date: Date) -> Self {
+        Self {
+            transaction_type: transaction_type.into(),
+            amount,
+            value_date,
+            detail: None,
+        }
+    }
+
+    /// The same with a [`detail`](Self::detail) for the extensions.
+    #[must_use]
+    pub fn with_detail(mut self, detail: impl Into<serde_json::Value>) -> Self {
+        self.detail = Some(Box::new(detail.into()));
+        self
+    }
+}
+
 impl<'a> From<&'a [Transaction]> for PostingHistory<'a> {
     fn from(postings: &'a [Transaction]) -> Self {
         let details = &NO_DETAILS;
@@ -824,6 +834,32 @@ impl<'a, const N: usize> From<&'a [Transaction; N]> for PostingHistory<'a> {
 // ---- product validation ---------------------------------------------------------
 
 /// Require unique names within each kind of product item and check index limits.
+/// Whether a formula can have `name` after `account.`.
+pub fn can_be_read(name: &str) -> bool {
+    let letter = |c: char| c.is_ascii_alphabetic() || c == '_';
+    let mut chars = name.chars();
+    chars.next().is_some_and(letter) && chars.all(|c| letter(c) || c.is_ascii_digit())
+}
+
+/// Nothing in the product posts a type that it does not have.
+pub fn check_posts(p: &AccountType) -> Result<(), Error> {
+    let scheduled = p.scheduled_transactions.iter();
+    let scheduled = scheduled.map(|s| (&s.name, &s.transaction_type));
+    let triggered = p.triggered_transactions.iter();
+    let triggered = triggered.map(|t| (&t.name, &t.generated));
+    let instalment = p.instalment.iter();
+    let instalment = instalment.map(|i| (&i.transaction_type, &i.transaction_type));
+    for (name, posts) in scheduled.chain(triggered).chain(instalment) {
+        let mut types = p.transaction_types.iter();
+        if types.any(|t| t.name == *posts && t.inactive) {
+            return Err(Error::InvalidProduct(format!(
+                "'{name}' posts '{posts}', which is not active in this product"
+            )));
+        }
+    }
+    Ok(())
+}
+
 pub fn check_names(p: &AccountType) -> Result<(), Error> {
     fn unique<'a>(kind: &str, names: impl Iterator<Item = &'a str>) -> Result<(), Error> {
         let mut seen = std::collections::HashSet::new();
@@ -877,9 +913,7 @@ pub fn check_names(p: &AccountType) -> Result<(), Error> {
         if f.name == "start_date" {
             return reserved("named formula");
         }
-        let mut chars = f.name.chars();
-        let letter = |c: char| c.is_ascii_alphabetic() || c == '_';
-        if !chars.next().is_some_and(letter) || !chars.all(|c| letter(c) || c.is_ascii_digit()) {
+        if !can_be_read(&f.name) {
             return Err(Error::InvalidProduct(format!(
                 "named formula name '{}' cannot be read in a formula: use letters, digits and _, \
                  not starting with a digit",

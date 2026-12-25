@@ -275,13 +275,27 @@ fn an_inactive_transaction_type_is_refused() {
             transaction_type: "bonus".into(),
             ..deposit(d(2027, 1, 1), dec!(5))
         };
-        match rt.post(&mut acc, &entry).unwrap() {
-            PostOutcome::Rejected { reason, .. } => {
-                assert_eq!(reason, "the product does not have 'bonus'");
-                assert_eq!(balance, None);
-            }
-            _ => assert_eq!(rt.position(&acc, "balance").ok(), balance),
+        let refused = "the product does not have transaction type 'bonus': it is inactive";
+        let posted = rt.post(&mut acc, &entry);
+        let day = d(2027, 1, 1);
+        let params = OpenParams::new(day).with_property("annual_rate", Decimal::ZERO);
+        let mut forecast = rt.open(params).unwrap();
+        let external = group_by_date(vec![entry.clone()]);
+        let forecasted = rt.forecast_with_external(&mut forecast, day, &external);
+        rt.take_postings(&mut acc).unwrap();
+        rt.advance(&mut acc, d(2027, 1, 2)).unwrap();
+        if let Some(balance) = balance {
+            posted.unwrap();
+            forecasted.unwrap();
+            assert_eq!(rt.position(&acc, "balance").unwrap(), balance);
+            assert_eq!(rt.position(&forecast, "balance").unwrap(), balance);
+            continue;
         }
+        assert_eq!(posted.unwrap_err().to_string(), refused);
+        assert_eq!(forecasted.unwrap_err().to_string(), refused);
+        let late = rt.post_back_valued(&mut acc, &entry, &[]);
+        assert_eq!(late.unwrap_err().to_string(), refused);
+        assert_eq!(rt.position(&acc, "balance").unwrap(), Decimal::ZERO);
     }
 }
 
@@ -370,7 +384,7 @@ fn nothing_posts_an_inactive_type() {
             change(d);
         });
         assert!(
-            why.contains("posts 'interest_paid', which is not active with its choices"),
+            why.contains("posts 'interest_paid', which is not active in this product"),
             "{why}"
         );
     };
@@ -408,7 +422,7 @@ fn nothing_posts_an_inactive_type() {
     params.rules = vec![rule("out", d(2027, 1, 1), None, RuleAction::Add(item))];
     let why = rt.open_live(params).unwrap_err().to_string();
     assert!(
-        why.contains("the product does not have 'interest_paid'"),
+        why.contains("the product does not have transaction type 'interest_paid'"),
         "{why}"
     );
 }
@@ -499,6 +513,98 @@ fn an_extension_cannot_post_an_inactive_type() {
     assert!(
         why.to_string().contains("no transaction type 'gift'"),
         "{why}"
+    );
+}
+
+/// One that does not check its types is stopped at its first posting, and the call changes nothing.
+struct Careless;
+
+impl Extension for Careless {
+    const NAME: &'static str = "careless";
+    const VERSION: u32 = 1;
+    type Config = ();
+    type State = u32;
+
+    fn check((): &(), _: &AccountType) -> Result<(), Error> {
+        Ok(())
+    }
+
+    fn open((): &(), _: &ExtensionContext) -> Result<u32, Error> {
+        Ok(0)
+    }
+
+    fn on_event(
+        (): &(),
+        _: &ExtensionContext,
+        event: &ExtensionEvent,
+        mut entries: StateMut<Self>,
+    ) -> Result<Vec<(String, Decimal)>, Error> {
+        if !matches!(event, ExtensionEvent::Transaction { external: true, .. }) {
+            return Ok(Vec::new());
+        }
+        *entries += 1;
+        Ok(vec![("gift".into(), Decimal::ONE)])
+    }
+}
+
+#[test]
+fn an_extension_that_posts_an_inactive_type_is_stopped() {
+    let mut definition = with_gifts();
+    definition["extensions"] = json!({"careless": {"version": 1}});
+    definition["extensions"]["careless"]["config"] = json!({});
+    let definition: AccountTypeDefinition = serde_json::from_value(definition).unwrap();
+    let mut product: Product = read(GROWTH);
+    product.choices.insert("gifts".into(), "none".into());
+    let mut full = definition.resolve(&product).unwrap();
+    full.extensions.get_mut("careless").unwrap().config = Value::Null;
+    let rt = AccountTypeRuntime::builder(full)
+        .extension::<Careless>()
+        .build()
+        .unwrap();
+    let day = d(2027, 1, 1);
+    let params = || OpenParams::new(day).with_property("annual_rate", Decimal::ZERO);
+    let entry = deposit(day, dec!(5));
+    let why = "extension 'careless' on 2027-01-01: the product does not have transaction type 'gift': it is inactive";
+    let mut acc = rt.open_live(params()).unwrap();
+    assert_eq!(rt.post(&mut acc, &entry).unwrap_err().to_string(), why);
+    assert_eq!(acc.extension_state::<Careless>(), Some(&0));
+    assert_eq!(rt.position(&acc, "balance").unwrap(), Decimal::ZERO);
+    let mut forecast = rt.open(params()).unwrap();
+    let external = group_by_date(vec![entry]);
+    let forecasted = rt.forecast_with_external(&mut forecast, day, &external);
+    assert_eq!(forecasted.unwrap_err().to_string(), why);
+}
+
+/// The same holds for a full definition that somebody writes by hand.
+#[test]
+fn a_full_definition_can_have_an_inactive_type() {
+    let mut full = resolved(GROWTH);
+    assert!(!serde_json::to_string(&full).unwrap().contains("inactive"));
+    full.transaction_types[3].inactive = true;
+    let json = serde_json::to_value(&full).unwrap();
+    assert_eq!(json["transaction_types"][3]["inactive"], json!(true));
+    assert!(AccountTypeRuntime::new(serde_json::from_value(json).unwrap()).is_ok());
+    full.transaction_types[2].inactive = true;
+    let why = AccountTypeRuntime::new(full).unwrap_err().to_string();
+    assert_eq!(
+        why,
+        "'interest_capitalized' posts 'interest_capitalized', which is not active in this product"
+    );
+}
+
+/// In Rust as in JSON, an item can apply for several choices.
+#[test]
+fn an_item_can_apply_for_several_choices() {
+    let ty = TransactionType::new("bonus", false);
+    let item = Conditional::from(ty).when_any("interest", &["capitalized", "paid"]);
+    let json = serde_json::to_value(&item).unwrap();
+    assert_eq!(
+        json["active_when"],
+        json!({"interest": ["capitalized", "paid"]})
+    );
+    assert_eq!(
+        serde_json::from_value::<Conditional<TransactionType>>(json).unwrap(),
+        item
     );
 }
 

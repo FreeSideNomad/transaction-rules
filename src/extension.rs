@@ -3,7 +3,7 @@
 use crate::account::AccountCore;
 use crate::error::{Error, schedule_error};
 use crate::expressions::Expressions;
-use crate::model::{AccountType, TransactionType};
+use crate::model::{AccountType, can_be_read};
 use crate::named::NamedFormulas;
 use crate::plan::SchedRef;
 use jiff::civil::Date;
@@ -13,7 +13,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value as Json;
 use std::any::Any;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Debug;
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
@@ -577,12 +577,29 @@ fn find(set: &[Bound], name: &str, value: &str) -> Option<Field> {
     })
 }
 
+/// Formulas can read each number and date, and by one name only one.
+fn check_fields(bound: &Bound) -> Result<(), String> {
+    let mut seen = BTreeSet::new();
+    let fields = bound.numbers.iter().chain(&bound.dates);
+    for name in [&bound.name].into_iter().chain(fields.clone()) {
+        if !can_be_read(name) {
+            return Err(format!("has the name '{name}', which no formula can read"));
+        }
+    }
+    let mut fields = fields;
+    fields
+        .find(|name| !seen.insert(*name))
+        .map_or(Ok(()), |name| {
+            Err(format!("has two numbers or dates named '{name}'"))
+        })
+}
+
 impl ExtensionSet {
     pub(crate) fn build(p: &AccountType, registered: &[Registered]) -> Result<Self, Error> {
         let mut set = Vec::<Bound>::new();
         // The checks do not see types that are not active, so they refuse to post one.
         let mut active = p.clone();
-        active.transaction_types.retain(TransactionType::is_active);
+        active.transaction_types.retain(|t| !t.inactive);
         for name in order(p)? {
             let settings = &p.extensions[name];
             let invalid = |e: String| Error::InvalidProduct(format!("extension '{name}' {e}"));
@@ -601,6 +618,7 @@ impl ExtensionSet {
                 )));
             }
             let mut bound = bind(&settings.config, &active)?;
+            check_fields(&bound).map_err(invalid)?;
             for other in &bound.reads {
                 let field = other.split_once('.').and_then(|(e, n)| find(&set, e, n));
                 field.ok_or_else(|| {
@@ -733,14 +751,14 @@ pub fn hear(
     let (state, heard) = state.hear(&ExtensionContext { p, b, acc, day }, event);
     slot(acc, Some(state));
     let plan = &acc.plan;
-    let mut out = Vec::new();
-    for (name, amount) in heard.map_err(|e| {
+    let named = |e: Error| {
         let name = plan.extensions.iter().nth(i).map_or("", |b| &b.name);
-        Error::Formula(safe_expr::Error::new(format!(
-            "extension '{name}' on {day}: {e}"
-        )))
-    })? {
-        let tt = p.transaction_type(&name)?;
+        let message = format!("extension '{name}' on {day}: {e}");
+        Error::Formula(safe_expr::Error::new(message))
+    };
+    let mut out = Vec::new();
+    for (name, amount) in heard.map_err(named)? {
+        let tt = p.postable(&name).map_err(named)?;
         let amount = crate::forecast::round_for(plan, tt, amount);
         if !amount.is_zero() || plan.tx_sets_position[tt] {
             out.push((tt, amount));
