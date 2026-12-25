@@ -180,6 +180,33 @@ pub struct Rule {
     pub reason: String,
 }
 
+/// Reads validations. They always apply, so a condition on one is refused and not ignored.
+fn validations<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Vec<Rule>, D::Error> {
+    #[derive(Deserialize)]
+    struct AsWritten {
+        name: String,
+        expression: String,
+        reason: String,
+        #[serde(default)]
+        active_when: Option<serde::de::IgnoredAny>,
+    }
+    let rules = Vec::<AsWritten>::deserialize(from)?;
+    let rules = rules.into_iter().map(|rule| {
+        if rule.active_when.is_some() {
+            return Err(serde::de::Error::custom(format!(
+                "validation '{}' cannot have 'active_when': give its transaction type two forms",
+                rule.name
+            )));
+        }
+        Ok(Rule {
+            name: rule.name,
+            expression: rule.expression,
+            reason: rule.reason,
+        })
+    });
+    rules.collect()
+}
+
 /// A kind of transaction and the positions it moves.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[expect(
@@ -205,7 +232,7 @@ pub struct TransactionType {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub inactive: bool,
     /// Checked before an external posting of this type; a false rule rejects it.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "validations")]
     pub validations: Vec<Rule>,
 }
 
@@ -837,7 +864,6 @@ impl<'a, const N: usize> From<&'a [Transaction; N]> for PostingHistory<'a> {
 
 // ---- product validation ---------------------------------------------------------
 
-/// Require unique names within each kind of product item and check index limits.
 /// Whether a formula can have `name` after `account.`.
 pub fn can_be_read(name: &str) -> bool {
     let letter = |c: char| c.is_ascii_alphabetic() || c == '_';
@@ -864,6 +890,7 @@ pub fn check_posts(p: &AccountType) -> Result<(), Error> {
     Ok(())
 }
 
+/// Require unique names within each kind of product item and check index limits.
 pub fn check_names(p: &AccountType) -> Result<(), Error> {
     fn unique<'a>(kind: &str, names: impl Iterator<Item = &'a str>) -> Result<(), Error> {
         let mut seen = std::collections::HashSet::new();

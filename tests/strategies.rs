@@ -641,7 +641,10 @@ fn a_choice_brings_the_setting_it_needs() {
     let wrong = "extension 'gift': setting 'posts' does not go with its choices";
     refused(&definition, "none", &own, wrong);
     // The account type does not say what it is, so the product must.
-    set(&mut definition, json!([posts("yes", Value::Null)]));
+    set(
+        &mut definition,
+        json!([{"name": "posts", "active_when": {"gifts": "yes"}}]),
+    );
     refused(
         &definition,
         "yes",
@@ -757,4 +760,210 @@ fn a_product_sets_the_numbers_of_a_rule() {
             .contains("the account type has no value 'over'"),
         "{why}"
     );
+}
+
+/// The definition of the deposit with a change, and what one of its products says.
+fn build_changed(change: impl Fn(&mut Value), product: &str) -> Result<AccountTypeRuntime, String> {
+    let mut definition: Value = read(DEPOSIT);
+    change(&mut definition);
+    let definition: AccountTypeDefinition =
+        serde_json::from_value(definition).map_err(|e| e.to_string())?;
+    let product = definition
+        .resolve(&read(product))
+        .map_err(|e| e.to_string())?;
+    AccountTypeRuntime::new(product).map_err(|e| e.to_string())
+}
+
+fn push(list: &mut Value, item: Value) {
+    if list.is_null() {
+        *list = json!([]);
+    }
+    list.as_array_mut().unwrap().push(item);
+}
+
+/// A constraint, a rate table and the instalment can depend on a choice, like every other item.
+#[test]
+fn a_constraint_a_rate_and_the_instalment_can_depend_on_a_choice() {
+    let change = |definition: &mut Value| {
+        let paid = json!({"interest": "paid"});
+        definition["constraints"] = json!([{"name": "minimum", "reason": "too_low",
+            "expression": "account.balance >= 5000", "active_when": paid}]);
+        definition["rates"] = json!([{"name": "bonus", "tiers": {}, "active_when": paid}]);
+        definition["instalment"] = json!({"timing": "EndOfDay", "schedule": "nights", "transaction_type": "deposit", "solve_for_zero": "balance",
+            "solve_for_date": "maturity", "active_when": paid});
+        definition["dates"] = json!(["maturity"]);
+    };
+    let mut definition: Value = read(DEPOSIT);
+    change(&mut definition);
+    let definition: AccountTypeDefinition = serde_json::from_value(definition).unwrap();
+    for (product, there) in [(GROWTH, 0), (INCOME, 1)] {
+        let full = definition.resolve(&read(product)).unwrap();
+        assert_eq!(full.constraints.len(), there);
+        assert_eq!(full.rates.len(), there);
+        assert_eq!(full.instalment.iter().count(), there);
+    }
+}
+
+/// A condition where none can stand is refused, not ignored.
+#[test]
+fn a_condition_on_a_validation_is_refused() {
+    let says = build_changed(
+        |definition| {
+            definition["transaction_types"][0]["validations"] = json!([{"name": "v", "reason": "r",
+                "expression": "transaction.amount > 0", "active_when": {"interest": "paid"}}]);
+        },
+        GROWTH,
+    );
+    let says = says.map(drop).unwrap_err();
+    assert!(
+        says.contains("validation 'v' cannot have 'active_when'"),
+        "{says}"
+    );
+}
+
+/// A type that the product does not have brings no formulas: they may read what the product does not
+/// have either.
+#[test]
+fn the_validations_of_an_inactive_type_are_not_there() {
+    let change = |definition: &mut Value| {
+        let paid = json!({"interest": "paid"});
+        push(
+            &mut definition["named_formulas"],
+            json!({"name": "payout_limit", "expression": "account.balance / 2", "active_when": paid}),
+        );
+        push(
+            &mut definition["transaction_types"],
+            json!({"name": "payout", "maximum_precision": false, "rules": [["Debit", "balance"]],
+                "validations": [{"name": "l", "reason": "limit",
+                    "expression": "transaction.amount <= account.payout_limit"}],
+                "active_when": paid}),
+        );
+    };
+    let validations = |product| {
+        let rt = build_changed(change, product).unwrap();
+        let types = &rt.product().transaction_types;
+        types.last().unwrap().validations.len()
+    };
+    assert_eq!(validations(INCOME), 1);
+    assert_eq!(validations(GROWTH), 0);
+}
+
+/// A frozen type stops an extension only in a product that has it.
+#[test]
+fn an_inactive_frozen_type_does_not_stop_an_extension() {
+    let mut definition = with_gifts();
+    push(
+        &mut definition["transaction_types"],
+        json!({"name": "fee", "maximum_precision": false, "frozen": true,
+            "rules": [["Debit", "balance"]], "active_when": {"gifts": "none"}}),
+    );
+    let gift = json!({"gift": {"posts": "deposit"}});
+    build_with_gifts(&definition, "yes", gift.clone()).unwrap();
+    let says = build_with_gifts(&definition, "none", gift).err().unwrap();
+    assert!(
+        says.to_string()
+            .contains("cannot work with frozen type 'fee'"),
+        "{says}"
+    );
+}
+
+type Change<'a> = &'a dyn Fn(&mut Value);
+
+/// Mistakes in an account type that no product is needed to find.
+#[test]
+fn a_wrong_order_or_name_is_found_without_a_product() {
+    let check = |change: &dyn Fn(&mut Value)| {
+        let mut definition = with_gifts();
+        change(&mut definition);
+        let definition: AccountTypeDefinition = serde_json::from_value(definition).unwrap();
+        definition.check().map_err(|e| e.to_string())
+    };
+    assert_eq!(check(&|d| d["extension_order"] = json!(["gift"])), Ok(()));
+    let wrong: [(Change, &str); 7] = [
+        (
+            &|d| d["extension_order"] = json!(["gift", "gfit"]),
+            "extension_order names 'gfit', which is not an extension",
+        ),
+        (
+            &|d| d["extension_order"] = json!(["gift", "gift"]),
+            "extension_order names 'gift' twice",
+        ),
+        (
+            &|d| d["values"] = json!({"balance": "1"}),
+            "value 'balance' has the name of something else",
+        ),
+        (
+            &|d| d["values"] = json!({"annual_rate": "1"}),
+            "value 'annual_rate' has the name of something else",
+        ),
+        (
+            &|d| {
+                d["values"] = json!({"f": "1"});
+                push(
+                    &mut d["named_formulas"],
+                    json!({"name": "f", "expression": "1"}),
+                );
+            },
+            "value 'f' has the name of something else",
+        ),
+        (
+            &|d| d["values"] = json!({"start_date": "1"}),
+            "value 'start_date' has the name of something else",
+        ),
+        (
+            &|d| d["values"] = json!({"interest-x": "1"}),
+            "no formula can read a value named 'interest-x'",
+        ),
+    ];
+    for (change, why) in wrong {
+        let says = check(change).unwrap_err();
+        assert!(says.contains(why), "{says}");
+    }
+}
+
+/// A file that contradicts itself is refused. JSON readers usually take the last of two.
+#[test]
+fn a_key_that_is_there_twice_is_refused() {
+    let product = |choices: &str, values: &str| {
+        let json = format!(
+            r#"{{"name": "p", "version": 1, "account_type": "a", "account_type_version": 1,
+                "choices": {choices}, "values": {values}}}"#
+        );
+        serde_json::from_str::<Product>(&json)
+            .map(drop)
+            .map_err(|e| e.to_string())
+    };
+    assert_eq!(product(r#"{"i": "a"}"#, r#"{"v": "5"}"#), Ok(()));
+    for (choices, values) in [
+        (r#"{"i": "a", "i": "b"}"#, "{}"),
+        ("{}", r#"{"i": "5", "i": "0"}"#),
+    ] {
+        let says = product(choices, values).unwrap_err();
+        assert!(says.contains("'i' is there twice"), "{says}");
+    }
+    let formula = r#"{"name": "f", "expression": "1", "active_when": {"i": "a", "i": "b"}}"#;
+    let says = serde_json::from_str::<Conditional<NamedFormula>>(formula).unwrap_err();
+    assert!(says.to_string().contains("'i' is there twice"), "{says}");
+}
+
+/// A setting can be `null`. That is not the same as one that the product must give.
+#[test]
+fn a_setting_can_be_null() {
+    let null: Setting = read(r#"{"name": "cap", "value": null}"#);
+    assert_eq!(null.value, Some(Value::Null));
+    let json = serde_json::to_string(&null).unwrap();
+    assert_eq!(read::<Setting>(&json), null);
+    assert_eq!(read::<Setting>(r#"{"name": "cap"}"#).value, None);
+}
+
+/// A position can have the name of an extension. Reading it does not read the extension.
+#[test]
+fn a_position_with_the_name_of_an_extension_can_be_read() {
+    let mut definition = with_gifts();
+    push(&mut definition["positions"], json!("gift"));
+    definition["extensions"]["gift"] = json!({"version": 1, "optional": true,
+        "settings": [{"name": "posts", "value": "gift", "active_when": {"gifts": "yes"}}]});
+    definition["constraints"] =
+        json!([{"name": "c", "reason": "r", "expression": "account.gift >= 0"}]);
+    build_with_gifts(&definition, "none", json!({})).unwrap();
 }

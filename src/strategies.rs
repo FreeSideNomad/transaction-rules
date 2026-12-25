@@ -2,18 +2,21 @@
 //!
 //! This is a layer before the runtime. [`AccountTypeDefinition::resolve`] turns an account type and a
 //! product into the full [`AccountType`] that the engine runs. What the product did not choose is not
-//! in it. See `docs/design/strategies.md`.
+//! in it. See `docs/design/strategies-and-extensions.md`.
 use crate::error::Error;
 use crate::extension::ExtensionSettings;
 use crate::model::{
     AccountType, InstalmentType, NamedFormula, RateType, Rule, ScheduleType, ScheduledTransaction,
-    TransactionType, TriggeredTransaction,
+    TransactionType, TriggeredTransaction, can_be_read,
 };
 use crate::named::reads_of_account;
 use rust_decimal::Decimal;
-use serde::{Deserialize, Serialize};
+use serde::de::{MapAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value as Json};
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::marker::PhantomData;
 
 /// How a kind of account works: what all its products share, and the strategies they choose from.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -21,12 +24,15 @@ use std::collections::{BTreeMap, BTreeSet};
 pub struct AccountTypeDefinition {
     /// The name by which products refer to it.
     pub name: String,
-    /// Its version. A product names it too, so a change here reaches a product only with a new
-    /// version of that product.
-    #[serde(default)]
+    /// Its version. A product names it too. Give the product a new version whenever it names another
+    /// one here: accounts save only the version of the product.
     pub version: u32,
     /// The choices of each strategy. A product makes exactly one of each.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "no_key_twice"
+    )]
     pub strategies: BTreeMap<String, Vec<String>>,
     /// As in [`AccountType`].
     pub positions: Vec<String>,
@@ -40,12 +46,16 @@ pub struct AccountTypeDefinition {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub named_formulas: Vec<Conditional<NamedFormula>>,
     /// Numbers that a product can set, with those that count if it does not. Formulas read them as
-    /// `account.<name>`.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    /// `account.<name>`. In JSON write them as strings, `"0.015"`: a number can lose digits.
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "no_key_twice"
+    )]
     pub values: BTreeMap<String, Decimal>,
     /// As in [`AccountType`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub rates: Vec<RateType>,
+    pub rates: Vec<Conditional<RateType>>,
     /// As in [`AccountType`]. All products have all of them, so that they number their transactions
     /// alike; one that is not active cannot be entered.
     pub transaction_types: Vec<Conditional<TransactionType>>,
@@ -60,15 +70,19 @@ pub struct AccountTypeDefinition {
     pub triggered_transactions: Vec<Conditional<TriggeredTransaction>>,
     /// As in [`AccountType`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub instalment: Option<InstalmentType>,
+    pub instalment: Option<Conditional<InstalmentType>>,
     /// As in [`AccountType`].
     #[serde(default)]
     pub max_back_value_days: u32,
     /// As in [`AccountType`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub constraints: Vec<Rule>,
+    pub constraints: Vec<Conditional<Rule>>,
     /// The extensions, with the settings that are the same for most products.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "no_key_twice"
+    )]
     pub extensions: BTreeMap<String, ExtensionOfType>,
     /// As in [`AccountType`], with all extensions.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -85,7 +99,11 @@ pub struct Conditional<T> {
     pub item: T,
     /// The choice needed of each strategy that is named here: all of them must hold. Empty for an
     /// item that always applies.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "no_key_twice"
+    )]
     pub active_when: BTreeMap<String, Choices>,
     /// Fields that the item does not have, kept only to refuse them: a misspelt `active_when` would
     /// otherwise make the item apply always.
@@ -131,8 +149,12 @@ pub struct ExtensionOfType {
 pub struct Setting {
     /// The name of the setting.
     pub name: String,
-    /// What it is. Without it the product must say.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// What it is, which can be `null`. Without it the product must say.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "given"
+    )]
     pub value: Option<Json>,
 }
 
@@ -152,14 +174,61 @@ pub struct Product {
     /// The version of its account type.
     pub account_type_version: u32,
     /// Its choice for each strategy.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "no_key_twice"
+    )]
     pub choices: BTreeMap<String, String>,
     /// The numbers it sets, if they are not those of the account type.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "no_key_twice"
+    )]
     pub values: BTreeMap<String, Decimal>,
     /// Its settings of extensions, by extension and name.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "no_key_twice"
+    )]
     pub extensions: BTreeMap<String, Map<String, Json>>,
+}
+
+/// Reads a map and refuses a key that is there twice, of which the last would otherwise count.
+fn no_key_twice<'de, D, V>(from: D) -> Result<BTreeMap<String, V>, D::Error>
+where
+    D: Deserializer<'de>,
+    V: Deserialize<'de>,
+{
+    struct Entries<V>(PhantomData<V>);
+
+    impl<'de, V: Deserialize<'de>> Visitor<'de> for Entries<V> {
+        type Value = BTreeMap<String, V>;
+
+        fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+            f.write_str("a map")
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut entries: A) -> Result<Self::Value, A::Error> {
+            let mut map = BTreeMap::new();
+            while let Some((key, value)) = entries.next_entry::<String, V>()? {
+                if map.contains_key(&key) {
+                    return Err(serde::de::Error::custom(format!("'{key}' is there twice")));
+                }
+                map.insert(key, value);
+            }
+            Ok(map)
+        }
+    }
+
+    from.deserialize_map(Entries(PhantomData))
+}
+
+/// Reads a value that is there, also if it is `null`.
+fn given<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Json>, D::Error> {
+    Json::deserialize(from).map(Some)
 }
 
 fn invalid<T>(message: impl Into<String>) -> Result<T, Error> {
@@ -310,7 +379,8 @@ impl ExtensionOfType {
 
 impl AccountTypeDefinition {
     /// Check what does not depend on a product: every condition names a strategy and a choice that
-    /// exist, every strategy changes something, and no product can get two items of one name.
+    /// exist, every strategy changes something, no product can get two items of one name, formulas can
+    /// read all values, and `extension_order` names only extensions that are there.
     ///
     /// # Errors
     ///
@@ -335,6 +405,11 @@ impl AccountTypeDefinition {
         conditions.check("triggered transaction", &self.triggered_transactions, |t| {
             &t.name
         })?;
+        conditions.check("rate table", &self.rates, |r| &r.name)?;
+        conditions.check("constraint", &self.constraints, |c| &c.name)?;
+        conditions.check("instalment", self.instalment.as_slice(), |i| {
+            &i.transaction_type
+        })?;
         for (extension, ours) in &self.extensions {
             let kind = format!("extension '{extension}': setting");
             conditions.check(&kind, &ours.settings, |s| &s.name)?;
@@ -355,6 +430,38 @@ impl AccountTypeDefinition {
         }
         if let Some(strategy) = self.strategies.keys().find(|s| !used.contains(s.as_str())) {
             return invalid(format!("nothing depends on strategy '{strategy}'"));
+        }
+        self.check_values()?;
+        self.check_order()
+    }
+
+    /// Formulas can read every value, and nothing else has its name.
+    fn check_values(&self) -> Result<(), Error> {
+        let formulas = self.named_formulas.iter().map(|f| &f.item.name);
+        let others = [&self.positions, &self.properties, &self.dates];
+        let others: BTreeSet<_> = others.into_iter().flatten().chain(formulas).collect();
+        for name in self.values.keys() {
+            if !can_be_read(name) {
+                return invalid(format!("no formula can read a value named '{name}'"));
+            }
+            if name == "start_date" || others.contains(name) {
+                return invalid(format!("value '{name}' has the name of something else"));
+            }
+        }
+        Ok(())
+    }
+
+    fn check_order(&self) -> Result<(), Error> {
+        let mut seen = BTreeSet::new();
+        for name in &self.extension_order {
+            if !self.extensions.contains_key(name) {
+                return invalid(format!(
+                    "extension_order names '{name}', which is not an extension"
+                ));
+            }
+            if !seen.insert(name) {
+                return invalid(format!("extension_order names '{name}' twice"));
+            }
         }
         Ok(())
     }
@@ -422,16 +529,16 @@ impl AccountTypeDefinition {
             properties: self.properties.clone(),
             dates: self.dates.clone(),
             named_formulas,
-            rates: self.rates.clone(),
+            rates: chosen(&self.rates, choices),
             transaction_types: self.types_of(choices),
             schedule_types: chosen(&self.schedule_types, choices),
             scheduled_transactions: chosen(&self.scheduled_transactions, choices),
             triggered_transactions: chosen(&self.triggered_transactions, choices),
-            instalment: self.instalment.clone(),
+            instalment: chosen(self.instalment.as_slice(), choices).pop(),
             version: product.version,
             compatible_versions: product.compatible_versions.clone(),
             max_back_value_days: self.max_back_value_days,
-            constraints: self.constraints.clone(),
+            constraints: chosen(&self.constraints, choices),
             extension_order: self.extension_order.iter().filter(has).cloned().collect(),
             extensions,
         };
@@ -481,7 +588,8 @@ impl AccountTypeDefinition {
     }
 
     /// Every product has the same transaction types in the same order, so that their numbers mean the
-    /// same everywhere. One that is not active stays, but cannot be entered.
+    /// same everywhere. One that is not active stays, but cannot be entered. Its validations would never
+    /// run and may read what the product does not have, so they do not stay.
     fn types_of(&self, choices: &BTreeMap<String, String>) -> Vec<TransactionType> {
         let forms = self
             .transaction_types
@@ -491,6 +599,7 @@ impl AccountTypeDefinition {
             let mut ty = active.unwrap_or(&forms[0]).item.clone();
             if active.is_none() {
                 ty.inactive = true;
+                ty.validations.clear();
             }
             ty
         });
@@ -501,14 +610,17 @@ impl AccountTypeDefinition {
     /// would refuse it too, but could not say why.
     fn check_reads(&self, full: &AccountType) -> Result<(), Error> {
         let formulas = self.named_formulas.iter().map(|f| &f.item.name);
-        let left_out = |name: &&String| {
-            let formula = full.named_formulas.iter().any(|f| f.name == **name);
-            !formula && !full.extensions.contains_key(*name)
-        };
+        let formulas =
+            formulas.filter(|name| !full.named_formulas.iter().any(|f| f.name == **name));
+        let formulas = formulas.map(|name| (name, name.clone()));
+        // `account.<name>` alone can be a position of that name
+        let extensions = self.extensions.keys();
+        let extensions = extensions.filter(|name| !full.extensions.contains_key(*name));
+        let extensions = extensions.map(|name| (name, format!("{name}.")));
         let named = full.named_formulas.iter().map(|f| f.expression.as_str());
         let read: Vec<_> = full.expressions().into_iter().chain(named).collect();
-        for name in formulas.chain(self.extensions.keys()).filter(left_out) {
-            if let Some(formula) = read.iter().find(|f| reads_of_account(name, f)) {
+        for (name, start) in formulas.chain(extensions) {
+            if let Some(formula) = read.iter().find(|f| reads_of_account(&start, f)) {
                 return invalid(format!(
                     "'{formula}' reads '{name}', which is not active with its choices"
                 ));

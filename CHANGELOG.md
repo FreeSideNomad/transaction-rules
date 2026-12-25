@@ -9,16 +9,17 @@ Breaking, in Rust code only:
 
 - `ExternalTransaction` has a new public field, `detail`: write `detail: None`, or use the new
   `ExternalTransaction::new`.
-- `AccountType` (`extensions`, `extension_order`), `TransactionType` (`inactive`), `AccountState` and `Pending`
-  (`extensions` and the snapshots of them) have new public fields. This matters where they are written out in full.
-- `post_back_valued`, `reverse` and `apply_changes` take `impl Into<PostingHistory>`. `&Vec<Transaction>`, slices and arrays
-  convert; for another container pass a slice.
+- `AccountType` (`extensions`, `extension_order`), `TransactionType` (`inactive`) and `AccountState` (`extensions`,
+  `extension_snapshots`) have new public fields. This matters where they are written out in full.
+- A validation with an `active_when` in its JSON is refused. 0.5.0 ignored it, as it does with other unknown fields.
+- `post_back_valued`, `reverse` and `apply_changes` take `impl Into<PostingHistory>`. `&Vec<Transaction>`, `&[Transaction]`
+  and `&[Transaction; N]` convert; for all else, such as `&mut Vec<Transaction>`, pass `&history[..]`.
 - `serde_json` is now a dependency, for the configuration and the saved state of extensions.
 
 New:
 - **Account types with strategies.** An `AccountTypeDefinition` holds what a family of products shares, and names what
   differs as strategies with choices. `active_when` on a transaction type, schedule, scheduled or triggered transaction,
-  named formula or setting of an extension says for which choices it applies. A `Product` is a small file with its choices, its
+  constraint, named formula, rate table, instalment or setting of an extension says for which choices it applies. A `Product` is a small file with its choices, its
   `values` and its settings of extensions. `AccountTypeDefinition::resolve` makes the full `AccountType` of both and refuses
   what does not fit together. Also new: `Conditional`, `Choices`, `ExtensionOfType` and `Setting`. See the guide and number 21
   of the product catalog.
@@ -36,7 +37,9 @@ New:
   `AccountTypeRuntime::published_numbers` and `number_changes` tell what a call changed.
 - **`ExternalTransaction::detail`**: JSON for the extensions, such as the invoice that a payment is for.
   `AccountTypeRuntime::take_details` returns it by sequence. Store it, and pass it with the postings in a `PostingHistory`.
-- **`TransactionType::inactive`**: a type that the product does not have, but that keeps its place. Nothing can post it.
+- **`TransactionType::inactive`**: a type that the product does not have, but that keeps its place. No new entry,
+  schedule, trigger, instalment, account rule or extension can post it. Corrections of postings that an earlier version of
+  the product made still can.
 - `ExternalTransaction::new` and `with_detail`.
 - `AccountState`, `Transaction`, `ExternalTransaction`, `Details` and `Pending` can be stored in binary formats that do not
   describe themselves, such as `postcard`. Before, they were written but could not be read back. Their JSON now has the

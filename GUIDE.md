@@ -812,13 +812,13 @@ for (file, balance) in [("growth_saver", dec!(36_613.15)), ("income_saver", dec!
 **In the account type**
 
 - `strategies` lists each strategy with its choices, at least two.
-- `active_when` can stand on a scheduled or triggered transaction, a schedule, a named formula, a transaction type and
-  a setting of an extension. Without it an item always applies. With several strategies all must hold;
+- `active_when` can stand on a transaction type, a schedule, a scheduled or triggered transaction, a constraint, a named
+  formula, a rate table, the instalment and a setting of an extension. Without it an item always applies. With several strategies all must hold;
   `{"fees": ["flat", "tiered"]}` means either choice.
 - Two items of a kind can have one name if no product can have both. So a formula can have one form for each choice.
   Forms of one transaction type must stand next to each other.
 - `values` are numbers that a product can set, with their usual ones: `"values": { "overdraft_limit": "0" }`. Formulas read
-  them as `account.overdraft_limit`.
+  them as `account.overdraft_limit`. Write them as strings: a JSON number such as `0.1234567890123456789` loses digits.
 - `extensions` have a `config` that all products share. `settings` are those that depend on a choice, one entry for each
   form. `"optional": true` leaves the extension out of products that neither name it nor make one of its settings apply.
 - In Rust, `Conditional::from(item).when("interest", "paid")` and `when_any("fees", &["flat", "tiered"])` do the same.
@@ -827,8 +827,8 @@ for (file, balance) in [("growth_saver", dec!(36_613.15)), ("income_saver", dec!
 
 - `choices` has one choice for *every* strategy. There are no defaults, so a strategy added later is never overlooked.
 - `values` and `extensions` replace those of the account type by name, each as a whole.
-- A product names the version of its account type. A change of the account type reaches a product only when the product
-  is given a new version.
+- A product names the version of its account type. Give the product a new `version` whenever you change its
+  `account_type_version`. The crate cannot check this, and accounts save only the version of the product.
 
 **All products of an account type have the same transaction types in the same order**, because a posting names its type by
 number. One that a product does not have stays in the list with
@@ -836,14 +836,16 @@ number. One that a product does not have stays in the list with
 in which something posts it is not built.
 
 [`check`](crate::AccountTypeDefinition::check) finds the mistakes that do not depend on a product: unknown strategies, choices and
-fields, a strategy on which nothing depends, two items that a product could have together. `resolve` runs it
-first. Run `resolve` and build a runtime for every product in a test of your product files: everything is found before an
-account is opened, except a formula that reads a position which nothing fills with these choices. It reads zero.
+fields, a strategy on which nothing depends, two items that a product could have together, a value that no formula can read. `resolve` runs it
+first. Run `resolve` and build a runtime for every product in a test of your product files: mistakes are found before an
+account is opened. Two things are allowed and may not be what you meant: a formula that reads a position which nothing
+fills with these choices reads zero, and a trigger on a type that the product does not have never runs.
 
 **Changing a choice.** Give the product a new version and keep existing accounts on the old one, with a runtime for each
 version in use. Do not list the old version in `compatible_versions` for this: the engine would run all days by the
 new choice, also those before the change. To change one account from a date on, use
-[account rules](#account-rules): `Suppress` one scheduled transaction and `Add` the other.
+[account rules](#account-rules): `Suppress` one scheduled transaction and `Add` the other. The product must have the
+transaction type that the added one posts, so leave `active_when` off types between which accounts may change.
 
 ## Saving and loading accounts
 
@@ -1911,8 +1913,8 @@ What 0.5 saved loads: products, account states, live accounts, postings and pend
 * `AccountType`, `TransactionType` and `AccountState` have new fields too. They matter if you write these structs
   out without `..Default::default()`.
 * `post_back_valued`, `reverse` and `apply_changes` take anything that converts into a
-  [`PostingHistory`](crate::PostingHistory): `&Vec<Transaction>`, `&[Transaction]` and `&[]` work as before. From another
-  container pass a slice, such as `&history[..]`.
+  [`PostingHistory`](crate::PostingHistory): `&Vec<Transaction>`, `&[Transaction]` and `&[]` work as before. For all else,
+  such as `&mut Vec<Transaction>` or `&Arc<Vec<Transaction>>`, pass a slice: `&history[..]`.
 
 Coming from 0.4, read the changes of 0.5.0 in `CHANGELOG.md` first. They are the larger step.
 

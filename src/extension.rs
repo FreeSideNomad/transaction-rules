@@ -611,7 +611,7 @@ impl ExtensionSet {
                 return Err(invalid(format!("has version {version}, not {wants}")));
             }
             // A frozen posting is not made again, so its extension would not be asked either.
-            if let Some(t) = p.transaction_types.iter().find(|t| t.frozen) {
+            if let Some(t) = active.transaction_types.iter().find(|t| t.frozen) {
                 return Err(invalid(format!(
                     "cannot work with frozen type '{}'",
                     t.name

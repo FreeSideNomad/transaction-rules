@@ -1,7 +1,7 @@
 # Financial Product Catalog
 
 Twenty-one complete, realistic financial products modeled with `transaction-rules`. The first twenty use features up
-to `0.3.0`; number 21 is a family of products on one account type (`0.6.0`). Every
+to `0.5.0`; number 21 is a family of products on one account type (`0.6.0`). Every
 product models interest, yield, or finance charges and includes its business overview, structural
 blueprint (`AccountType` configuration), a runnable doc-test with exact assertions, and design
 notes for production ledgers and loan origination systems.
@@ -2197,10 +2197,8 @@ let account_type: AccountTypeDefinition = from_value(json!({
         { "name": "charge", "maximum_precision": false, "rules": [["Debit", "balance"]],
           "active_when": { "withdrawals": "charged" } },
         { "name": "interest_accrued", "maximum_precision": true, "rules": [["Credit", "accrued"]] },
-        { "name": "interest_capitalized", "maximum_precision": false, "rules": [["Debit", "accrued"], ["Credit", "balance"]],
-          "active_when": { "interest": "capitalized" } },
-        { "name": "interest_paid", "maximum_precision": false, "rules": [["Debit", "accrued"]],
-          "active_when": { "interest": "paid" } }
+        { "name": "interest_capitalized", "maximum_precision": false, "rules": [["Debit", "accrued"], ["Credit", "balance"]] },
+        { "name": "interest_paid", "maximum_precision": false, "rules": [["Debit", "accrued"]] }
     ],
     "schedule_types": [
         { "name": "nights", "frequency": "Daily", "end_type": "NoEnd", "interval_expression": "1",
@@ -2272,5 +2270,6 @@ assert_eq!(
 
 * **Design & production notes:** Keep the account type and the products as files, and let a test resolve and build every
   product. Transaction types keep their numbers in all products of the family, so one ledger mapping serves all of them. A
-  number that differs belongs in `values`, a rule that differs in a strategy. If a customer agrees something else, use an
-  account rule, not another product.
+  number that differs belongs in `values`, a rule that differs in a strategy. Both interest types have
+  no `active_when`, so that an account rule can change one account from one to the other: `Suppress` `capitalize` and `Add`
+  a scheduled `interest_paid`. Nobody can add `charge` to a growth saver, because that product does not have the type.

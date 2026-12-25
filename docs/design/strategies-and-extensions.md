@@ -40,7 +40,8 @@ is a layer before the runtime. The engine knows of it in one place: a transactio
 **All products of an account type have the same positions and transaction types, in the same order.** A posting
 names its type by number, so number 7 means the same everywhere. A type that a product does not have therefore stays in
 the list, marked `inactive`. Nothing can post it: not an outside entry, live or in a forecast; not a schedule, trigger or
-instalment (refused when the runtime is built); not a rule of one account; not an extension.
+instalment (refused when the runtime is built); not a rule of one account; not an extension. One case is left on purpose: if
+an account moves to a version without the type, a late entry can still correct what the old version posted.
 
 **Conditions stand on the items** (`active_when`), not in a menu that lists the items of each choice:
 
@@ -63,12 +64,14 @@ a number. So one constraint serves a product with a limit of 0 and one with 10,0
 **Account rules are not strategies.** An `AccountRule` is for what one customer agreed, from a date on. Every
 account stores its own rules, and they cannot change a formula or a transaction type.
 
-**Not checked:** a formula that reads a position which nothing fills with these choices. It reads zero.
+**Not checked:** a formula that reads a position which nothing fills with these choices. It reads zero. And a trigger on
+a type that the product does not have. It never runs.
 
 ## What an account saves
 
 Nothing new for strategies: the name and version of its product, as before. The product names the version of its account
-type, so these two say everything.
+type, so these two say everything, if the author gives the product a new version whenever its `account_type_version`
+changes. The crate cannot check that.
 
 When a product changes a choice, it needs a new version. Existing accounts stay on the old one. With `compatible_versions` the
 state loads, but the engine then runs *all* days by the new choice, also those before the change: a late entry would post
@@ -85,5 +88,5 @@ Not built. The JSON above would stay as it is.
   engine takes the plan of the day. Same positions and types in all plans is what makes this possible.
 - To be decided then: schedules with a condition (the saved state has one list of them), and extensions that only one choice has.
 
-Until then, two account rules (`Suppress` one scheduled transaction, `Add` another) change one account from a date on. The test
+Until then, two account rules (`Suppress` one scheduled transaction, `Add` another) change one account from a date on, if the product has both transaction types. The test
 `an_account_rule_changes_from_a_date_on` does this.
