@@ -9,6 +9,8 @@ Breaking, in Rust code only:
 
 - `ExternalTransaction` has a new public field, `detail`: write `detail: None`, or use the new
   `ExternalTransaction::new`.
+  An application that reads this type from a request now accepts a `detail` too. The next call is then refused until the
+  details were taken with `take_details`: do that, or set the field to `None` first.
 - `AccountType` (`extensions`, `extension_order`), `TransactionType` (`inactive`) and `AccountState` (`extensions`,
   `extension_snapshots`) have new public fields. This matters where they are written out in full.
 - A validation with an `active_when` in its JSON is refused. 0.5.0 ignored it, as it does with other unknown fields.
