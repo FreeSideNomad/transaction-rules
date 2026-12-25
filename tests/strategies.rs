@@ -201,6 +201,9 @@ fn a_wrong_condition_is_refused() {
     says("strategy 'interest' needs different choices", |d, _| {
         d["strategies"]["interest"] = json!(["capitalized"]);
     });
+    says("strategy 'interest' needs different choices", |d, _| {
+        d["strategies"]["interest"] = json!(["capitalized", "paid", "paid"]);
+    });
     says(
         "a product could have two of scheduled transaction 'interest_paid'",
         |d, _| {
@@ -968,4 +971,44 @@ fn a_position_with_the_name_of_an_extension_can_be_read() {
     definition["constraints"] =
         json!([{"name": "c", "reason": "r", "expression": "account.gift >= 0"}]);
     build_with_gifts(&definition, "none", json!({})).unwrap();
+}
+
+/// An extension that every product has, with a setting that only one choice has.
+#[test]
+fn a_setting_is_left_out_without_its_choice() {
+    let mut definition = with_gifts();
+    definition["extensions"]["gift"] = json!({"version": 1, "config": {"other": 1},
+        "settings": [{"name": "posts", "value": "gift", "active_when": {"gifts": "yes"}}]});
+    let definition: AccountTypeDefinition = serde_json::from_value(definition).unwrap();
+    let config = |gifts: &str| {
+        let mut product: Product = read(GROWTH);
+        product.choices.insert("gifts".into(), gifts.into());
+        let full = definition.resolve(&product).unwrap();
+        full.extensions["gift"].config.clone()
+    };
+    assert_eq!(config("yes"), json!({"other": 1, "posts": "gift"}));
+    assert_eq!(config("none"), json!({"other": 1}));
+}
+
+/// The message says that the extension is missing with these choices.
+#[test]
+fn a_formula_cannot_read_an_extension_that_is_left_out() {
+    let mut definition = with_gifts();
+    definition["extensions"]["gift"] = json!({"version": 1, "optional": true,
+        "settings": [{"name": "posts", "value": "gift", "active_when": {"gifts": "yes"}}]});
+    definition["constraints"] =
+        json!([{"name": "c", "reason": "r", "expression": "account.gift.given >= 0"}]);
+    let definition: AccountTypeDefinition = serde_json::from_value(definition).unwrap();
+    let resolve = |gifts: &str| {
+        let mut product: Product = read(GROWTH);
+        product.choices.insert("gifts".into(), gifts.into());
+        definition
+            .resolve(&product)
+            .map(drop)
+            .map_err(|e| e.to_string())
+    };
+    assert_eq!(resolve("yes"), Ok(()));
+    let says = resolve("none").unwrap_err();
+    let why = "'account.gift.given >= 0' reads 'gift', which is not active with its choices";
+    assert!(says.contains(why), "{says}");
 }
