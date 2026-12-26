@@ -90,3 +90,49 @@ Not built. The JSON above would stay as it is.
 
 Until then, two account rules (`Suppress` one scheduled transaction, `Add` another) change one account from a date on, if the product has both transaction types. The test
 `an_account_rule_changes_from_a_date_on` does this.
+
+## Later: extension states in binary
+
+Not built. Notes of 2026-12-26.
+
+**Now.** The states are part of [`AccountState`](../../src/state.rs) (`extensions` and `extension_snapshots`), so they are saved
+with the account. In memory a state is the extension's own type. It is saved as JSON, also when the host saves the rest with
+a binary format such as `postcard`: there each set of states is one string of JSON (`src/text.rs`).
+
+**What there is to gain.** A list of items with a date and an amount, 12 or 360 of them, on Apple silicon. An account saves
+such a state once for each change within `max_back_value_days`.
+
+| | JSON | JSON without the detour | postcard, amount as text | postcard, amount as number and scale |
+|---|---|---|---|---|
+| Size, 12 / 360 items | 457 / 13,681 bytes | the same | 229 / 6,842 bytes | 181 / 5,402 bytes |
+| Write, 12 items | 1.8 µs | 0.5 µs | 0.6 µs | 0.4 µs |
+| Read, 12 items | 2.0 µs | 0.7 µs | 0.3 µs | 0.2 µs |
+
+The detour: a state goes through a `serde_json::Value` on its way to and from text.
+
+**The difficulty with `postcard`.** It does not say in the data what comes next, so it cannot read back types that ask. These
+are written without an error and fail when they are read: a `Decimal` without `#[serde(with = "rust_decimal::serde::str")]`,
+`serde_json::Value`, untagged, internally tagged and flattened types, and fields left out with `skip_serializing_if`. The
+compiler accepts all of them, and nearly every extension has a `Decimal`.
+
+**Options**
+
+| | For the author of an extension | In the crate | Finds an unsupported type |
+|---|---|---|---|
+| A. Leave out the detour | no change | small; same format | not needed |
+| B. A format that describes itself (CBOR, MessagePack) | probably no change; not tried | a dependency; sizes not measured | not needed |
+| C. `postcard`, chosen by the extension | annotates each amount, must know the list above | a dependency, a mark for the format | in tests, for the data that they have |
+| D. C, and the runtime checks the type when it is built | as C | as C, and code that walks the type | when a runtime is built, but not `skip_serializing_if` |
+| E. C with our own `#[derive(ExtensionState)]` | one derive in place of two, no annotations | a second crate for the derive, published together | when it is compiled |
+
+E would write a `Decimal` as number and scale, also in lists, maps and options, and refuse other types, and serde options that
+`postcard` cannot read, with a message that says what to use. Types of other crates would need support here or a type around them.
+
+For C, D and E:
+
+- The saved state must say which format it has. States in JSON must still load, and an extension that does nothing stays on JSON.
+- A state read from binary has bytes until the runtime gives it its type. Before that it cannot be written as JSON.
+- A changed `State` needs a new `VERSION` in any case. JSON forgives a new field with a default; `postcard` does not.
+
+**Order.** A first: it is the largest gain in time for the least change. If size becomes a problem with a real extension, try B,
+then E. C alone is a trap. All can come without breaking extensions that exist, if JSON stays the default.

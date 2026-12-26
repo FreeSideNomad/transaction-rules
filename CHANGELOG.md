@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.6.0 (2026-12-25)
+## 0.6.0 (2026-12-26)
 
 Two new concepts: account types with strategies, and extensions. A product that uses neither gives the same
 postings as with 0.5.0, and what 0.5.0 saved loads.
