@@ -1,12 +1,12 @@
 > **Reviewer:** independent agent (general-purpose), no shared context
 > **Date:** 2026-12-24
-> **Reviewed:** strategies, products, public API and documentation at 0d09ecd; told to ignore: earlier reviews, reports and the plan
+> **Reviewed:** strategies, products, public API and documentation at 9030d9b; told to ignore: earlier reviews, reports and the plan
 > **Status:** findings addressed, 2026-12-24, see RESPONSE.md
 
 # Adversarial review: transaction-rules 0.6.0, strategies, products, public API and documentation
 
 **Date:** 2026-12-24
-**Reviewed:** `src/strategies.rs`, `src/model.rs`, `src/rules.rs`, `src/runtime.rs` (building and checking), `src/lib.rs`, `tests/strategies.rs`, `tests/extension_names.rs`, `examples/products/savings`, `README.md`, `GUIDE.md`, `PRODUCTS.md`, `CHANGELOG.md`, `docs/design/strategies-and-extensions.md`, `Cargo.toml`, at snapshot 0d09ecd against b52fb8a
+**Reviewed:** `src/strategies.rs`, `src/model.rs`, `src/rules.rs`, `src/runtime.rs` (building and checking), `src/lib.rs`, `tests/strategies.rs`, `tests/extension_names.rs`, `examples/products/savings`, `README.md`, `GUIDE.md`, `PRODUCTS.md`, `CHANGELOG.md`, `docs/design/strategies-and-extensions.md`, `Cargo.toml`, at snapshot 9030d9b against b52fb8a
 **Sources checked against:** the code of both snapshots; published transaction-rules 0.5.0; versions pinned in `Cargo.lock`; the [Cargo semver rules](https://doc.rust-lang.org/cargo/reference/semver.html); the [serde field attributes](https://serde.rs/field-attrs.html)
 **Method:**
 - Diff review including unchanged callers and error paths. Practice taken from search summaries of [adversarial-review](https://github.com/SathiaAI/adversarial-review/blob/main/SKILL.md) and [adversarial-code-review](https://github.com/contrueCT/adversarial-code-review); I did not open those pages.

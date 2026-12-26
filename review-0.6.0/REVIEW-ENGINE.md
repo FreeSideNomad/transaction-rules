@@ -1,13 +1,13 @@
 > **Reviewer:** independent agent (general-purpose), no shared context
 > **Date:** 2026-12-24
-> **Reviewed:** extensions and the engine at 0d09ecd; told to ignore: earlier reviews, reports and the plan
+> **Reviewed:** extensions and the engine at 9030d9b; told to ignore: earlier reviews, reports and the plan
 > **Status:** findings addressed, 2026-12-24, see RESPONSE.md
 
 # Adversarial review: transaction-rules 0.6.0, extensions and the engine
 
 **Date:** 2026-12-24
-**Reviewed:** …/wt/tr-060-review, snapshot 0d09ecd, `git diff main 0d09ecd`: src/{extension,live,forecast,account,issued,state,text,solver,plan,runtime,namespaces,named}.rs, their tests, GUIDE.md "Extensions" and "Live accounts", and the extension half of docs/design/strategies-and-extensions.md
-**Sources checked against:** the code of 0d09ecd and of `main`; published transaction-rules 0.5.0 (compiled and run beside 0.6.0); serde_json 1.0.157, postcard 1.1.3, safe-expr 0.3.0 and business-calendar 0.3.0 (compiled and run, their source not reviewed); the [serde_json feature list](https://lib.rs/crates/serde_json/features)
+**Reviewed:** …/wt/tr-060-review, snapshot 9030d9b, `git diff main 9030d9b`: src/{extension,live,forecast,account,issued,state,text,solver,plan,runtime,namespaces,named}.rs, their tests, GUIDE.md "Extensions" and "Live accounts", and the extension half of docs/design/strategies-and-extensions.md
+**Sources checked against:** the code of 9030d9b and of `main`; published transaction-rules 0.5.0 (compiled and run beside 0.6.0); serde_json 1.0.157, postcard 1.1.3, safe-expr 0.3.0 and business-calendar 0.3.0 (compiled and run, their source not reviewed); the [serde_json feature list](https://lib.rs/crates/serde_json/features)
 **Method:**
 - Fault injection with a state comparison. An extension fails at its n-th event, and the whole account is compared as JSON before and after ([combining fault injection with property-based testing](https://www.researchgate.net/publication/261961117_Combining_Fault-Injection_with_Property-Based_Testing)).
 - Failure modes per mechanism: load, roll, rollback, digest, state copies ([fault injection for FMEA](https://www.researchgate.net/publication/49516688_Experience_with_fault_injection_experiments_for_FMEA)). I read only the search summaries of these two papers.

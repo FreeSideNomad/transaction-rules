@@ -1,6 +1,6 @@
 # Response to the adversarial reviews of 0.6.0 (2026-12-24)
 
-Two independent reviewers read snapshot 0d09ecd: [engine and extensions](REVIEW-ENGINE.md) (E) and
+Two independent reviewers read snapshot 9030d9b: [engine and extensions](REVIEW-ENGINE.md) (E) and
 [strategies, API and documentation](REVIEW-STRATEGIES.md) (S). No finding was critical. All nine major ones were
 confirmed in the code, and fixed with a test that failed before, except S-M4, which is documentation.
 
