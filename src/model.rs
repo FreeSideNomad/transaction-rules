@@ -1,5 +1,6 @@
 //! Product configuration types, rate tables, transaction data and product validation.
 use crate::error::Error;
+use crate::extension::ExtensionSettings;
 use business_calendar::{BusinessDayCalculation, EndType, Frequency};
 use jiff::civil::Date;
 use rust_decimal::Decimal;
@@ -179,8 +180,39 @@ pub struct Rule {
     pub reason: String,
 }
 
+/// Reads validations. They always apply, so a condition on one is refused and not ignored.
+fn validations<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Vec<Rule>, D::Error> {
+    #[derive(Deserialize)]
+    struct AsWritten {
+        name: String,
+        expression: String,
+        reason: String,
+        #[serde(default)]
+        active_when: Option<serde::de::IgnoredAny>,
+    }
+    let rules = Vec::<AsWritten>::deserialize(from)?;
+    let rules = rules.into_iter().map(|rule| {
+        if rule.active_when.is_some() {
+            return Err(serde::de::Error::custom(format!(
+                "validation '{}' cannot have 'active_when': give its transaction type two forms",
+                rule.name
+            )));
+        }
+        Ok(Rule {
+            name: rule.name,
+            expression: rule.expression,
+            reason: rule.reason,
+        })
+    });
+    rules.collect()
+}
+
 /// A kind of transaction and the positions it moves.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is a separate field of the product's JSON"
+)]
 pub struct TransactionType {
     /// Name used by schedules, triggers and external transactions.
     pub name: String,
@@ -195,8 +227,12 @@ pub struct TransactionType {
     /// Moves positions only to drive formulas: never returned, stored or adjusted.
     #[serde(default)]
     pub internal: bool,
+    /// The product does not have this type: nothing can post it. It is there only to keep its place, because
+    /// stored postings name their type by it. See [`AccountTypeDefinition`](crate::AccountTypeDefinition).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub inactive: bool,
     /// Checked before an external posting of this type; a false rule rejects it.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "validations")]
     pub validations: Vec<Rule>,
 }
 
@@ -485,6 +521,13 @@ pub struct AccountType {
     /// Checked after every external posting and its triggers; a false rule rejects the posting.
     #[serde(default)]
     pub constraints: Vec<Rule>,
+    /// Extensions by name, with their configuration; see [`Extension`](crate::Extension).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extensions: BTreeMap<String, ExtensionSettings>,
+    /// The names of the extensions in the order in which they run. A product with more than one must
+    /// give it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extension_order: Vec<String>,
 }
 
 pub fn index_of(names: &[String], name: &str, what: &str) -> Result<usize, Error> {
@@ -666,6 +709,16 @@ impl AccountType {
             .position(|t| t.name == name)
             .ok_or_else(|| Error::InvalidParams(format!("unknown transaction type '{name}'")))
     }
+    /// The index of a type that something posts: the product must have it.
+    pub(crate) fn postable(&self, name: &str) -> Result<usize, Error> {
+        let index = self.transaction_type(name)?;
+        if self.transaction_types[index].inactive {
+            return Err(Error::InvalidParams(format!(
+                "the product does not have transaction type '{name}': it is inactive"
+            )));
+        }
+        Ok(index)
+    }
     pub(crate) fn product_transaction_type(&self, name: &str) -> Result<usize, Error> {
         self.transaction_types
             .iter()
@@ -701,6 +754,7 @@ pub struct Transaction {
     /// Index into [`AccountType::transaction_types`]; see [`AccountType::transaction_type_name`].
     pub transaction_type: u16,
     /// Amount as posted: rounded to the cent unless the type keeps maximum precision.
+    #[serde(with = "crate::text")]
     pub amount: Decimal,
     /// Posted by the engine (schedule, trigger, instalment, adjustment) rather than supplied
     /// externally.
@@ -717,25 +771,138 @@ pub struct Transaction {
     #[serde(default)]
     pub adjustment: bool,
     /// On a reversal, the sequence of the posting it takes out. A later re-run leaves out both.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub reverses: Option<u64>,
     /// Each position the posting changed, by index, with its value right after it (live accounts).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, with = "crate::text")]
     pub positions_after: Vec<(u16, Decimal)>,
 }
 
 /// A transaction supplied from outside the product rules (deposit, withdrawal, ...).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExternalTransaction {
     /// Transaction type name.
     pub transaction_type: String,
     /// Amount.
+    #[serde(with = "crate::text")]
     pub amount: Decimal,
     /// Value date.
     pub value_date: Date,
+    /// What the product's [extensions](crate::Extension) need to know besides the amount, such as
+    /// which invoice it is for. The engine does not read it. On a live account
+    /// [`take_details`](crate::AccountTypeRuntime::take_details) returns it, to be stored with the
+    /// postings. `null` is the same as none.
+    #[serde(default, with = "crate::text")]
+    pub detail: Option<Box<serde_json::Value>>,
+}
+
+/// The [details](ExternalTransaction::detail) of a live account's external postings, by their
+/// [`sequence`](Transaction::sequence).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Details(#[serde(with = "crate::text")] pub BTreeMap<u64, serde_json::Value>);
+
+impl Details {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+static NO_DETAILS: Details = Details(BTreeMap::new());
+
+/// The stored postings that a live account needs to run days again, exactly as
+/// [`take_postings`](crate::AccountTypeRuntime::take_postings) returned them.
+///
+/// A list of postings converts to it. If some of them came with a detail, it also takes what
+/// [`take_details`](crate::AccountTypeRuntime::take_details) returned: all of it, or at least the
+/// details of these postings.
+#[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
+pub struct PostingHistory<'a> {
+    /// The postings.
+    pub postings: &'a [Transaction],
+    /// The details.
+    pub details: &'a Details,
+}
+
+impl<'a> PostingHistory<'a> {
+    /// Stored postings with their stored details.
+    #[must_use]
+    pub const fn new(postings: &'a [Transaction], details: &'a Details) -> Self {
+        Self { postings, details }
+    }
+}
+
+impl ExternalTransaction {
+    /// A transaction without a [`detail`](Self::detail).
+    #[must_use]
+    pub fn new(transaction_type: &str, amount: Decimal, value_date: Date) -> Self {
+        Self {
+            transaction_type: transaction_type.into(),
+            amount,
+            value_date,
+            detail: None,
+        }
+    }
+
+    /// The same with a [`detail`](Self::detail) for the extensions.
+    #[must_use]
+    pub fn with_detail(mut self, detail: impl Into<serde_json::Value>) -> Self {
+        self.detail = Some(detail.into()).filter(|d| !d.is_null()).map(Box::new);
+        self
+    }
+
+    /// The detail, if it says something.
+    pub(crate) fn given_detail(&self) -> Option<&serde_json::Value> {
+        self.detail.as_deref().filter(|d| !d.is_null())
+    }
+}
+
+impl<'a> From<&'a [Transaction]> for PostingHistory<'a> {
+    fn from(postings: &'a [Transaction]) -> Self {
+        let details = &NO_DETAILS;
+        Self { postings, details }
+    }
+}
+
+impl<'a> From<&'a Vec<Transaction>> for PostingHistory<'a> {
+    fn from(postings: &'a Vec<Transaction>) -> Self {
+        postings.as_slice().into()
+    }
+}
+
+impl<'a, const N: usize> From<&'a [Transaction; N]> for PostingHistory<'a> {
+    fn from(postings: &'a [Transaction; N]) -> Self {
+        postings.as_slice().into()
+    }
 }
 
 // ---- product validation ---------------------------------------------------------
+
+/// Whether a formula can have `name` after `account.`.
+pub fn can_be_read(name: &str) -> bool {
+    let letter = |c: char| c.is_ascii_alphabetic() || c == '_';
+    let mut chars = name.chars();
+    chars.next().is_some_and(letter) && chars.all(|c| letter(c) || c.is_ascii_digit())
+}
+
+/// Nothing in the product posts a type that it does not have.
+pub fn check_posts(p: &AccountType) -> Result<(), Error> {
+    let scheduled = p.scheduled_transactions.iter();
+    let scheduled = scheduled.map(|s| (&s.name, &s.transaction_type));
+    let triggered = p.triggered_transactions.iter();
+    let triggered = triggered.map(|t| (&t.name, &t.generated));
+    let instalment = p.instalment.iter();
+    let instalment = instalment.map(|i| (&i.transaction_type, &i.transaction_type));
+    for (name, posts) in scheduled.chain(triggered).chain(instalment) {
+        let mut types = p.transaction_types.iter();
+        if types.any(|t| t.name == *posts && t.inactive) {
+            return Err(Error::InvalidProduct(format!(
+                "'{name}' posts '{posts}', which is not active in this product"
+            )));
+        }
+    }
+    Ok(())
+}
 
 /// Require unique names within each kind of product item and check index limits.
 pub fn check_names(p: &AccountType) -> Result<(), Error> {
@@ -791,9 +958,7 @@ pub fn check_names(p: &AccountType) -> Result<(), Error> {
         if f.name == "start_date" {
             return reserved("named formula");
         }
-        let mut chars = f.name.chars();
-        let letter = |c: char| c.is_ascii_alphabetic() || c == '_';
-        if !chars.next().is_some_and(letter) || !chars.all(|c| letter(c) || c.is_ascii_digit()) {
+        if !can_be_read(&f.name) {
             return Err(Error::InvalidProduct(format!(
                 "named formula name '{}' cannot be read in a formula: use letters, digits and _, \
                  not starting with a digit",

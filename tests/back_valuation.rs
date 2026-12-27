@@ -238,6 +238,7 @@ fn repeated_back_dating_never_double_counts() {
                 transaction_type: "deposit".into(),
                 amount: t.amount,
                 value_date: t.value_date,
+                detail: None,
             });
     }
     let mut f = rt

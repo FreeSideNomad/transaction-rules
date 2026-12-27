@@ -37,6 +37,7 @@ fn saver() -> (AccountTypeRuntime, LiveAccount) {
         transaction_type: "deposit".into(),
         amount: dec!(100),
         value_date: d(1, 1),
+        detail: None,
     };
     rt.post(&mut live, &deposit).unwrap();
     rt.advance(&mut live, d(2, 1)).unwrap();

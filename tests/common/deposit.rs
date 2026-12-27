@@ -150,6 +150,7 @@ pub fn deposit(amount: Decimal, value_date: Date) -> ExternalTransaction {
         transaction_type: "deposit".into(),
         amount,
         value_date,
+        detail: None,
     }
 }
 
@@ -158,6 +159,7 @@ pub fn withdrawal(amount: Decimal, value_date: Date) -> ExternalTransaction {
         transaction_type: "withdrawal".into(),
         amount,
         value_date,
+        detail: None,
     }
 }
 

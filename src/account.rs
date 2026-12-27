@@ -3,8 +3,9 @@ use crate::calendars::{CalendarBinding, bind_schedule, compute_calendar_hash};
 use crate::dates::{add_offset, days_from, offset_from};
 use crate::error::{Error, schedule_error};
 use crate::expressions::Expressions;
+use crate::extension::{self, Extension, ExtensionStates};
 use crate::issued::IssuedPostings;
-use crate::model::{AccountType, ScheduleType, Transaction, index_of};
+use crate::model::{AccountType, Details, ScheduleType, Transaction, index_of};
 use crate::plan::{Plan, SchedRef, account_plan, evaluate_schedule_bodies, plan_with_rules};
 use crate::rules::{AccountRule, CheckCtx, DateValue, check_attach};
 use crate::runtime::AccountTypeRuntime;
@@ -41,6 +42,8 @@ pub struct Instalment {
 pub struct Resume {
     pub(crate) day: Date,
     pub(crate) positions: Vec<Decimal>,
+    #[serde(default, skip_serializing_if = "ExtensionStates::is_empty")]
+    pub(crate) states: ExtensionStates,
 }
 
 /// A property value: a plain value, or value-dated (latest value on or before a date).
@@ -178,6 +181,13 @@ pub struct AccountCore {
     pub(crate) calendar_hash: Option<u64>,
     /// Posted transactions, in posting order (all forecast postings, or untaken live postings).
     pub(crate) transactions: Vec<Transaction>,
+    /// The states of the product's extensions.
+    #[serde(
+        default,
+        rename = "extensions",
+        skip_serializing_if = "ExtensionStates::is_empty"
+    )]
+    pub(crate) states: ExtensionStates,
     // ---- derived at open (not serialised; reopen or load to rebuild) ----
     #[serde(skip)]
     frame: Cell<Frame>,
@@ -237,8 +247,14 @@ pub struct LiveAccount {
     pub(crate) business_date: Date,
     /// The sequence the next returned posting takes.
     pub(crate) next_sequence: u64,
+    /// The details of external postings that have not been taken yet.
+    #[serde(default, skip_serializing_if = "Details::is_empty")]
+    pub(crate) details: Details,
     /// Positions before start-of-day processing, by day, oldest first.
     pub(crate) snapshots: Vec<(Date, Vec<Decimal>)>,
+    /// The states of the extensions at the same moment, for each day before which they changed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) state_snapshots: Vec<(Date, ExtensionStates)>,
     /// The postings issued for each value date of the snapshots that has any, oldest first.
     pub(crate) issued: Vec<IssuedPostings>,
     /// Instalment amounts, by day offset from the start date (empty without an instalment).
@@ -288,10 +304,22 @@ impl AsRef<AccountCore> for LiveAccount {
 }
 
 /// Per-evaluation values (`value_date`, `transaction.amount`), set by the engine before each eval.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy)]
 pub struct Frame {
     pub(crate) value_date: Date,
     pub(crate) transaction_amount: Option<Decimal>,
+    /// Terms with a later value date are not seen.
+    pub(crate) terms_until: Date,
+}
+
+impl Default for Frame {
+    fn default() -> Self {
+        Self {
+            value_date: Date::default(),
+            transaction_amount: None,
+            terms_until: Date::MAX,
+        }
+    }
 }
 
 /// Typed per-account objects supplied by the application (customer data, ...).
@@ -429,6 +457,11 @@ impl AccountCore {
             .and_then(|(_, v)| v.downcast_ref())
     }
 
+    /// The state of the product's [`Extension`](crate::Extension) `T`, if it has one.
+    pub fn extension_state<T: Extension>(&self) -> Option<&T::State> {
+        self.states.get::<T>()
+    }
+
     /// The value date of the evaluation in progress.
     #[inline]
     pub fn value_date(&self) -> Date {
@@ -448,6 +481,23 @@ impl AccountCore {
         self.frame.set(Frame {
             value_date,
             transaction_amount,
+            ..Frame::default()
+        });
+    }
+
+    /// The last day whose terms the evaluation in progress can see: a term with a later value date
+    /// counts from that day.
+    #[inline]
+    pub(crate) fn terms_until(&self) -> Date {
+        self.frame.get().terms_until
+    }
+
+    /// Set the next evaluation on `value_date`, by the terms in force on `today`.
+    pub(crate) fn set_frame_ahead(&self, value_date: Date, today: Date) {
+        self.frame.set(Frame {
+            value_date,
+            terms_until: today,
+            ..Frame::default()
         });
     }
 
@@ -482,6 +532,7 @@ impl AccountCore {
             } else {
                 self.transactions.clone()
             },
+            states: self.states.clone(),
             frame: self.frame.clone(),
             transactions_read: Cell::new(false),
             extensions: self.extensions.clone(),
@@ -612,9 +663,10 @@ impl AccountCore {
             calendar_names,
             calendar_hash: None,
             transactions: Vec::new(),
+            states: ExtensionStates::default(),
             frame: Cell::new(Frame {
                 value_date: start_date,
-                transaction_amount: None,
+                ..Frame::default()
             }),
             transactions_read: Cell::new(false),
             extensions: Extensions::default(),
@@ -628,6 +680,7 @@ impl AccountCore {
         core.plan = account_plan(rt, &core)?;
         core.check_start_adjustments(p)?;
         core.calendar_hash = compute_calendar_hash(&core);
+        extension::open(p, b, &mut core)?;
         Ok(core)
     }
 
@@ -798,6 +851,11 @@ impl ForecastAccount {
         let p = rt.product();
         acc.core.check_reopen_shape(p, rt.shape_hash)?;
         rt.restore_plan(&mut acc.core)?;
+        let extensions = &acc.core.plan.extensions;
+        extensions.load(&mut acc.core.states)?;
+        if let Some(r) = &mut acc.resume {
+            extensions.load(&mut r.states)?;
+        }
         acc.derive(p)?;
         Ok(acc)
     }
@@ -987,16 +1045,15 @@ impl ForecastAccount {
             .collect())
     }
 
-    pub(crate) fn reset(&mut self) {
-        match &self.resume {
-            Some(r) => self.core.positions.clone_from(&r.positions),
-            None => self
-                .core
-                .positions
-                .iter_mut()
-                .for_each(|p| *p = Decimal::ZERO),
-        }
+    pub(crate) fn reset(&mut self, p: &AccountType, b: &Expressions) -> Result<(), Error> {
         self.core.transactions.clear();
+        if let Some(r) = &self.resume {
+            self.core.positions.clone_from(&r.positions);
+            self.core.states = r.states.clone();
+            return Ok(());
+        }
+        self.core.positions.fill(Decimal::ZERO);
+        extension::open(p, b, &mut self.core)
     }
 
     /// For a projection of a live account ([`projection`](crate::AccountTypeRuntime::projection)):
@@ -1037,7 +1094,9 @@ impl LiveAccount {
             core: self.core.clone_for_pending(),
             business_date: self.business_date,
             next_sequence: self.next_sequence,
+            details: Details::default(),
             snapshots: Vec::new(),
+            state_snapshots: self.state_snapshots.last().cloned().into_iter().collect(),
             issued: Vec::new(),
             instalments: self.instalments.clone(),
             adjusted_last: self.adjusted_last,
@@ -1071,9 +1130,10 @@ impl LiveAccount {
                 calendar_names: s.calendar_names,
                 calendar_hash: s.calendar_hash,
                 transactions: Vec::new(),
+                states: s.extensions,
                 frame: Cell::new(Frame {
                     value_date: s.business_date,
-                    transaction_amount: None,
+                    ..Frame::default()
                 }),
                 transactions_read: Cell::new(false),
                 extensions: Extensions::default(),
@@ -1082,7 +1142,9 @@ impl LiveAccount {
             },
             business_date: s.business_date,
             next_sequence: s.next_sequence,
+            details: Details::default(),
             snapshots: s.snapshots,
+            state_snapshots: s.extension_snapshots,
             issued: s.issued,
             instalments,
             adjusted_last,
@@ -1108,10 +1170,19 @@ impl LiveAccount {
             "account",
         )?;
         rt.restore_plan(&mut acc.core)?;
+        acc.load_states()?;
         acc.check_instalments(p)?;
         acc.core.set_frame(acc.business_date, None);
         acc.terms_hash = acc.live_terms_hash();
         Ok(acc)
+    }
+
+    /// Give states that were read from JSON their types.
+    pub(crate) fn load_states(&mut self) -> Result<(), Error> {
+        let extensions = &self.core.plan.extensions;
+        extensions.load(&mut self.core.states)?;
+        let mut snapshots = self.state_snapshots.iter_mut();
+        snapshots.try_for_each(|(_, states)| extensions.load(states))
     }
 
     /// The terms hash a pending day-end is checked against: the account's terms and, with an
@@ -1134,6 +1205,7 @@ impl LiveAccount {
             resume: Some(Resume {
                 day: self.business_date,
                 positions: self.core.positions.clone(),
+                states: self.core.states.clone(),
             }),
             opened: false,
             due: Vec::new(),

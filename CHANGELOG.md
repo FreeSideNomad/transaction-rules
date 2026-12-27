@@ -1,5 +1,59 @@
 # Changelog
 
+## 0.6.0 (2026-12-26)
+
+Two new concepts: account types with strategies, and extensions. A product that uses neither gives the same
+postings as with 0.5.0, and what 0.5.0 saved loads.
+
+Breaking, in Rust code only:
+
+- `ExternalTransaction` has a new public field, `detail`: write `detail: None`, or use the new
+  `ExternalTransaction::new`.
+  An application that reads this type from a request now accepts a `detail` too. The next call is then refused until the
+  details were taken with `take_details`: do that, or set the field to `None` first.
+- `AccountType` (`extensions`, `extension_order`), `TransactionType` (`inactive`) and `AccountState` (`extensions`,
+  `extension_snapshots`) have new public fields. This matters where they are written out in full.
+- A validation with an `active_when` in its JSON is refused. 0.5.0 ignored it, as it does with other unknown fields.
+- `post_back_valued`, `reverse` and `apply_changes` take `impl Into<PostingHistory>`. `&Vec<Transaction>`, `&[Transaction]`
+  and `&[Transaction; N]` convert; for all else, such as `&mut Vec<Transaction>`, pass `&history[..]`.
+- `serde_json` is now a dependency, with its feature `float_roundtrip`, for the configuration and the saved state of
+  extensions.
+
+Fixed:
+- **An `advance` that failed after more days than `max_back_value_days` lost the record of issued postings.** The error came
+  back and the balances were right, but the next late entry, reversal or back-dated change was refused with the right
+  history, and accepted with an incomplete one. This was so in 0.5.0 too, whenever a formula failed on a later day.
+  With 0.5.0, do not go on with an account after a failed `advance`: load it again as it was saved before the call.
+
+New:
+- **Account types with strategies.** An `AccountTypeDefinition` holds what a family of products shares, and names what
+  differs as strategies with choices. `active_when` on a transaction type, schedule, scheduled or triggered transaction,
+  constraint, named formula, rate table, instalment or setting of an extension says for which choices it applies. A `Product` is a small file with its choices, its
+  `values` and its settings of extensions. `AccountTypeDefinition::resolve` makes the full `AccountType` of both and refuses
+  what does not fit together. Also new: `Conditional`, `Choices`, `ExtensionOfType` and `Setting`. See the guide and number 21
+  of the product catalog.
+- **Extensions**: code with its own typed state for each account, set up in the product (`AccountType::extensions`)
+  and registered with `RuntimeBuilder::extension`. It hears the start and end of each day and every posting, and
+  answers with postings. Formulas read its numbers and dates as `account.<extension>.<name>`. The state is saved with the
+  account and taken back in time for late entries, reversals and changes of terms, so that adjustments come from
+  back-valuing as before. New: `Extension`, `ExtensionContext`, `ExtensionEvent`, `ExtensionSettings`, `ExtensionStates`,
+  `StateMut`, `AccountCore::extension_state` and, for tests, `AccountTypeRuntime::check_run_again`. See the guide.
+- **Several extensions in one product** run in the order of `AccountType::extension_order`. One can read the numbers and
+  dates of those before it.
+- **An extension can look ahead**: due dates to come, and a named formula for a day to come
+  (`ExtensionContext::number_on`), by the terms in force on the day of the event.
+- **Changed numbers of extensions**: a product lists in `ExtensionSettings::publish` what the outside wants to hear of, and
+  `AccountTypeRuntime::published_numbers` and `number_changes` tell what a call changed.
+- **`ExternalTransaction::detail`**: JSON for the extensions, such as the invoice that a payment is for.
+  `AccountTypeRuntime::take_details` returns it by sequence. Store it, and pass it with the postings in `PostingHistory::new`.
+- **`TransactionType::inactive`**: a type that the product does not have, but that keeps its place. No new entry,
+  schedule, trigger, instalment, account rule or extension can post it. Corrections of postings that an earlier version of
+  the product made still can.
+- `ExternalTransaction::new` and `with_detail`.
+- `AccountState`, `Transaction`, `ExternalTransaction`, `Details` and `Pending` can be stored in binary formats that do not
+  describe themselves, such as `postcard`. Before, they were written but could not be read back. Their JSON now has the
+  fields that are empty too.
+
 ## 0.5.0 (2026-12-22)
 
 Breaking, with no migration: products, saved accounts and pending day-ends from 0.4 may be refused.

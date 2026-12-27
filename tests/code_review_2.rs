@@ -150,6 +150,7 @@ fn b3_retired_frozen_schedule_fails_replay_atomically_across_compatible_upgrade(
             transaction_type: "deposit".into(),
             amount: dec!(1000),
             value_date: day(1),
+            detail: None,
         },
     )
     .unwrap();
@@ -179,6 +180,7 @@ fn b3_retired_frozen_schedule_fails_replay_atomically_across_compatible_upgrade(
                     transaction_type: "deposit".into(),
                     amount,
                     value_date: day(2),
+                    detail: None,
                 },
                 &history,
             )
@@ -360,6 +362,7 @@ fn b5_b6_and_secondary_guards() {
             transaction_type: "deposit".into(),
             amount: dec!(100),
             value_date: day(1),
+            detail: None,
         },
     )
     .unwrap();

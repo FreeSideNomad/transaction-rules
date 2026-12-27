@@ -45,8 +45,13 @@ jobs:
       - uses: EmbarkStudios/cargo-deny-action@v2
   mutants:
     # mutation testing of the lines a pull request changes; see mutants.toml for exclusions
+    # in parts, because GitHub stops a job after 6 hours
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -56,4 +61,4 @@ jobs:
         with:
           tool: cargo-mutants
       - run: git diff origin/${{ github.base_ref }}.. > pr.diff
-      - run: cargo mutants --no-shuffle -vV --in-diff pr.diff
+      - run: cargo mutants --no-shuffle -vV --in-diff pr.diff --shard ${{ matrix.shard }}/16

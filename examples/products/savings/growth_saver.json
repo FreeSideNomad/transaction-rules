@@ -1,0 +1,7 @@
+{
+  "name": "growth_saver",
+  "version": 2,
+  "account_type": "deposit",
+  "account_type_version": 1,
+  "choices": { "interest": "capitalized" }
+}

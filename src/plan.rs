@@ -3,6 +3,7 @@ use crate::account::{AccountCore, evaluate_schedule, evaluate_schedule_with, exp
 use crate::calendars::{CalendarBinding, bind_schedule};
 use crate::error::{Error, schedule_error};
 use crate::expressions::Expressions;
+use crate::extension::ExtensionSet;
 use crate::model::{AccountType, Op, RateType, Timing, product_index_of};
 use crate::rules::{
     AccountRule, Resolved, RuleAction, RuleBody, RuleKind, Source, compile_account_expr,
@@ -158,6 +159,7 @@ pub struct Plan {
     added_rates: Vec<(String, Vec<RateVersion>)>,
     pub(crate) has_account_terms: bool,
     pub(crate) due_index: HashMap<SchedRef, usize>,
+    pub(crate) extensions: ExtensionSet,
 }
 
 impl Plan {

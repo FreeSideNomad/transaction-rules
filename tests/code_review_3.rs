@@ -63,6 +63,7 @@ fn replay_unrelated_credit(rt: &AccountTypeRuntime) -> (Decimal, Decimal, Vec<Tr
         transaction_type: "note".into(),
         amount: dec!(1),
         value_date: due,
+        detail: None,
     };
     assert_eq!(
         rt.post_back_valued(&mut live, &note, &history).unwrap(),

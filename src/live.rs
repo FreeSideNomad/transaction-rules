@@ -4,9 +4,12 @@ use crate::account::{AccountCore, Instalment, LiveAccount};
 use crate::dates::add_days;
 use crate::error::{Error, PendingStaleReason};
 use crate::expressions::Expressions;
+use crate::extension::{self, ExtensionEvent, ExtensionStates};
 use crate::forecast::{apply_rules, round_for};
 use crate::issued;
-use crate::model::{AccountType, ExternalTransaction, Timing, Transaction};
+use crate::model::{
+    AccountType, Details, ExternalTransaction, PostingHistory, Timing, Transaction,
+};
 use crate::plan::eval_expr;
 use jiff::civil::Date;
 use rust_decimal::Decimal;
@@ -45,6 +48,8 @@ pub struct History {
     pub(crate) frozen: HashMap<(Date, u16), Vec<Transaction>>,
     /// Postings by the sequence of the posting that triggered them, in sequence order.
     pub(crate) children: HashMap<u64, Vec<Transaction>>,
+    /// The details of the external postings.
+    pub(crate) details: Details,
     /// The posting being reversed and those it triggered, in sequence order.
     pub(crate) to_reverse: Vec<Transaction>,
 }
@@ -58,6 +63,10 @@ pub struct Mode {
     pub(crate) log: Vec<(Transaction, bool)>,
     /// Posting the back-dated transaction (or its triggers) right now.
     pub(crate) in_tx: bool,
+    /// The detail of the external transaction to post next.
+    pub(crate) detail: Option<Box<serde_json::Value>>,
+    /// Posting for an extension: extensions do not hear it.
+    pub(crate) for_extension: bool,
     /// `(date, transaction_type)` keys from `history.frozen` consumed by a scheduled replay slot.
     pub(crate) consumed_frozen: HashSet<(Date, u16)>,
 }
@@ -68,6 +77,8 @@ impl Mode {
             history: None,
             log: Vec::new(),
             in_tx: false,
+            detail: None,
+            for_extension: false,
             consumed_frozen: HashSet::new(),
         }
     }
@@ -83,10 +94,13 @@ impl Mode {
     }
 }
 
+type Snapshots = (Vec<(Date, Vec<Decimal>)>, Vec<(Date, ExtensionStates)>);
+
 /// What a call may change, put back on rejection or error (E8).
 pub struct Rollback {
     positions: Vec<Decimal>,
-    snapshots: Option<Vec<(Date, Vec<Decimal>)>>,
+    states: ExtensionStates,
+    snapshots: Option<Snapshots>,
     untaken: usize,
     next_sequence: u64,
     business_date: Date,
@@ -96,7 +110,8 @@ impl Rollback {
     pub(crate) fn take(acc: &LiveAccount, with_snapshots: bool) -> Self {
         Self {
             positions: acc.core.positions.clone(),
-            snapshots: with_snapshots.then(|| acc.snapshots.clone()),
+            states: acc.core.states.clone(),
+            snapshots: with_snapshots.then(|| (acc.snapshots.clone(), acc.state_snapshots.clone())),
             untaken: acc.core.transactions.len(),
             next_sequence: acc.next_sequence,
             business_date: acc.business_date,
@@ -104,11 +119,13 @@ impl Rollback {
     }
     pub(crate) fn restore(self, acc: &mut LiveAccount) {
         acc.core.positions = self.positions;
+        acc.core.states = self.states;
         if let Some(s) = self.snapshots {
-            acc.snapshots = s;
+            (acc.snapshots, acc.state_snapshots) = s;
         }
         acc.core.transactions.truncate(self.untaken);
         acc.next_sequence = self.next_sequence;
+        drop(acc.details.0.split_off(&self.next_sequence));
         acc.business_date = self.business_date;
     }
 }
@@ -140,6 +157,28 @@ pub fn positions_after(acc: &LiveAccount, tt: usize) -> Vec<(u16, Decimal)> {
         .collect()
 }
 
+/// Tell the extensions of an event on `d` and post what they answer. `parent` is the sequence of the
+/// posting they hear of.
+#[cold]
+fn tell_extensions(
+    c: &Ctx,
+    acc: &mut LiveAccount,
+    mode: &mut Mode,
+    d: Date,
+    event: &ExtensionEvent,
+    parent: Option<u64>,
+) -> Result<(), Error> {
+    for i in 0..acc.core.plan.extensions.iter().len() {
+        let postings = extension::hear(c.p, c.b, &mut acc.core, i, d, event)?;
+        mode.for_extension = true;
+        for (tt, amount) in postings {
+            post_one(c, acc, mode, tt, d, amount, true, parent)?;
+        }
+        mode.for_extension = false;
+    }
+    Ok(())
+}
+
 /// Post one transaction and, depth-first, what it triggers.
 #[allow(clippy::too_many_arguments)]
 pub fn post_one(
@@ -152,6 +191,7 @@ pub fn post_one(
     system: bool,
     parent: Option<u64>,
 ) -> Result<(), Error> {
+    let detail = mode.detail.take();
     let amount = round_for(&acc.core.plan, tt, amount);
     apply_rules(&mut acc.core, tt, d, amount)?;
     let internal = c.p.transaction_types[tt].internal;
@@ -180,6 +220,18 @@ pub fn post_one(
             positions_after: positions_after(acc, tt),
         };
         mode.record(acc, t);
+    }
+    if let (Some(sequence), Some(detail)) = (sequence, &detail) {
+        acc.details.0.insert(sequence, detail.as_ref().clone());
+    }
+    if !mode.for_extension && !acc.core.plan.extensions.is_empty() {
+        let event = ExtensionEvent::Transaction {
+            transaction_type: &c.p.transaction_types[tt].name,
+            amount,
+            external: !system,
+            detail: detail.as_deref(),
+        };
+        tell_extensions(c, acc, mode, d, &event, sequence)?;
     }
     for k in 0..acc.core.plan.triggers[tt].len() {
         let entry = &acc.core.plan.triggers[tt][k];
@@ -269,7 +321,11 @@ pub fn run_scheduled(
             post_one(c, acc, mode, tt, d, amount, true, None)?;
         }
     }
-    run_instalment(c, acc, mode, d, timing, &reposted)
+    run_instalment(c, acc, mode, d, timing, &reposted)?;
+    if timing == Timing::EndOfDay {
+        tell_extensions(c, acc, mode, d, &ExtensionEvent::EndOfDay, None)?;
+    }
+    Ok(())
 }
 
 /// Post the instalment due on `d`, if any, at `timing`: its stored amount, as a forecast does.
@@ -307,6 +363,14 @@ fn run_instalment(
 /// Record `d`'s snapshot (positions before start-of-day) and run its start-of-day processing.
 pub fn start_day(c: &Ctx, acc: &mut LiveAccount, mode: &mut Mode, d: Date) -> Result<(), Error> {
     acc.snapshots.push((d, acc.core.positions.clone()));
+    if !acc.core.states.is_empty() {
+        match acc.state_snapshots.last() {
+            // the days on which nothing changes share one copy, in memory too
+            Some((_, last)) if *last == acc.core.states => acc.core.states = last.clone(),
+            _ => acc.state_snapshots.push((d, acc.core.states.clone())),
+        }
+    }
+    tell_extensions(c, acc, mode, d, &ExtensionEvent::StartOfDay, None)?;
     run_scheduled(c, acc, mode, d, Timing::StartOfDay)
 }
 
@@ -314,17 +378,28 @@ pub fn start_day(c: &Ctx, acc: &mut LiveAccount, mode: &mut Mode, d: Date) -> Re
 /// any more, so a rollback need not undo it.
 fn record_issued(c: &Ctx, acc: &mut LiveAccount, first: usize) {
     for t in &acc.core.transactions[first..] {
-        issued::record(&mut acc.issued, t, c.rule_hashes);
+        let detail = acc.details.0.get(&t.sequence);
+        issued::record(&mut acc.issued, t, detail, c.rule_hashes);
     }
 }
 
-/// Keep the snapshots and the issued postings of the business date and the `n` days before it.
+/// Keep the snapshots and the issued postings of the business date and the `n` days before it. Not
+/// before the call has succeeded: a rollback does not bring back issued postings.
 pub fn trim_snapshots(acc: &mut LiveAccount, open: Date, n: u32) {
-    let from = add_days(open, -i64::from(n)).unwrap_or(Date::MIN);
-    let old = acc.snapshots.partition_point(|(d, _)| *d < from);
-    acc.snapshots.drain(..old);
+    let from = trim_copies(acc, open, n);
     let old = acc.issued.partition_point(|day| day.value_date < from);
     acc.issued.drain(..old);
+}
+
+/// Keep the snapshots of these days. Returns the first of them.
+fn trim_copies(acc: &mut LiveAccount, open: Date, n: u32) -> Date {
+    let from = add_days(open, -i64::from(n)).unwrap_or(Date::MIN);
+    // the last copy before that day is the one for it, if the state did not change on it
+    let later = acc.state_snapshots.partition_point(|(d, _)| *d <= from);
+    acc.state_snapshots.drain(..later.saturating_sub(1));
+    let old = acc.snapshots.partition_point(|(d, _)| *d < from);
+    acc.snapshots.drain(..old);
+    from
 }
 
 /// A rejection if a validation of type `tt` is false for `tx` (E5).
@@ -391,7 +466,9 @@ pub fn open_live(
         core,
         business_date: start,
         next_sequence: 0,
+        details: Details::default(),
         snapshots: Vec::new(),
+        state_snapshots: Vec::new(),
         issued: Vec::new(),
         instalments,
         adjusted_last: None,
@@ -432,7 +509,7 @@ fn advance_days(c: &Ctx, acc: &mut LiveAccount, open: Date, to: Date) -> Result<
         d = next_day(d)?;
         start_day(c, acc, &mut mode, d)?;
         acc.business_date = d;
-        trim_snapshots(acc, d, c.p.max_back_value_days);
+        trim_copies(acc, d, c.p.max_back_value_days);
     }
     Ok(())
 }
@@ -454,7 +531,9 @@ pub fn post(
         return Ok(r);
     }
     let rollback = Rollback::take(acc, false);
-    let result = post_one(c, acc, &mut Mode::live(), tt, open, tx.amount, false, None)
+    let mut mode = Mode::live();
+    mode.detail = tx.given_detail().cloned().map(Box::new);
+    let result = post_one(c, acc, &mut mode, tt, open, tx.amount, false, None)
         .and_then(|()| check_constraints(c, acc, open));
     match result {
         Ok(None) => {
@@ -477,15 +556,20 @@ impl History {
     fn new(
         c: &Ctx,
         acc: &LiveAccount,
-        history: &[Transaction],
+        history: PostingHistory,
         v: Date,
         open: Date,
     ) -> Result<Self, Error> {
         issued::check(c.p, c.rule_hashes, &acc.issued, history, v, open)?;
+        let PostingHistory {
+            postings: history,
+            details,
+        } = history;
         let mut h = Self {
             external: BTreeMap::new(),
             frozen: HashMap::new(),
             children: HashMap::new(),
+            details: Details::default(),
             to_reverse: Vec::new(),
         };
         let mut sorted: Vec<&Transaction> = history.iter().collect();
@@ -500,6 +584,9 @@ impl History {
                 h.children.entry(parent).or_default().push(t.clone());
             }
             if !t.system_generated {
+                if let Some(detail) = details.0.get(&t.sequence) {
+                    h.details.0.insert(t.sequence, detail.clone());
+                }
                 h.external.entry(t.value_date).or_default().push(t.clone());
             } else if ty.frozen && t.parent.is_none() {
                 h.frozen
@@ -517,13 +604,13 @@ pub fn reverse(
     c: &Ctx,
     acc: &mut LiveAccount,
     sequence: u64,
-    history: &[Transaction],
+    history: PostingHistory,
 ) -> Result<(), Error> {
     let untaken = &acc.core.transactions;
     if !untaken.is_empty() && !untaken.iter().any(|t| t.sequence == sequence) {
         return Err(Error::UntakenPostings);
     }
-    let mut all: Vec<Transaction> = history.iter().chain(untaken).cloned().collect();
+    let mut all: Vec<Transaction> = history.postings.iter().chain(untaken).cloned().collect();
     all.sort_by_key(|t| t.sequence);
     let invalid = |what: String| Err(Error::InvalidParams(format!("posting {sequence} {what}")));
     let Some(target) = all.iter().find(|t| t.sequence == sequence) else {
@@ -555,7 +642,13 @@ pub fn reverse(
     // The caller cannot leave out untaken postings of earlier days, such as an adjustment.
     let first_untaken = untaken.first().map_or(u64::MAX, |t| t.sequence);
     all.retain(|t| t.sequence < first_untaken || t.value_date >= from);
-    let mut index = History::new(c, acc, &all, from, open)?;
+    let mut details = history.details.clone();
+    details.0.extend(acc.details.0.clone());
+    let known = PostingHistory {
+        postings: &all,
+        details: &details,
+    };
+    let mut index = History::new(c, acc, known, from, open)?;
     for day in index.external.values_mut() {
         day.retain(|t| t.sequence != sequence);
     }
@@ -582,7 +675,7 @@ pub fn post_back_valued(
     c: &Ctx,
     acc: &mut LiveAccount,
     tx: &ExternalTransaction,
-    history: &[Transaction],
+    history: PostingHistory,
 ) -> Result<PostOutcome, Error> {
     let open = acc.business_date;
     let v = tx.value_date;
@@ -600,12 +693,13 @@ pub fn post_back_valued(
     let snapshot = replay_snapshot(acc, v)?;
     let index = History::new(c, acc, history, v, open)?;
     let rollback = Rollback::take(acc, true);
+    let postings = history.postings;
     match rerun(
         c,
         acc,
         v,
         Some((tx, tt)),
-        history,
+        postings,
         index,
         snapshot,
         open,
@@ -638,12 +732,60 @@ fn check_replay_window(acc: &LiveAccount, v: Date, open: Date, n: u32) -> Result
     Ok(())
 }
 
-fn replay_snapshot(acc: &LiveAccount, v: Date) -> Result<Vec<Decimal>, Error> {
-    acc.snapshots
-        .iter()
-        .find(|(d, _)| *d == v)
-        .map(|(_, s)| s.clone())
-        .ok_or_else(|| Error::InvalidParams(format!("no snapshot for {v}")))
+/// The positions and the states of the extensions before the start-of-day of `v`.
+type Before = (Vec<Decimal>, ExtensionStates);
+
+fn replay_snapshot(acc: &LiveAccount, v: Date) -> Result<Before, Error> {
+    let missing = || Error::InvalidParams(format!("no snapshot for {v}"));
+    let mut positions = acc.snapshots.iter();
+    let (_, positions) = positions.find(|(d, _)| *d == v).ok_or_else(missing)?;
+    if acc.core.states.is_empty() {
+        return Ok((positions.clone(), ExtensionStates::default()));
+    }
+    let mut states = acc.state_snapshots.iter().rev();
+    let (_, states) = states.find(|(d, _)| *d <= v).ok_or_else(missing)?;
+    Ok((positions.clone(), states.clone()))
+}
+
+/// Run the days again on a copy, with nothing changed, and compare.
+pub fn check_run_again(
+    c: &Ctx,
+    acc: &LiveAccount,
+    from: Date,
+    history: PostingHistory,
+) -> Result<(), Error> {
+    if !acc.core.transactions.is_empty() {
+        return Err(Error::UntakenPostings);
+    }
+    let open = acc.business_date;
+    let mut again = acc.clone();
+    check_replay_window(acc, from, open, c.p.max_back_value_days)?;
+    let snapshot = replay_snapshot(acc, from)?;
+    let index = History::new(c, acc, history, from, open)?;
+    let postings = history.postings;
+    rerun(
+        c, &mut again, from, None, postings, index, snapshot, open, false,
+    )?;
+    let differs = |what: &str| {
+        let what = format!("running again gives {what}");
+        Err(Error::AccountMismatch(what))
+    };
+    if let Some(t) = again.core.transactions.first() {
+        let name = &c.p.transaction_types[usize::from(t.transaction_type)].name;
+        let (amount, day) = (t.amount, t.value_date);
+        return differs(&format!("{amount} more of '{name}' on {day}"));
+    }
+    if again.core.positions != acc.core.positions || again.snapshots != acc.snapshots {
+        return differs("other balances");
+    }
+    if again.core.states != acc.core.states || again.state_snapshots != acc.state_snapshots {
+        return differs("another extension state");
+    }
+    let copies = acc.state_snapshots.iter().map(|(_, states)| states);
+    for states in copies.chain([&acc.core.states]) {
+        acc.core.plan.extensions.check_saved(states)?;
+    }
+    Ok(())
 }
 
 /// Recompute the changed clone when its effective date precedes the business date.
@@ -652,14 +794,15 @@ pub fn apply_changes_live(
     next: &mut LiveAccount,
     from: Date,
     open: Date,
-    history: &[Transaction],
+    history: PostingHistory,
 ) -> Result<(), Error> {
     if from < open {
         let n = c.p.max_back_value_days;
         check_replay_window(next, from, open, n)?;
         let snapshot = replay_snapshot(next, from)?;
         let index = History::new(c, next, history, from, open)?;
-        rerun(c, next, from, None, history, index, snapshot, open, false)?;
+        let postings = history.postings;
+        rerun(c, next, from, None, postings, index, snapshot, open, false)?;
         trim_snapshots(next, open, n);
     }
     Ok(())
@@ -675,16 +818,22 @@ pub fn rerun(
     new_tx: Option<(&ExternalTransaction, usize)>,
     history: &[Transaction],
     index: History,
-    snapshot: Vec<Decimal>,
+    snapshot: Before,
     open: Date,
     check: bool,
 ) -> Result<Option<PostOutcome>, Error> {
-    acc.core.positions = snapshot;
+    (acc.core.positions, acc.core.states) = snapshot;
+    if from == acc.core.start_date {
+        extension::open(c.p, c.b, &mut acc.core)?; // the terms can have changed since
+    }
     acc.snapshots.retain(|(d, _)| *d < from);
+    acc.state_snapshots.retain(|(d, _)| *d < from);
     let mut mode = Mode {
         history: Some(index),
         log: Vec::new(),
         in_tx: false,
+        detail: None,
+        for_extension: false,
         consumed_frozen: HashSet::new(),
     };
     if let Some(rejected) = replay_days(c, acc, &mut mode, from, new_tx, open)? {
@@ -727,6 +876,9 @@ fn replay_days(
             if c.p.transaction_types[tt].frozen {
                 repost(acc, mode, t)?;
             } else {
+                let history = mode.history.as_ref();
+                let detail = history.and_then(|h| h.details.0.get(&t.sequence));
+                mode.detail = detail.cloned().map(Box::new);
                 post_one(c, acc, mode, tt, d, t.amount, false, None)?;
             }
         }
@@ -735,6 +887,7 @@ fn replay_days(
                 return Ok(Some(rejected));
             }
             mode.in_tx = true;
+            mode.detail = tx.given_detail().cloned().map(Box::new);
             post_one(c, acc, mode, tt, d, tx.amount, false, None)?;
             mode.in_tx = false;
         }
@@ -857,20 +1010,38 @@ pub struct Pending {
     /// Hash of the account's start date, dates, schedules, rules, dated terms and properties.
     pub terms_hash: u64,
     /// The account's positions when the figures were computed.
+    #[serde(with = "crate::text")]
     pub base_positions: Vec<Decimal>,
     /// The account's next sequence when the figures were computed.
     pub base_sequence: u64,
     /// Count of untaken postings observed by custom namespaces when the figures were computed.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub base_untaken: Option<usize>,
+    /// With extensions: a digest of the postings issued until then, with their details. The states
+    /// follow from these.
+    #[serde(default)]
+    pub base_issued: Option<u64>,
     /// The day-end's postings, internal types excluded, with their sequences.
     pub postings: Vec<Transaction>,
     /// The positions before the next day's start-of-day processing: its snapshot.
+    #[serde(with = "crate::text")]
     pub snapshot: Vec<Decimal>,
     /// The positions after the next day's start-of-day processing.
+    #[serde(with = "crate::text")]
     pub positions: Vec<Decimal>,
+    /// The states of the extensions then.
+    #[serde(default)]
+    pub extensions: ExtensionStates,
+    /// Their snapshot, if they are not the same as in the last one.
+    #[serde(default)]
+    pub extension_snapshot: Option<ExtensionStates>,
     /// The next sequence after the day-end's postings.
     pub next_sequence: u64,
+}
+
+fn heard(acc: &LiveAccount) -> Option<u64> {
+    let has_extensions = !acc.core.states.is_empty();
+    has_extensions.then(|| issued::digest(&acc.issued))
 }
 
 pub fn pending(c: &Ctx, acc: &LiveAccount) -> Result<Pending, Error> {
@@ -880,6 +1051,7 @@ pub fn pending(c: &Ctx, acc: &LiveAccount) -> Result<Pending, Error> {
     probe.core.transactions_read.set(false);
     let untaken = probe.core.transactions.len();
     advance_days(c, &mut probe, day, next)?;
+    let copy = probe.state_snapshots.pop().filter(|(d, _)| *d == next);
     let snapshot = probe
         .snapshots
         .into_iter()
@@ -894,10 +1066,13 @@ pub fn pending(c: &Ctx, acc: &LiveAccount) -> Result<Pending, Error> {
         terms_hash: acc.terms_hash,
         base_positions: acc.core.positions.clone(),
         base_sequence: acc.next_sequence,
+        base_issued: heard(acc),
         base_untaken: probe.core.transactions_read.get().then_some(untaken),
         postings: probe.core.transactions.split_off(untaken),
         snapshot,
         positions: probe.core.positions,
+        extensions: probe.core.states,
+        extension_snapshot: copy.map(|(_, states)| states),
         next_sequence: probe.next_sequence,
     })
 }
@@ -924,6 +1099,7 @@ pub fn roll(c: &Ctx, acc: &mut LiveAccount, p: &Pending) -> Result<(), Error> {
     }
     if p.base_sequence != acc.next_sequence
         || p.base_positions != acc.core.positions
+        || p.base_issued != heard(acc)
         || p.base_untaken
             .is_some_and(|untaken| untaken != acc.core.transactions.len())
     {
@@ -941,6 +1117,15 @@ pub fn roll(c: &Ctx, acc: &mut LiveAccount, p: &Pending) -> Result<(), Error> {
         });
     }
     let next = next_day(business_date)?;
+    let mut states = p.extensions.clone();
+    let mut copy = p.extension_snapshot.clone();
+    acc.core.plan.extensions.load(&mut states)?;
+    if let Some(copy) = &mut copy {
+        acc.core.plan.extensions.load(copy)?;
+    }
+    acc.state_snapshots
+        .extend(copy.map(|states| (next, states)));
+    acc.core.states = states;
     acc.snapshots.push((next, p.snapshot.clone()));
     acc.core.positions.clone_from(&p.positions);
     acc.next_sequence = p.next_sequence;

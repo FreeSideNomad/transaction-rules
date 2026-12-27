@@ -7,9 +7,13 @@
 //! It can also run an account live: post one transaction at a time, advance a day at a time,
 //! back-value within a window and save compact state ([`AccountTypeRuntime::open_live`]).
 //!
+//! Products that share most of their rules can be one [`AccountTypeDefinition`] with strategies and a small
+//! [`Product`] each. What positions and formulas cannot hold, such as a list of invoices, goes into an
+//! [`Extension`]: application code with its own state per account.
+//!
 //! The [`guide`] explains the daily processing order, rounding, schedules, payment solving,
-//! live accounts, account rules, the JSON format and saving accounts. The [`products`] catalog
-//! provides 20 complete financial-product blueprints with runnable examples (retail & term deposits,
+//! live accounts, account rules, strategies, extensions, the JSON format and saving accounts. The [`products`] catalog
+//! provides 21 complete financial-product blueprints with runnable examples (retail & term deposits,
 //! mortgages, consumer loans & leases, credit cards & revolving credit, and treasury bonds, escrow
 //! & brokerage margin).
 //!
@@ -130,6 +134,7 @@ mod day_count;
 mod diff;
 mod error;
 mod expressions;
+mod extension;
 mod forecast;
 mod issued;
 mod live;
@@ -141,6 +146,8 @@ mod rules;
 mod runtime;
 mod solver;
 mod state;
+mod strategies;
+mod text;
 
 pub use account::{AccountCore, ForecastAccount, LiveAccount, OpenParams, PropertyValue};
 pub use business_calendar::{
@@ -152,12 +159,17 @@ pub use day_count::{DayCount, YearFraction, instalment_fraction};
 pub use diff::{TransactionDifference, valuation_difference};
 pub use error::{Error, PendingStaleReason};
 pub use expressions::Expressions;
+pub use extension::{
+    Extension, ExtensionContext, ExtensionEvent, ExtensionSettings, ExtensionStates, NumberChange,
+    StateMut,
+};
 pub use forecast::group_by_date;
 pub use issued::IssuedPostings;
 pub use live::{Pending, PostOutcome};
 pub use model::{
-    AccountType, ExternalTransaction, InstalmentType, NamedFormula, Op, RateTier, RateType, Rule,
-    ScheduleType, ScheduledTransaction, Timing, Transaction, TransactionType, TriggeredTransaction,
+    AccountType, Details, ExternalTransaction, InstalmentType, NamedFormula, Op, PostingHistory,
+    RateTier, RateType, Rule, ScheduleType, ScheduledTransaction, Timing, Transaction,
+    TransactionType, TriggeredTransaction,
 };
 pub use namespaces::per_account;
 pub use plan::Period;
@@ -167,6 +179,9 @@ pub use rules::{
 pub use runtime::{AccountTypeRuntime, Applied, ChangeableAccount, RuntimeBuilder};
 pub use solver::Solved;
 pub use state::AccountState;
+pub use strategies::{
+    AccountTypeDefinition, Choices, Conditional, ExtensionOfType, Product, Setting,
+};
 
 /// Re-exported so applications need only this crate for registrations.
 pub use safe_expr::{

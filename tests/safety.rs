@@ -58,6 +58,7 @@ fn an_external_transaction_before_the_start_date_is_an_error() {
         transaction_type: "deposit".into(),
         amount: dec!(5),
         value_date: d(2024, 12, 31),
+        detail: None,
     }]);
     let e = rt
         .forecast_with_external(&mut acc, d(2025, 1, 3), &external)

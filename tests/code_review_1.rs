@@ -340,6 +340,7 @@ fn r9_4_and_r3_10a_hardening_serde_fee_snapshots_history_and_cancelled_schedules
                     transaction_type: "deposit".into(),
                     amount: dec!(10),
                     value_date: d(2027, 1, 2),
+                    detail: None,
                 },
                 &[first.clone(), dup],
             )
@@ -355,6 +356,7 @@ fn r9_4_and_r3_10a_hardening_serde_fee_snapshots_history_and_cancelled_schedules
                     transaction_type: "deposit".into(),
                     amount: dec!(10),
                     value_date: d(2027, 1, 2),
+                    detail: None,
                 },
                 &[self_parent],
             )
@@ -441,6 +443,7 @@ fn r6_5a_back_valued_validation_uses_value_date_positions() {
             transaction_type: "deposit".into(),
             amount: dec!(100),
             value_date: day1,
+            detail: None,
         },
     )
     .unwrap();
@@ -453,6 +456,7 @@ fn r6_5a_back_valued_validation_uses_value_date_positions() {
             transaction_type: "withdrawal".into(),
             amount: dec!(80),
             value_date: day2,
+            detail: None,
         },
     )
     .unwrap();
@@ -475,6 +479,7 @@ fn r6_5a_back_valued_validation_uses_value_date_positions() {
                 transaction_type: "withdrawal".into(),
                 amount: dec!(50),
                 value_date: day1,
+                detail: None
             },
             &history,
         )
@@ -498,6 +503,7 @@ fn r6_5a_back_valued_validation_uses_value_date_positions() {
             transaction_type: "deposit".into(),
             amount: dec!(100),
             value_date: day3,
+            detail: None,
         },
     )
     .unwrap();
@@ -515,6 +521,7 @@ fn r6_5a_back_valued_validation_uses_value_date_positions() {
                 transaction_type: "withdrawal".into(),
                 amount: dec!(50),
                 value_date: day2,
+                detail: None
             },
             &h_day2,
         )
@@ -682,6 +689,7 @@ fn r8_4_pending_sees_untaken_transactions_and_returns_only_new_postings() {
             transaction_type: "deposit".into(),
             amount: dec!(100),
             value_date: day1,
+            detail: None,
         },
     )
     .unwrap();
@@ -870,6 +878,7 @@ fn partial_eq_and_eq_on_public_types() {
         transaction_type: "deposit".into(),
         amount: dec!(10),
         value_date: d1,
+        detail: None,
     };
     assert_eq!(ext, ext.clone());
 

@@ -1,6 +1,6 @@
 [package]
 name = "transaction-rules"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
 rust-version = "1.85"
 description = "Configurable transaction accounts (savings, loans, mortgages): daily forecasts, rule-driven postings and payment solving, with product formulas in safe-expr"
@@ -22,11 +22,13 @@ business-calendar = { version = "0.3", features = ["serde"] }
 rust_decimal = { version = "1.43", default-features = false, features = ["std", "maths", "serde-with-str"] }
 jiff = { version = "1.1", default-features = false, features = ["std", "serde"] }
 serde = { version = "1", features = ["derive"] }
+# without this feature a fraction can change when it is read back, and with it a digest or a state
+serde_json = { version = "1", features = ["float_roundtrip"] }
 
 [dev-dependencies]
+postcard = { version = "1.1", default-features = false, features = ["use-std"] }
 proptest = "1.11.0"
 rust_decimal_macros = "1.36"
-serde_json = "1"
 
 # used by cargo-mutants (.cargo/mutants.toml): optimised tests, so each mutant runs in seconds
 [profile.mutants]

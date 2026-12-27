@@ -506,6 +506,13 @@ fn check_rule(c: &CheckCtx<'_>, rule: &AccountRule, groups: &RuleGroups<'_>) -> 
     Ok(())
 }
 
+/// A rule of an account posts only what the product has.
+fn check_postable(product: &AccountType, name: &str) -> Result<(), Error> {
+    product.transaction_type(name)?;
+    let inactive = |e: Error| Error::InvalidRule(e.message().into_owned());
+    product.postable(name).map(drop).map_err(inactive)
+}
+
 /// A scheduled-transaction rule: its schedule and transaction type exist, and it keeps the
 /// transaction type and timing of `reference` (the rule it replaces, or the first version of an
 /// added rule), whose label says which.
@@ -530,7 +537,7 @@ fn check_scheduled_rule(
     } else {
         product.schedule_type(&s.schedule)?;
     }
-    product.transaction_type(&s.transaction_type)?;
+    check_postable(product, &s.transaction_type)?;
     if let Some((reference, context)) = reference {
         let name = rule.name();
         if s.transaction_type != reference.transaction_type {
@@ -555,7 +562,7 @@ fn check_trigger_rule(
     reference: Option<(&TriggeredTransaction, &str)>,
 ) -> Result<(), Error> {
     product.transaction_type(&t.trigger)?;
-    product.transaction_type(&t.generated)?;
+    check_postable(product, &t.generated)?;
     if let Some((reference, context)) = reference {
         if t.trigger != reference.trigger {
             return Err(Error::InvalidRule(format!(

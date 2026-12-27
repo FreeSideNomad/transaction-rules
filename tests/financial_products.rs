@@ -16,6 +16,7 @@ fn ext(tx_type: &str, amount: Decimal, value_date: Date) -> ExternalTransaction 
         transaction_type: tx_type.into(),
         amount,
         value_date,
+        detail: None,
     }
 }
 

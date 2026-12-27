@@ -73,6 +73,7 @@ fn m1_external_postings_of_internal_types_are_errors() {
         transaction_type: internal,
         amount: dec!(1),
         value_date: start,
+        detail: None,
     };
     assert!(matches!(
         rt.post(&mut acc, &tx),

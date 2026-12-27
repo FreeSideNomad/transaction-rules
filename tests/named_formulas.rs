@@ -76,6 +76,7 @@ fn external(kind: &str, amount: Decimal, value_date: Date) -> ExternalTransactio
         transaction_type: kind.into(),
         amount,
         value_date,
+        detail: None,
     }
 }
 

@@ -337,6 +337,7 @@ fn open_fee(rt: &AccountTypeRuntime, start: Date, rules: Vec<AccountRule>) -> Li
                 transaction_type: "deposit".into(),
                 amount: dec!(1000),
                 value_date: start,
+                detail: None
             },
         )
         .unwrap(),
@@ -496,6 +497,7 @@ fn trigger_adds_keep_their_first_names_slot_across_versions() {
             value_date: start,
             transaction_type: "deposit".into(),
             amount: dec!(1000),
+            detail: None,
         },
     )
     .unwrap();
@@ -638,6 +640,7 @@ fn open_evaluates_schedules_with_final_rates_and_overwrites_supplied_bodies() {
         transaction_type: "deposit".into(),
         amount: dec!(1000),
         value_date: start,
+        detail: None,
     }]);
     rt.forecast_with_external(&mut acc, d(2027, 1, 6), &external)
         .unwrap();

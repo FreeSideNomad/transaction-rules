@@ -1,13 +1,14 @@
 # Financial Product Catalog
 
-Twenty complete, realistic financial products modeled with `transaction-rules` `0.3.0`. Every
+Twenty-one complete, realistic financial products modeled with `transaction-rules`. The first twenty use features up
+to `0.5.0`; number 21 is a family of products on one account type (`0.6.0`). Every
 product models interest, yield, or finance charges and includes its business overview, structural
 blueprint (`AccountType` configuration), a runnable doc-test with exact assertions, and design
 notes for production ledgers and loan origination systems.
 
 ## Summary Index
 
-| # | Product | Category | Mode | Key `0.3.0` Features |
+| # | Product | Category | Mode | Key Features |
 |---|---------|----------|------|----------------------|
 | 1 | [Everyday Interest-Bearing Checking Account](#1-everyday-interest-bearing-checking-account) | Retail & Term Deposits | `LiveAccount` | Tiered `maximum_precision` credit interest + monthly cap, waivable `frozen` monthly fee, `balance >= 0` constraint, `RuleAction::Add` capped standing order (`account:<name>`), `Suppress` waiver, `PreviousBusinessDay` on runtime default `"US"` |
 | 2 | [Tiered High-Yield Savings Account with Withholding Tax](#2-tiered-high-yield-savings-account-with-withholding-tax) | Retail & Term Deposits | `LiveAccount` | Tiered `get_fee` interest, `maximum_precision` accrual, frozen capitalisation & triggered tax via dated `account.tax_rate`, `post_back_valued`, `NextBusinessDayThisMonthOrPrevious` via `OpenParams::with_calendars(["GB"])` |
@@ -29,6 +30,7 @@ notes for production ledgers and loan origination systems.
 | 18 | [Fixed-Coupon Treasury Bond](#18-fixed-coupon-treasury-bond) | Treasury Bonds, Escrow & Custody | `LiveAccount` | Face-value position, unadjusted daily coupon accrual, Modified Following (`NextBusinessDayThisMonthOrPrevious`) coupons + `NextBusinessDay` redemption via `OpenParams::with_calendars(["US", "CA"])`, rollover via `AccountChange::Date` |
 | 19 | [Brokerage Margin Account with Tiered Margin Interest & Custody Fee](#19-brokerage-margin-account-with-tiered-margin-interest--custody-fee) | Treasury Bonds, Escrow & Custody | `LiveAccount` | `cash` & `margin_loan` positions, daily margin interest, `RuleAction::Add` `Rate` (`accountRate.<name>`), tiered daily custody fee via `get_daily_fee`, back-dated `apply_changes`, `ClosestBusinessDayOrNext` monthly settlement on joint `["US", "JP"]` |
 | 20 | [Treasury Target-Balance Sweeping Account](#20-treasury-target-balance-sweeping-account) | Treasury Bonds, Escrow & Custody | `LiveAccount` | `operating` & `sweep_reserve` positions, EOD excess sweep & shortfall pull-back with `min`/`max` on joint `["US", "DE"]` (`NextBusinessDay`) via `default_calendars`, unadjusted daily yield accrual (`AnyDay`), `accountRate` negotiated bonus tier |
+| 21 | [Savings Family: Growth Saver & Income Saver](#21-savings-family-growth-saver--income-saver) | Product Families | `LiveAccount` | One `AccountTypeDefinition` with strategies for interest and withdrawal charges, two `Product`s of a few lines, `values`, an inactive transaction type |
 
 The *Mode* column names the account type each example uses. Since `0.3.2` the instalment products
 (5–12) also run as a `LiveAccount`: `open_live` stores the instalment slots, `advance` posts them
@@ -102,7 +104,7 @@ assert!(!rt.is_schedule_due(&acc, "month_end", d(2027, 5, 31))?);
 assert!(rt.is_schedule_due(&acc, "month_end", d(2027, 5, 28))?);
 
 assert_eq!(rt.post(&mut acc, &ExternalTransaction {
-    transaction_type: "deposit".into(), amount: dec!(10_000), value_date: d(2027, 1, 1),
+    transaction_type: "deposit".into(), amount: dec!(10_000), value_date: d(2027, 1, 1), detail: None,
 })?, PostOutcome::Posted);
 assert_eq!(rt.take_postings(&mut acc)?.len(), 1);
 
@@ -222,7 +224,7 @@ assert!(!rt.is_schedule_due(&acc, "month_end", d(2027, 1, 31))?);
 assert!(rt.is_schedule_due(&acc, "month_end", d(2027, 5, 28))?);
 assert!(!rt.is_schedule_due(&acc, "month_end", d(2027, 5, 31))?);
 
-let dep = |amt, day| ExternalTransaction { transaction_type: "deposit".into(), amount: amt, value_date: day };
+let dep = |amt, day| ExternalTransaction { transaction_type: "deposit".into(), amount: amt, value_date: day, detail: None };
 rt.post(&mut acc, &dep(dec!(10_000), d(2027, 1, 1)))?;
 rt.advance(&mut acc, d(2027, 1, 4))?; // 3 days * 0.50/day = 1.50 accrued
 let stored = rt.take_postings(&mut acc)?;
@@ -319,12 +321,12 @@ let mut acc = rt.open_live(
     OpenParams::new(d(2027, 1, 1)).with_date("maturity", d(2027, 1, 11)),
 )?;
 rt.post(&mut acc, &ExternalTransaction {
-    transaction_type: "fund".into(), amount: dec!(10_000), value_date: d(2027, 1, 1),
+    transaction_type: "fund".into(), amount: dec!(10_000), value_date: d(2027, 1, 1), detail: None,
 })?;
 rt.advance(&mut acc, d(2027, 1, 6))?;
 // Take 1,000 early on Jan 6 -> 2% penalty (20) reduces principal from 9,000 to 8,980.
 assert_eq!(rt.post(&mut acc, &ExternalTransaction {
-    transaction_type: "early_withdrawal".into(), amount: dec!(1000), value_date: d(2027, 1, 6),
+    transaction_type: "early_withdrawal".into(), amount: dec!(1000), value_date: d(2027, 1, 6), detail: None,
 })?, PostOutcome::Posted);
 assert_eq!(rt.position(&acc, "penalties")?, dec!(20));
 assert_eq!(rt.position(&acc, "principal")?, dec!(8980));
@@ -428,7 +430,7 @@ assert!(rt.is_schedule_due(&acc, "month_end", d(2027, 9, 29))?);
 assert!(!rt.is_schedule_due(&acc, "month_end", d(2027, 9, 30))?);
 
 rt.post(&mut acc, &ExternalTransaction {
-    transaction_type: "deposit".into(), amount: dec!(10_000), value_date: d(2027, 1, 1),
+    transaction_type: "deposit".into(), amount: dec!(10_000), value_date: d(2027, 1, 1), detail: None,
 })?;
 rt.take_postings(&mut acc)?;
 
@@ -1239,7 +1241,7 @@ assert!(rt.is_schedule_due(&acc, "month_end", d(2027, 5, 28))?); // Spring Bank 
 // Withdrawing 1000 triggers a $5 draw fee (1% above $500), which pushes balance to -1005 -> rejected!
 assert!(matches!(
     rt.post(&mut acc, &ExternalTransaction {
-        transaction_type: "withdrawal".into(), amount: dec!(1000), value_date: d(2027, 1, 1),
+        transaction_type: "withdrawal".into(), amount: dec!(1000), value_date: d(2027, 1, 1), detail: None,
     })?,
     PostOutcome::Rejected { ref reason, .. } if reason == "overdraft_limit_exceeded"
 ));
@@ -1249,7 +1251,7 @@ rt.apply_changes(&mut acc, &[AccountChange::Property {
     name: "overdraft_limit".into(), from: d(2027, 1, 1), value: dec!(2000),
 }], &[])?;
 assert_eq!(rt.post(&mut acc, &ExternalTransaction {
-    transaction_type: "withdrawal".into(), amount: dec!(1000), value_date: d(2027, 1, 1),
+    transaction_type: "withdrawal".into(), amount: dec!(1000), value_date: d(2027, 1, 1), detail: None,
 })?, PostOutcome::Posted);
 assert_eq!(rt.position(&acc, "balance")?, dec!(-1005));
 assert_eq!(rt.position(&acc, "fees")?, dec!(5));
@@ -1397,7 +1399,7 @@ assert!(rt.is_schedule_due(&acc, "due_date", d(2027, 2, 16))?);
 assert!(rt.is_schedule_due(&acc, "due_date", d(2027, 5, 17))?);
 
 // Cycle 1: Purchase $1,000 -> Jan 31 cycle cut waives purchase interest (prior statement = 0), sets statement_balance = 1,000.
-rt.post(&mut acc, &ExternalTransaction { transaction_type: "purchase".into(), amount: dec!(1000), value_date: d(2027, 1, 1) })?;
+rt.post(&mut acc, &ExternalTransaction { transaction_type: "purchase".into(), amount: dec!(1000), value_date: d(2027, 1, 1), detail: None })?;
 rt.advance(&mut acc, d(2027, 2, 1))?;
 assert_eq!(rt.position(&acc, "billed_interest")?, dec!(0));
 assert_eq!(rt.position(&acc, "statement_balance")?, dec!(1000));
@@ -1418,13 +1420,13 @@ rt.apply_changes(&mut acc, &[
     AccountChange::Attach(bt_promo),
     AccountChange::Property { name: "credit_limit".into(), from: d(2027, 2, 1), value: dec!(5000) },
 ], &[])?;
-rt.post(&mut acc, &ExternalTransaction { transaction_type: "balance_transfer".into(), amount: dec!(1000), value_date: d(2027, 2, 1) })?;
-rt.post(&mut acc, &ExternalTransaction { transaction_type: "cash_advance".into(), amount: dec!(200), value_date: d(2027, 2, 1) })?;
+rt.post(&mut acc, &ExternalTransaction { transaction_type: "balance_transfer".into(), amount: dec!(1000), value_date: d(2027, 2, 1), detail: None })?;
+rt.post(&mut acc, &ExternalTransaction { transaction_type: "cash_advance".into(), amount: dec!(200), value_date: d(2027, 2, 1), detail: None })?;
 assert_eq!(rt.position(&acc, "fees")?, dec!(10));
 
 // Customer pays $100 on the shifted due date (Tue Feb 16) -> no late fee! Waterfall clears $10 fees, $90 cash_advances.
 rt.advance(&mut acc, d(2027, 2, 16))?;
-rt.post(&mut acc, &ExternalTransaction { transaction_type: "payment".into(), amount: dec!(100), value_date: d(2027, 2, 16) })?;
+rt.post(&mut acc, &ExternalTransaction { transaction_type: "payment".into(), amount: dec!(100), value_date: d(2027, 2, 16), detail: None })?;
 assert_eq!(rt.position(&acc, "fees")?, dec!(0));
 assert_eq!(rt.position(&acc, "cash_advances")?, dec!(110));
 assert_eq!(rt.position(&acc, "purchases")?, dec!(1000));
@@ -1520,7 +1522,7 @@ assert!(rt.is_schedule_due(&acc, "quarterly_bill", d(2027, 5, 28))?);
 assert!(!rt.is_schedule_due(&acc, "quarterly_bill", d(2027, 5, 31))?);
 
 rt.post(&mut acc, &ExternalTransaction {
-    transaction_type: "draw".into(), amount: dec!(400_000), value_date: d(2027, 1, 1),
+    transaction_type: "draw".into(), amount: dec!(400_000), value_date: d(2027, 1, 1), detail: None,
 })?;
 rt.take_postings(&mut acc)?;
 
@@ -1661,7 +1663,7 @@ assert!(rt.is_schedule_due(&acc, "settlement", d(2027, 2, 16))?);
 
 // Advance 80,000 on a 100,000 invoice -> reserve = 20,000, commission = 1,500 (from reserve -> 18,500 net reserve).
 rt.post(&mut acc, &ExternalTransaction {
-    transaction_type: "fund_invoice".into(), amount: dec!(80_000), value_date: d(2027, 2, 1),
+    transaction_type: "fund_invoice".into(), amount: dec!(80_000), value_date: d(2027, 2, 1), detail: None,
 })?;
 assert_eq!(rt.position(&acc, "advance")?, dec!(80_000));
 assert_eq!(rt.position(&acc, "commission_earned")?, dec!(1500));
@@ -1670,7 +1672,7 @@ assert_eq!(rt.position(&acc, "reserve")?, dec!(18_500));
 rt.advance(&mut acc, d(2027, 2, 11))?; // 10 days * 80,000 * 0.0002 = 160 discount fee
 assert_eq!(rt.position(&acc, "discount_accrued")?, dec!(160));
 rt.post(&mut acc, &ExternalTransaction {
-    transaction_type: "settle_invoice".into(), amount: dec!(80_000), value_date: d(2027, 2, 11),
+    transaction_type: "settle_invoice".into(), amount: dec!(80_000), value_date: d(2027, 2, 11), detail: None,
 })?;
 assert_eq!(rt.position(&acc, "advance")?, dec!(0));
 
@@ -1767,7 +1769,7 @@ assert!(!rt.is_schedule_due(&acc, "release", d(2027, 5, 31))?);
 assert!(rt.is_schedule_due(&acc, "release", d(2027, 6, 1))?);
 
 rt.post(&mut acc, &ExternalTransaction {
-    transaction_type: "deposit".into(), amount: dec!(100_000), value_date: d(2027, 5, 1),
+    transaction_type: "deposit".into(), amount: dec!(100_000), value_date: d(2027, 5, 1), detail: None,
 })?;
 rt.advance(&mut acc, d(2027, 5, 31))?;
 assert_eq!(rt.position(&acc, "escrow_balance")?, dec!(100_000));
@@ -2006,7 +2008,7 @@ assert!(rt.is_schedule_due(&acc, "monthly_settle", d(2027, 6, 1))?);
 assert!(rt.is_schedule_due(&acc, "monthly_settle", d(2027, 7, 30))?);
 
 rt.post(&mut acc, &ExternalTransaction {
-    transaction_type: "margin_borrow".into(), amount: dec!(50_000), value_date: d(2027, 2, 1),
+    transaction_type: "margin_borrow".into(), amount: dec!(50_000), value_date: d(2027, 2, 1), detail: None,
 })?;
 // Feb 2027 has 28 days: 10 custody units * $28 = $280/mo = $10/day; net margin 50k * (7.3%-3.65%)/365 = $5/day.
 rt.advance(&mut acc, d(2027, 2, 15))?; // 14 days
@@ -2131,7 +2133,7 @@ let mut acc = rt.open_live(
 )?;
 
 rt.post(&mut acc, &ExternalTransaction {
-    transaction_type: "cash_in".into(), amount: dec!(60_000), value_date: d(2027, 1, 1),
+    transaction_type: "cash_in".into(), amount: dec!(60_000), value_date: d(2027, 1, 1), detail: None,
 })?;
 // Fri Jan 1 (New Year's Day) + Sat Jan 2 + Sun Jan 3: no sweep occurs until Mon Jan 4 EOD!
 rt.advance(&mut acc, d(2027, 1, 4))?;
@@ -2146,7 +2148,7 @@ assert_eq!(rt.position(&acc, "accrued")?, dec!(10));
 
 // Tue Jan 5 wire out of 8,000 drops operating to 2,000 -> EOD pulls 8,000 back from sweep_reserve.
 rt.post(&mut acc, &ExternalTransaction {
-    transaction_type: "cash_out".into(), amount: dec!(8_000), value_date: d(2027, 1, 5),
+    transaction_type: "cash_out".into(), amount: dec!(8_000), value_date: d(2027, 1, 5), detail: None,
 })?;
 rt.advance(&mut acc, d(2027, 1, 6))?;
 assert_eq!(rt.position(&acc, "operating")?, dec!(10_000));
@@ -2160,3 +2162,114 @@ assert_eq!(rt.position(&acc, "accrued")?, dec!(18.4)); // 10.00 + 8.40
   weekends and US/German bank holidays, while `business_day` (`NextBusinessDay` on `["US", "DE"]`)
   restricts cash sweeps to days when both clearing systems are open. Zero-balance accounts (`ZBA`)
   are the special case where `target_balance` is `0`.
+
+---
+
+## Category F — Product Families
+
+### 21. Savings Family: Growth Saver & Income Saver
+
+* **Business overview:** A bank sells one kind of savings account in several versions. The *growth saver* adds
+  its interest to the balance each month. The *income saver* pays it out, charges for each withdrawal and wants a larger
+  minimum balance. All rules that they share are written once.
+* **Model blueprint:**
+  * **Account type:** `savings`, with two strategies: `interest` (`capitalized` or `paid`) and `withdrawals`
+    (`free` or `charged`)
+  * **Positions:** `balance`, `accrued`
+  * **Properties:** `annual_rate`
+  * **Values that a product can set:** `minimum_balance`, `withdrawal_charge`
+  * **Products:** `growth_saver` and `income_saver`, a few lines of JSON each
+
+```rust
+use transaction_rules::*;
+use rust_decimal_macros::dec;
+use serde_json::{from_value, json};
+
+let account_type: AccountTypeDefinition = from_value(json!({
+    "name": "savings", "version": 1,
+    "strategies": { "interest": ["capitalized", "paid"], "withdrawals": ["free", "charged"] },
+    "positions": ["balance", "accrued"],
+    "properties": ["annual_rate"],
+    "values": { "minimum_balance": "0", "withdrawal_charge": "0" },
+    "transaction_types": [
+        { "name": "deposit", "maximum_precision": false, "rules": [["Credit", "balance"]] },
+        { "name": "withdrawal", "maximum_precision": false, "rules": [["Debit", "balance"]] },
+        { "name": "charge", "maximum_precision": false, "rules": [["Debit", "balance"]],
+          "active_when": { "withdrawals": "charged" } },
+        { "name": "interest_accrued", "maximum_precision": true, "rules": [["Credit", "accrued"]] },
+        { "name": "interest_capitalized", "maximum_precision": false, "rules": [["Debit", "accrued"], ["Credit", "balance"]] },
+        { "name": "interest_paid", "maximum_precision": false, "rules": [["Debit", "accrued"]] }
+    ],
+    "schedule_types": [
+        { "name": "nights", "frequency": "Daily", "end_type": "NoEnd", "interval_expression": "1",
+          "start_date_expression": "account.start_date" },
+        { "name": "month_ends", "frequency": "Monthly", "end_type": "NoEnd", "interval_expression": "1",
+          "start_date_expression": "account.start_date", "day_of_month_expression": "31" }
+    ],
+    "scheduled_transactions": [
+        { "name": "accrual", "schedule": "nights", "timing": "EndOfDay", "transaction_type": "interest_accrued",
+          "amount_expression": "account.balance * account.annual_rate / 365" },
+        { "name": "capitalize", "schedule": "month_ends", "timing": "EndOfDay", "transaction_type": "interest_capitalized",
+          "amount_expression": "account.accrued", "active_when": { "interest": "capitalized" } },
+        { "name": "pay_out", "schedule": "month_ends", "timing": "EndOfDay", "transaction_type": "interest_paid",
+          "amount_expression": "account.accrued", "active_when": { "interest": "paid" } }
+    ],
+    "triggered_transactions": [
+        { "name": "charge", "trigger": "withdrawal", "generated": "charge",
+          "amount_expression": "account.withdrawal_charge", "active_when": { "withdrawals": "charged" } }
+    ],
+    "constraints": [
+        { "name": "minimum", "expression": "account.balance >= account.minimum_balance", "reason": "below_minimum" }
+    ],
+    "max_back_value_days": 31
+})).unwrap();
+
+let growth: Product = from_value(json!({
+    "name": "growth_saver", "version": 1, "account_type": "savings", "account_type_version": 1,
+    "choices": { "interest": "capitalized", "withdrawals": "free" }
+})).unwrap();
+let income: Product = from_value(json!({
+    "name": "income_saver", "version": 1, "account_type": "savings", "account_type_version": 1,
+    "choices": { "interest": "paid", "withdrawals": "charged" },
+    "values": { "minimum_balance": "5000", "withdrawal_charge": "15" }
+})).unwrap();
+
+let d = |month, day| Date::new(2027, month, day).unwrap();
+let open = |product: &Product| -> Result<_, Error> {
+    let rt = AccountTypeRuntime::new(account_type.resolve(product)?)?;
+    let mut acc = rt.open_live(OpenParams::new(d(1, 1)).with_property("annual_rate", dec!(0.0365)))?;
+    rt.post(&mut acc, &ExternalTransaction::new("deposit", dec!(10_000), d(1, 1)))?;
+    rt.advance(&mut acc, d(2, 1))?; // 31 nights at 1.00
+    Ok((rt, acc))
+};
+let withdrawal = |amount| ExternalTransaction::new("withdrawal", amount, d(2, 1));
+
+let (rt, mut acc) = open(&growth)?;
+assert_eq!(rt.position(&acc, "balance")?, dec!(10_031));
+rt.post(&mut acc, &withdrawal(dec!(10_000)))?;
+assert_eq!(rt.position(&acc, "balance")?, dec!(31)); // no charge, no minimum
+// this product has no charge: nobody can enter one
+assert!(rt.post(&mut acc, &ExternalTransaction::new("charge", dec!(15), d(2, 1))).is_err());
+
+let (rt, mut acc) = open(&income)?;
+assert_eq!(rt.position(&acc, "balance")?, dec!(10_000)); // 31.00 was paid out
+let refused = rt.post(&mut acc, &withdrawal(dec!(5_000)))?; // with the charge 4,985 would be left
+assert!(matches!(refused, PostOutcome::Rejected { ref reason, .. } if reason == "below_minimum"));
+rt.post(&mut acc, &withdrawal(dec!(1_000)))?;
+assert_eq!(rt.position(&acc, "balance")?, dec!(8_985));
+
+// A product that forgets a choice is refused before there is an account.
+let mut forgot = growth.clone();
+forgot.choices.remove("withdrawals");
+assert_eq!(
+    account_type.resolve(&forgot).unwrap_err().to_string(),
+    "product 'growth_saver': it makes no choice for strategy 'withdrawals'"
+);
+# Ok::<(), transaction_rules::Error>(())
+```
+
+* **Design & production notes:** Keep the account type and the products as files, and let a test resolve and build every
+  product. Transaction types keep their numbers in all products of the family, so one ledger mapping serves all of them. A
+  number that differs belongs in `values`, a rule that differs in a strategy. Both interest types have
+  no `active_when`, so that an account rule can change one account from one to the other: `Suppress` `capitalize` and `Add`
+  a scheduled `interest_paid`. Nobody can add `charge` to a growth saver, because that product does not have the type.

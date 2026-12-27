@@ -63,6 +63,7 @@ fn deposit(amount: Decimal) -> std::collections::BTreeMap<Date, Vec<ExternalTran
         transaction_type: "deposit".into(),
         amount,
         value_date: d(2025, 1, 1),
+        detail: None,
     }])
 }
 
@@ -164,6 +165,7 @@ fn an_external_transaction_of_an_unknown_type_is_an_error() {
         transaction_type: "withdrawal".into(),
         amount: dec!(1),
         value_date: d(2025, 1, 5),
+        detail: None,
     }]);
     let e = rt
         .forecast_with_external(&mut acc, d(2025, 1, 10), &external)

@@ -315,6 +315,7 @@ mod test_runtime {
             transaction_type: "deposit".into(),
             amount: deposit,
             value_date: start,
+            detail: None,
         }]);
         rt.forecast_with_external(&mut acc, d(2020, 1, 1), &external)
             .unwrap();

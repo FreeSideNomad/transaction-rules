@@ -1,0 +1,7 @@
+{
+  "name": "income_saver",
+  "version": 4,
+  "account_type": "deposit",
+  "account_type_version": 1,
+  "choices": { "interest": "paid" }
+}

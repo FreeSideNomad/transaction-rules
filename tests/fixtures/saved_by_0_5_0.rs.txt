@@ -1,0 +1,42 @@
+//! Writes what a live account saved with the published 0.5.0, and what it answers to a late deposit.
+use rust_decimal_macros::dec;
+use serde_json::{Value, json, to_value};
+use transaction_rules::*;
+fn main() -> Result<(), Error> {
+    let d = |m, day| Date::new(2027, m, day).unwrap();
+    let mut p = AccountType::new("savings");
+    p.version = 3;
+    p.max_back_value_days = 40;
+    for name in ["balance", "accrued", "tax"] { p.add_position_type(name); }
+    p.add_property_type("rate");
+    p.add_transaction_type("deposit", false).credit("balance").validate("transaction.amount > 0", "positive");
+    p.add_transaction_type("withdrawal", false).debit("balance");
+    p.add_transaction_type("accrual", true).credit("accrued");
+    p.add_transaction_type("interest", false).debit("accrued").credit("balance");
+    p.add_transaction_type("tax", false).credit("tax").debit("balance");
+    p.add_schedule_type(ScheduleType::new("daily", Frequency::Daily, EndType::NoEnd, "1", "account.start_date"));
+    p.add_schedule_type(ScheduleType::new("month_end", Frequency::Monthly, EndType::NoEnd, "1", "account.start_date").with_day_of_month("31"));
+    p.add_scheduled_transaction("accrual", "daily", Timing::EndOfDay, "accrual", "account.balance * account.rate / 365");
+    p.add_scheduled_transaction("interest", "month_end", Timing::EndOfDay, "interest", "account.accrued");
+    p.add_trigger_transaction("tax", "interest", "tax", "transaction.amount * 0.2");
+    p.add_constraint("covered", "account.balance >= 0", "funds");
+    let rt = AccountTypeRuntime::new(p.clone())?;
+    let mut acc = rt.open_live(OpenParams::new(d(1, 5)).with_property("rate", dec!(0.05)))?;
+    let tx = |name: &str, amount, value_date| ExternalTransaction { transaction_type: name.into(), amount, value_date };
+    rt.post(&mut acc, &tx("deposit", dec!(1000), d(1, 5)))?;
+    rt.advance(&mut acc, d(1, 20))?;
+    rt.post(&mut acc, &tx("withdrawal", dec!(300.50), d(1, 20)))?;
+    rt.advance(&mut acc, d(2, 6))?;
+    let postings = rt.take_postings(&mut acc)?;
+    let state = to_value(rt.save_state(&acc)?).unwrap();
+    let live = to_value(&acc).unwrap();
+    let pending = to_value(rt.pending(&acc)?).unwrap();
+    let late = tx("deposit", dec!(200), d(1, 12));
+    let history: Vec<_> = postings.iter().filter(|t| t.value_date >= late.value_date).cloned().collect();
+    rt.post_back_valued(&mut acc, &late, &history)?;
+    let answer = rt.take_postings(&mut acc)?;
+    let all: Value = json!({"product": p, "state": state, "live": live, "pending": pending, "postings": postings,
+        "late": late, "answer": answer, "state_after": rt.save_state(&acc)?});
+    println!("{}", serde_json::to_string(&all).unwrap());
+    Ok(())
+}

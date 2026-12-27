@@ -13,6 +13,7 @@ fn ext(name: &str, amount: Decimal, value_date: Date) -> ExternalTransaction {
         transaction_type: name.into(),
         amount,
         value_date,
+        detail: None,
     }
 }
 

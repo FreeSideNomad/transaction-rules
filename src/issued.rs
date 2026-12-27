@@ -1,9 +1,10 @@
 //! What an account remembers of the postings it issued, to recognise a wrong history.
 use crate::error::Error;
-use crate::model::{AccountType, Transaction};
+use crate::model::{AccountType, PostingHistory, Transaction};
 use crate::state::Fnv;
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
+use serde_json::Value as Json;
 use std::collections::BTreeMap;
 
 /// The number of postings a live account issued for one value date, and digests of them that do not
@@ -18,7 +19,7 @@ pub struct IssuedPostings {
     pub value_date: Date,
     /// How many there are.
     pub count: u64,
-    /// Every field of them except `positions_after`.
+    /// Every field of them except `positions_after`, and their details.
     pub postings: u64,
     /// The positions their transaction types changed, and how.
     pub rules: u64,
@@ -51,8 +52,8 @@ impl IssuedPostings {
         }
     }
 
-    fn add(&mut self, t: &Transaction, rules: u64) {
-        let posting = posting_hash(t);
+    fn add(&mut self, t: &Transaction, detail: Option<&Json>, rules: u64) {
+        let posting = posting_hash(t, detail);
         self.count += 1;
         self.postings = self.postings.wrapping_add(posting);
         self.rules = self.rules.wrapping_add(mix(posting, rules));
@@ -65,7 +66,49 @@ const fn mix(hash: u64, word: u64) -> u64 {
     h ^ (h >> 32)
 }
 
-fn posting_hash(t: &Transaction) -> u64 {
+/// The same for equal values: in any order of the keys, and whatever features of `serde_json` other
+/// crates of the build turn on.
+fn hash_json(h: &mut Fnv, value: &Json) {
+    match value {
+        Json::Null => h.byte(0),
+        Json::Bool(b) => h.byte(1 + u8::from(*b)),
+        Json::Number(n) => {
+            if let Some(whole) = n.as_u64() {
+                h.byte(3);
+                h.u64(whole);
+            } else if let Some(negative) = n.as_i64() {
+                h.byte(4);
+                h.u64(negative.unsigned_abs());
+            } else {
+                h.byte(5);
+                h.u64(n.as_f64().unwrap_or_default().to_bits());
+            }
+        }
+        Json::String(s) => {
+            h.byte(6);
+            h.str(s);
+        }
+        Json::Array(items) => {
+            h.byte(7);
+            h.len(items.len());
+            for item in items {
+                hash_json(h, item);
+            }
+        }
+        Json::Object(fields) => {
+            let mut fields: Vec<_> = fields.iter().collect();
+            fields.sort_unstable_by_key(|(name, _)| *name);
+            h.byte(8);
+            h.len(fields.len());
+            for (name, field) in fields {
+                h.str(name);
+                hash_json(h, field);
+            }
+        }
+    }
+}
+
+fn posting_hash(t: &Transaction, detail: Option<&Json>) -> u64 {
     let day = |d: Date| {
         let n = i64::from(d.year()) * 512 + i64::from(d.month()) * 32 + i64::from(d.day());
         u64::from_le_bytes(n.to_le_bytes())
@@ -78,7 +121,7 @@ fn posting_hash(t: &Transaction) -> u64 {
         + (u64::from(t.system_generated) << 16)
         + (u64::from(t.adjustment) << 17)
         + (u64::from(amount.scale()) << 32);
-    [
+    let hash = [
         t.sequence,
         kind,
         half(0),
@@ -90,7 +133,19 @@ fn posting_hash(t: &Transaction) -> u64 {
         0, // the last word needs one more step to reach every bit
     ]
     .into_iter()
-    .fold(0, mix)
+    .fold(0, mix);
+    detail.map_or(hash, |detail| {
+        let mut h = Fnv::new();
+        hash_json(&mut h, detail);
+        mix(hash, h.0)
+    })
+}
+
+/// A digest of all that is remembered: two accounts with the same terms and the same digest have heard
+/// the same.
+pub fn digest(issued: &[IssuedPostings]) -> u64 {
+    let days = issued.iter().flat_map(|day| [day.count, day.postings]);
+    days.fold(0, mix)
 }
 
 /// A hash per transaction type of its position rules.
@@ -107,14 +162,19 @@ pub fn rule_hashes(p: &AccountType) -> Vec<u64> {
 }
 
 /// Add `t`, just issued, to the record.
-pub fn record(issued: &mut Vec<IssuedPostings>, t: &Transaction, rule_hashes: &[u64]) {
+pub fn record(
+    issued: &mut Vec<IssuedPostings>,
+    t: &Transaction,
+    detail: Option<&Json>,
+    rule_hashes: &[u64],
+) {
     let at = issued
         .binary_search_by_key(&t.value_date, |day| day.value_date)
         .unwrap_or_else(|at| {
             issued.insert(at, IssuedPostings::none(t.value_date));
             at
         });
-    issued[at].add(t, rule_hashes[usize::from(t.transaction_type)]);
+    issued[at].add(t, detail, rule_hashes[usize::from(t.transaction_type)]);
 }
 
 /// Check that `history` is exactly what was issued for the value dates from `from` to `to`, and
@@ -123,7 +183,7 @@ pub fn check(
     p: &AccountType,
     rule_hashes: &[u64],
     issued: &[IssuedPostings],
-    history: &[Transaction],
+    history: PostingHistory,
     from: Date,
     to: Date,
 ) -> Result<(), Error> {
@@ -134,7 +194,7 @@ pub fn check(
         let none = IssuedPostings::none(day.value_date);
         days.insert(day.value_date, [*day, none]);
     }
-    for t in history {
+    for t in history.postings {
         if t.value_date < from || t.value_date > to {
             return invalid(format!(
                 "history posting {} has value date {}, outside {from}..={to}",
@@ -149,7 +209,7 @@ pub fn check(
         };
         days.entry(t.value_date)
             .or_insert_with(|| [IssuedPostings::none(t.value_date); 2])[1]
-            .add(t, hash);
+            .add(t, history.details.0.get(&t.sequence), hash);
     }
     for (date, [issued, passed]) in &days {
         if (issued.count, issued.postings) != (passed.count, passed.postings) {
@@ -162,7 +222,7 @@ pub fn check(
             return invalid(format!(
                 "the history is not what was issued for value date {date}: {issued} postings were \
                  issued and it has {passed} ({what}). Pass every posting that `take_postings` returned with \
-                 a value date from {from} on, exactly as it was"
+                 a value date from {from} on, exactly as it was, with its detail if it had one"
             ));
         }
     }
@@ -213,10 +273,10 @@ mod tests {
             ..deposit.clone()
         };
         let mut issued = Vec::new();
-        record(&mut issued, &deposit, &rule_hashes(&p));
+        record(&mut issued, &deposit, None, &rule_hashes(&p));
         // as if an upgrade had changed the type's rules in between
         p.transaction_types[1].debit("fees");
-        record(&mut issued, &reversal, &rule_hashes(&p));
+        record(&mut issued, &reversal, None, &rule_hashes(&p));
         let expected = IssuedPostings {
             value_date: date(2),
             count: 2,

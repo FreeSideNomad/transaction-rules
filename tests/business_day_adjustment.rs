@@ -1902,7 +1902,7 @@ fn calendar_selection_preserves_shape_and_unadjusted_state_omits_calendar_fields
     assert_eq!(p_dated_adj.shape_hash(), p_dated.shape_hash());
 
     let rt_dated = AccountTypeRuntime::new(p_dated).unwrap();
-    // Unadjusted NoAdjustment AccountState JSON contains neither "calendar_names" nor "calendar_hash"
+    // Unadjusted NoAdjustment AccountState JSON has neither calendars nor their hash
     let acc_unadj = rt_dated
         .open_live(OpenParams::new(d(2027, 1, 1)).with_date("maturity", d(2027, 1, 10)))
         .unwrap();
@@ -1910,9 +1910,8 @@ fn calendar_selection_preserves_shape_and_unadjusted_state_omits_calendar_fields
     assert!(state_unadj.calendar_names.is_empty());
     assert_eq!(state_unadj.calendar_hash, None);
     let json_unadj = serde_json::to_value(&state_unadj).unwrap();
-    let obj = json_unadj.as_object().unwrap();
-    assert!(!obj.contains_key("calendar_names"));
-    assert!(!obj.contains_key("calendar_hash"));
+    assert_eq!(json_unadj["calendar_names"], serde_json::json!([]));
+    assert!(json_unadj["calendar_hash"].is_null());
 }
 
 #[test]
@@ -1953,6 +1952,7 @@ fn c10_m9_m10_pending_equivalence_cross_runtime_mismatch_frozen_replay_and_revis
         transaction_type: "deposit".into(),
         amount: amt,
         value_date: dt,
+        detail: None,
     };
     rt_joint
         .post(&mut acc_adv, &dep(dec!(1000), d(2027, 6, 29)))
